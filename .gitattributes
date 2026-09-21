@@ -1,0 +1,19 @@
+# This tree is developed on Windows but built and run on macOS/Linux.
+# Without this, core.autocrlf=true rewrites checked-out files to CRLF and
+# every `#!/bin/sh` becomes `#!/bin/sh\r` — "bad interpreter" at runtime.
+# Pin LF for everything that a unix host executes or parses.
+
+* text=auto eol=lf
+
+*.sh      text eol=lf
+*.rs      text eol=lf
+*.toml    text eol=lf
+*.md      text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+Makefile  text eol=lf
+
+*.png binary
+*.jpg binary
+*.gif binary
+*.cast binary
