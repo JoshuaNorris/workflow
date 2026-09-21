@@ -1,0 +1,13 @@
+# Upstream sync ledger for JoshuaNorris/workflow
+#
+# Tracks which AgentSystemLabs/nebula commits have been reviewed, and what was
+# decided about each. Maintained by the `upstream-sync` skill — see
+# .claude/skills/upstream-sync/SKILL.md. Safe to hand-edit.
+#
+# Format: one record per line.
+#   baseline <sha>            everything up to and including <sha> is already in this tree
+#   ported   <sha> <date>     cherry-picked into this repo
+#   skipped  <sha> <date>     reviewed and deliberately not taken
+#   adapted  <sha> <date>     the idea was taken, but reimplemented by hand
+#
+baseline 7f7f1733c555a0e49dfdfbc132b5b8b7d2470ff2
