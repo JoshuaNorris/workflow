@@ -22,9 +22,25 @@ ratatui = { version = "0.30", default-features = false, features = [
     "macros",
     "underline-color",
 ] }
-# The loop needs `select!` and a timer and nothing else; the daemon layer brings
-# the rest of the runtime when it lands.
+# The loops need `select!`, a timer and channels; the crates that talk over the
+# local socket add `net` and `io-util` for themselves.
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+# The wire (L2 D2): MessagePack with named fields, so a field added to a message
+# is a default on the other side rather than a misparse.
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+rmp-serde = "1.3"
+# The pipe's access list on Windows (L2 D1): tokio creates the pipe, and these
+# build the descriptor that says only this user may open it.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+] }
+libc = "0.2"
+wf-core = { path = "crates/wf-core" }
+wf-screen = { path = "crates/wf-screen" }
 # The pane's screen and PTY. Both are M3.3 scaffolding in the TUI crate that
 # Layer 1 takes over, and both are the crates Layer 1 already chose — its
 # emulator (L1 D1) and its PTY (L1 D2) — so the scaffold is the real pair early.

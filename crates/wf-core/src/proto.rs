@@ -1,0 +1,123 @@
+//! The messages.
+//!
+//! One connection carries both planes (L2's seam): the tree, as a snapshot and
+//! then changes to it, and the attached session's screen and input. The shapes
+//! follow the plan's `ClientRequest` / `ServerEvent`, cut to what M3.5 uses —
+//! and with screen frames where the plan had raw output, because the emulator
+//! lives in the daemon now (L1 D3, settled in the overview).
+//!
+//! Flat entities with parent ids, not a nested tree: the client does its own
+//! flattening, and the protocol stays dumb.
+
+use serde::{Deserialize, Serialize};
+
+use crate::screen::Frame;
+
+/// One id space across projects, worktrees and sessions, so a client can key
+/// anything it remembers — a fold, a selection — by id alone.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+pub struct EntityId(pub u64);
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Project {
+    pub id: EntityId,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Worktree {
+    pub id: EntityId,
+    pub project: EntityId,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Session {
+    pub id: EntityId,
+    /// A worktree, or the project itself when the session runs in the
+    /// project's own directory. The tree is ragged on purpose.
+    pub parent: EntityId,
+    pub name: String,
+    /// Opaque to the daemon and to the wire: an id from Layer 4's status
+    /// table, which the client resolves.
+    pub status: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Entity {
+    Project(Project),
+    Worktree(Worktree),
+    Session(Session),
+}
+
+impl Entity {
+    pub fn id(&self) -> EntityId {
+        match self {
+            Entity::Project(p) => p.id,
+            Entity::Worktree(w) => w.id,
+            Entity::Session(s) => s.id,
+        }
+    }
+}
+
+/// Client to daemon.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Request {
+    /// First, always. Anything else before it closes the connection.
+    Hello {
+        fingerprint: u64,
+    },
+    /// The tree: one `Snapshot`, then every change to it.
+    Subscribe,
+    /// Show this session's screen, sized to the client's pane. One session per
+    /// connection; attaching another detaches the first.
+    Attach {
+        session: EntityId,
+        cols: u16,
+        rows: u16,
+    },
+    Detach {
+        session: EntityId,
+    },
+    /// Keys and pastes, already spelled for the child's modes.
+    Input {
+        session: EntityId,
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+    },
+    Resize {
+        session: EntityId,
+        cols: u16,
+        rows: u16,
+    },
+}
+
+/// Daemon to client.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Event {
+    Welcome {
+        pid: u32,
+    },
+    /// The two ends were built against different wires. The daemon closes the
+    /// connection after sending this.
+    Incompatible {
+        daemon_fingerprint: u64,
+    },
+    Snapshot {
+        entities: Vec<Entity>,
+    },
+    Upserted(Entity),
+    Removed(EntityId),
+    /// What changed on the attached session's screen.
+    Screen(Frame),
+    /// A session's child has gone. Its last screen stays.
+    Exited {
+        session: EntityId,
+        code: Option<i32>,
+    },
+    Error {
+        message: String,
+    },
+}

@@ -1,0 +1,12 @@
+[package]
+name = "wf-screen"
+version = "0.1.0"
+description = "A session's screen: bytes in, a grid of cells out"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+wf-core.workspace = true
