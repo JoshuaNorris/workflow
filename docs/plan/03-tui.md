@@ -466,7 +466,8 @@ Four things landed here that later milestones depend on:
 - **The panic hook is installed before `ratatui::init()`**, chained to the previous hook, so a
   panic restores the terminal instead of stranding the shell in raw mode.
 - **`crossterm` is named in `main.rs` and nowhere else** — the D1 adapter rule, from commit one.
-  The CI grep that enforces it is still M3.2.
+  M3.2 enforced it, as a test rather than the CI grep this said, and widened it to two files:
+  `input/chord.rs` translates the key events.
 - **`KeyEventKind::Press` filtering is already in**, because Windows emits `Release`
   unconditionally and every key would otherwise fire twice.
 - **ratatui is pinned once** in `[workspace.dependencies]` as
@@ -541,12 +542,64 @@ Deferred by design: left on a folded node steps out to the parent rather than op
 (M3.7), and label truncation counts chars rather than display width — it becomes one call into the
 width machinery the pane brings at M3.3.
 
-**M3.2 — App skeleton: loop, actions, effects, tests.** *(2 days; depends: M3.1)*
-Refactor M3.1 into the real shape: `tokio::select!` loop producing `Msg`, `update -> Vec<Effect>`,
-`KeyChord` normalisation, the action table, the routing chain, the frame pacer. Headless harness
-(`TestBackend` + `feed(&[keys]) -> buffer_text`), the 500-line CI check, and the
-"no `crossterm` outside two files" check. **Works:** nothing new is visible — but `cargo test`
-drives the whole UI headlessly, which is what makes every later milestone cheap.
+**M3.2 — App skeleton: loop, actions, effects, tests.** ✔ **DONE 2026-09-22** *(depends: M3.1)*
+M3.1 refactored into the real shape: a `tokio::select!` loop over a `Msg` channel,
+`update -> Vec<Effect>`, `KeyChord` normalisation at the boundary, the action table as data, the
+five-stage routing chain, and the token-bucket pacer. Headless harness in `tests/harness/`, and
+both structural rules enforced.
+**Works:** nothing new is visible, which was the point — same tree, same seven bindings, same
+footer. `cargo test` drives the whole UI headlessly in 49 tests across five files, including the
+real `run` loop through `TestBackend`; `cargo lint` and `cargo fmt --check` green.
+
+What landed, and what later milestones lean on:
+
+- **The chain is D5's, in one function with early returns**: hatch, overlay, locked pane, keymap,
+  unhandled. Two of the five stages are for things that do not exist yet — `Ctrl+Q` has nothing to
+  unlock until M3.4, nothing can lock the pane until M3.3 — and both are wired anyway, because the
+  order is the expensive part and a stage nobody asks is a stage nobody notices is missing.
+- **`update` emits effects; `Model` lost `quit`.** There is exactly one real effect (`Quit`) and
+  one waiting for a consumer (`PaneKey`, which M3.4 encodes). A flag would have left the drain
+  declared but never used.
+- **`run` is generic over the backend and takes the app by reference**, so `tests/app.rs` drives
+  the same function `main` does rather than a copy of it. The three things worth knowing about a
+  loop — it draws before anything happens, it stops when asked, it stops when its source dies —
+  are asserted on the real one.
+- **The keymap lives in `Model` as data**, and reads backwards (`chords_for`, `Action::label`). Q6
+  (rebindable keys) is now a different value, not a different `update`.
+
+Five decisions made while building:
+
+- **The structural rules are tests, not CI scripts.** The plan called for two greps in CI; CI does
+  not exist — it is the last unfinished piece of M0 — and a script would have had to be written
+  twice, for bash and for PowerShell. `tests/structure.rs` runs on every `cargo test` on every
+  machine today, and the matrix inherits it for free. M0 now has a milestone entry of its own in
+  the overview saying so, because the rules had quietly acquired a second owner and nowhere to
+  record it.
+- **The `Overlay` trait is pulled forward from M3.7** — the trait and the stack, not any actual
+  overlay. The routing chain needs the stage, and `tests/overlay.rs` implements a probe overlay so
+  the slot is driven rather than declared. Its `draw` takes `&self`, not the `&mut self` D2
+  sketched: an overlay clamping its own scroll mid-draw is exactly how `ui.rs` reached 8,000 lines,
+  and Rule 1 has to hold there too or it holds nowhere.
+- **Crossterm's async `EventStream` is not used.** A dedicated OS thread blocks on `read()` and
+  hands finished `Msg`s to the runtime. It has the same shape from the loop's side, and it keeps a
+  feature flag — and a second reader on the same handle — off a crate we deliberately reach only
+  through ratatui. If `termina` is evaluated at M3.4, this is the file that changes.
+- **Modifier chords now arrive rather than being dropped at the door.** M3.1's `translate`
+  discarded every `Ctrl`/`Alt` chord so that `Ctrl+V` could not arrive as a bare `v`; `KeyChord`
+  carries the modifiers instead, and an unbound chord simply matches nothing. Same behaviour on
+  screen, and `Ctrl+Q` has somewhere to attach at M3.4 without reopening the boundary.
+- **`loop.rs` is `app.rs`**, for the dull reason that `loop` is a keyword and `mod r#loop` is worse
+  than a rename.
+
+Deferred, with reasons: `input/paste.rs` (X4's coalescer) has nothing to coalesce until a pane
+exists, so it goes with M3.4; `model/pane.rs` is one `bool` on `Model` until M3.3 gives it
+something to hold; `update/` split into `mod.rs` + `tree.rs` only, because a `pane.rs` and an
+`overlay.rs` with one line each would be filing, not structure. `Msg::Resize` carries no size —
+the next frame measures it, which is the only measurement Rule 1 trusts.
+
+The pacer is the one piece that is pure groundwork: nothing streams until M3.3, so it only ever
+hands out a token immediately. It is here because *"wait for a message, or for the next frame to
+be allowed"* is a different loop from *"wait for a message"*, and that is the shape being built.
 
 **M3.3 — The embedded pane widget.** *(2 days; depends: M3.2; Layer 1's screen-model *shape* agreed,
 not necessarily built)*

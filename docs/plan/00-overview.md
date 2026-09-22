@@ -291,7 +291,7 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      ├── M2.1 transport + handshake + auto-spawn ──── M2.2 store ── M2.3 deltas ── M2.4 git
      │         (no Layer 1 dependency)
      │
-     ├── M3.0 something on screen ✔ done ── M3.1 tree ✔ done ── M3.2 app skeleton
+     ├── M3.0 something on screen ✔ done ── M3.1 tree ✔ done ── M3.2 app skeleton ✔ done
      │
      └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
                                                             │
@@ -303,6 +303,24 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
 
 **M4.2 is the milestone that makes this feel like the product**: yellow while the agent works, red
 when it wants you, green when it finishes.
+
+### M0 — the CI matrix, and the only piece of M0 still outstanding
+
+*(half a day; no dependencies; nothing is blocking it — `origin` exists)*
+
+Everything else M0 owed is done: the toolchain (Task 1) and the workspace skeleton, which M3.0
+built and which serves M1.0 and M2.0 as well. What is left is a `windows-latest` +
+`ubuntu-latest` matrix running `cargo test`, `cargo lint` and `cargo fmt --check`.
+
+This is written down here, rather than left as a line inside Layer 2's M2.0 entry, because it is
+a repo-wide job that no layer owns and it had acquired a second customer. **M3.2's two structural
+rules — no file over 500 non-test lines (L3 D2, Rule 3) and the terminal library named in two
+files only (L3 D1) — are `cargo test` tests, not CI scripts**, precisely so they do not sit
+dormant until this lands. Running the suite runs them. If CI ever grows a bespoke step for either
+rule, something has gone wrong.
+
+*Works at the end:* a push runs the suite green on Windows and Linux; a file pushed over 500 lines,
+or a `crossterm` import in a third file, turns it red on both.
 
 Two things to do early because they are cheap and de-risk a lot:
 
