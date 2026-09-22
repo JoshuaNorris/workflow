@@ -1,0 +1,15 @@
+[package]
+name = "wf-tui"
+version = "0.1.0"
+description = "Workflow's terminal UI"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wf-tui"
+path = "src/main.rs"
+
+[dependencies]
+ratatui.workspace = true

@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+# The reference tree is a read-only snapshot of nebula and has its own workspace.
+exclude = ["reference"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+ratatui = { version = "0.30", features = ["crossterm_0_29"] }
