@@ -452,15 +452,26 @@ Unlike my first draft, `auto` is *not* hopeless on Windows — see X10.
 
 ## Milestones
 
-**M3.0 — Toolchain, and something on screen.** *(half a day; no dependencies)*
-Rust is **not currently installed on this machine** — `cargo` is not on PATH and there is no
-`~/.cargo`. So: rustup with the **MSVC** toolchain (needs the VS Build Tools C++ workload; a missing
-linker is the classic Windows first-hour blocker — the `gnu` toolchain is the fallback). ratatui
-0.30 needs **Rust 1.88+**. Then an app using `ratatui::init()` / `restore()` that draws a bordered
-box with the terminal size and a running clock, quits on `q`, and **restores the terminal on panic**
-(install the hook before anything else — a panic that leaves raw mode on makes the shell unusable,
-and you will hit it repeatedly). Verify in Windows Terminal *and* the VS Code terminal.
-**Works:** you can see it, and resizing redraws correctly.
+**M3.0 — Toolchain, and something on screen.** ✔ **DONE 2026-09-22** *(half a day; no dependencies)*
+Toolchain: see Task 1 in the overview — rustup MSVC, cargo/rustc 1.98.1, VS Build Tools 17.14.41.
+Built: a cargo workspace (`members = ["crates/*"]`, `exclude = ["reference"]` so nebula's own
+workspace stays out) with `crates/wf-tui`, and a `ratatui::init()` / `restore()` app drawing a
+bordered box with the terminal size and a running clock, quitting on `q`/`Esc`.
+**Works:** confirmed on screen — it draws, resizes redraw correctly, `q` restores the terminal.
+
+Four things landed here that later milestones depend on:
+
+- **The panic hook is installed before `ratatui::init()`**, chained to the previous hook, so a
+  panic restores the terminal instead of stranding the shell in raw mode.
+- **`crossterm` is named in `main.rs` and nowhere else** — the D1 adapter rule, from commit one.
+  The CI grep that enforces it is still M3.2.
+- **`KeyEventKind::Press` filtering is already in**, because Windows emits `Release`
+  unconditionally and every key would otherwise fire twice.
+- **ratatui is pinned once** in `[workspace.dependencies]` as
+  `{ version = "0.30", features = ["crossterm_0_29"] }`. Verified in `Cargo.lock`: exactly one
+  `crossterm`, 0.29.0 — the two-versions-in-one-graph failure did not happen.
+
+Not done: the VS Code terminal pass, and the `windows-latest` + `ubuntu-latest` CI matrix (M0).
 
 **M3.1 — The tree, static and navigable.** *(2 days; depends: M3.0)*
 A hardcoded three-level tree drawn as indented rows with status dots. `j/k` and arrows move the

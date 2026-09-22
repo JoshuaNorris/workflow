@@ -285,12 +285,12 @@ Task 1 is done, so this is now live. The useful property of these plans is that 
 Layer 3 can run for a while with no Layer 1 at all**:
 
 ```
-M0  toolchain ✔ done · workspace skeleton and CI matrix still to do
+M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      │
      ├── M2.1 transport + handshake + auto-spawn ──── M2.2 store ── M2.3 deltas ── M2.4 git
      │         (no Layer 1 dependency)
      │
-     ├── M3.0 something on screen (half a day) ── M3.1 tree ── M3.2 app skeleton
+     ├── M3.0 something on screen ✔ done ── M3.1 tree ── M3.2 app skeleton
      │
      └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
                                                             │
@@ -305,7 +305,10 @@ when it wants you, green when it finishes.
 
 Two things to do early because they are cheap and de-risk a lot:
 
-- **M3.0 is half a day and puts something on screen.** Do it first for morale.
+- ~~**M3.0 is half a day and puts something on screen.** Do it first for morale.~~ **Done
+  2026-09-22** — `wf-tui` draws, resizes and quits in Windows Terminal. The workspace it created
+  (`crates/*`, `reference` excluded, ratatui pinned once in `[workspace.dependencies]`) is the
+  M0/M1.0/M2.0 skeleton as well; only the CI matrix is left of M0.
 - **Spike the `Stop` hook payload before M4.2.** The live payload carries `"background_tasks":[]`.
   If that enumerates live subagents, we can gate "turn finished" on the payload itself and delete
   roughly 400 lines of subagent-tracking. Half a day to find out. *(L4)*
