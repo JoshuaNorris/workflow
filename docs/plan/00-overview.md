@@ -293,6 +293,7 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      │
      ├── M3.0 something on screen ✔ done ── M3.1 tree ✔ done ── M3.2 app skeleton ✔ done
      │         └── M3.3 pane widget ✔ done (local scaffold: alacritty_terminal + portable-pty)
+     │               └── M3.4 typing + paste ✔ built (crossterm-or-termina waits on Josh)
      │
      └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
                                                             │
@@ -340,7 +341,7 @@ Two things to do early because they are cheap and de-risk a lot:
 | Trap | Consequence | Source |
 |---|---|---|
 | Build Tools 2022 installs to `Program Files (x86)`, not `Program Files` — and `vswhere` reports an `installationPath` mid-install, before the compiler exists | A path test says "no MSVC" on a machine that has it. Use `vswhere -requires ...VC.Tools.x86.x64`; for install-finished, check `link.exe`. See Task 1 | Task 1 |
-| `Event::Paste` never fires on Windows (crossterm reads `INPUT_RECORD`s, never ANSI input) | **Multi-line paste into an agent submits after line one.** Product-relevant. Exit: `termina` + `ratatui-termina`, gated at M3.4 | L3 |
+| `Event::Paste` never fires on Windows (crossterm reads `INPUT_RECORD`s, never ANSI input) | **Multi-line paste into an agent submits after line one.** Product-relevant. Mitigated at M3.4 by a paste coalescer; `termina` measured and does deliver real pastes through ConPTY hosts — the switch is Josh's call | L3 |
 | `KeyEventKind::Release` emitted unconditionally on Windows | Every key fires twice unfiltered | L3 |
 | Windows Terminal never sets `COLORTERM` (MS issue open since 2021; fix PR closed unmerged 2026-09-02) | Any COLORTERM truecolor check reports "no" on our primary target | L3 |
 | `Command::new("claude")` fails on Windows — install is `claude.cmd` + an extensionless sh script; `CreateProcess` only appends `.exe` | We need our own PATH+PATHEXT resolution, absolute path handed to Layer 1 | L4 |

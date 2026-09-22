@@ -382,7 +382,8 @@ included — with no protocol extensions.
 without touching `update`.
 
 **Pane lock model.** The pane either has the keyboard or it does not, and it is visible which.
-Enter / Tab-into-pane locks (footer shows `INPUT`); the hatch unlocks. The alternative — the pane
+Enter / Tab-into-pane locks (footer shows `INPUT`); the hatch unlocks. *(As built at M3.4: Enter
+on a session only — it still folds a folder — and Tab is not bound.)* The alternative — the pane
 is always live when focused — leaves no bare keys for the UI at all. See Q5; this decision shapes
 the entire keymap.
 
@@ -673,14 +674,70 @@ Not done, with reasons:
 M3.1's deferred label truncation landed alongside: tree labels are cut by display width with
 `unicode-width`, so a CJK label keeps its ellipsis instead of losing it off the pane edge.
 
-**M3.4 — Input routing, the pane lock, and the Windows paste problem.** *(2 days; depends: M3.3)*
+**M3.4 — Input routing, the pane lock, and the Windows paste problem.** ✔ **BUILT 2026-09-22;
+the backend decision waits on Josh** *(depends: M3.3)*
 The full routing chain, the lock/unlock model with its footer indicator, the hardwired hatch,
 `is_key_press()` filtering with a regression test. Then the Windows paste work (X4): the coalescer,
 and a timeboxed spike on `termina` to see whether it gives us real bracketed paste instead.
-**Works:** *"Enter locks the pane, you type into the shell, pasting a five-line prompt into an agent
-arrives as one paste, and Ctrl+Q always gets you back to the tree — in Windows Terminal, VS Code's
-terminal and conhost."*
-**Decision gate:** crossterm or termina, decided here on evidence.
+**Works:** Enter on a session locks the pane, the footer becomes an `INPUT` badge and
+`ctrl+q back to tree`, you type into the shell, a multi-line paste arrives as one paste, and
+Ctrl+Q always gets you back. Confirmed by running the real binary under a ConPTY and driving it:
+Down, Down, Enter, then `echo typed-%OS%` typed a key at a time into `cmd.exe` in the pane, then
+two lines pasted in one write, then Ctrl+Q and the tree moved again. A child that set mode 2004,
+running *inside* the pane, received `ESC[200~line-one\rline-two ESC[201~` intact, so the whole
+chain (outer ConPTY, crossterm, coalescer, encoder, inner ConPTY) carries a bracketed paste on
+Windows. `cargo test` is 104 tests, 29 of them new. **Not yet tried by Josh in Windows Terminal,
+VS Code's terminal or conhost** — the automated host is a ConPTY, which is what the first two are
+but conhost is not.
+
+What landed, and what later milestones lean on:
+
+- **Enter is `Action::Open`**: into the pane on a session with a live child, a fold everywhere
+  else. The plan had Enter lock outright; that would have left Space as the only fold on a folder
+  row for no gain. Space is `Toggle` and only ever folds. `Model::can_lock_pane` is the single
+  answer both `update` and the footer ask, so the `enter type` hint shows exactly where Enter
+  does that. Tab-into-pane (D5) was not bound — Tab stays unspent until something needs it.
+- **While locked, every key belongs to the child** — Esc, Ctrl+C and the arrows included — and
+  the hatch is the only chord it never sees. The footer shows the badge and the way out and
+  nothing else, because every other hint would be a lie while the pane has the keys.
+- **Keys are encoded in `update`, not in the loop**, and leave as `Effect::PaneWrite`; `PaneKey`
+  is gone. The encoder is `term/keys.rs`, scaffolding for Layer 1's `encode_key` (D5) with the
+  same shape: legacy xterm only, reading the child's modes (`LocalScreen::input_modes` — DECCKM
+  and mode 2004) on every key, because a child flips them at will.
+- **A paste is `Msg::Paste(String)`, one message however many lines.** On unix bracketed paste is
+  switched on and crossterm's own event is used. On Windows it is not switched on (X4's #962), and
+  `input/paste.rs` coalesces instead: a run of **three** text keys, each within 5ms of the last,
+  is a paste. The plan said "longer than ~3"; three is the smallest paste that does harm — two
+  characters and a newline submits after the first line — and no hand lands three keys in 10ms.
+  The coalescer is pure and clock-free; the reader thread `poll`s until the open run's deadline.
+- **The paste markers go on only when the child asked** (mode 2004), newlines become `\r`, and a
+  pasted end marker is stripped. The plan wrapped every burst, which would have printed `[200~` in
+  front of any plain shell.
+- **A paste while the tree has the keyboard is dropped**, not replayed as keys: one Enter or Esc
+  in the clipboard would open the pane or quit the app. M3.7's jump filter is the first overlay
+  that will want text.
+
+**The backend decision (D1), on evidence so far.** `spikes/paste-probe` is two tiny binaries, one
+per library, in a crate with its own workspace so termina never enters the app's graph. Driven
+under a ConPTY host that pastes the way Windows Terminal and VS Code's terminal do:
+
+| | crossterm 0.29 | termina 0.4 |
+|---|---|---|
+| A three-line paste | 28 key events, 2 of them Enter — ConPTY strips the markers and feeds typing | **One paste event**, lines intact |
+
+So termina fixes the thing X4 predicted in both ConPTY hosts, and crossterm structurally cannot.
+Against it: `ratatui-termina` 0.1.0 pins termina **0.3**, a version behind (0.3.3 has the paste
+event too, so the spike's result holds for it); termina's VT mode wants the kitty protocol for
+extended keys, which Windows Terminal stable (1.24) does not have — harmless to us, because X2
+already keeps the keymap legacy-only; and the swap touches exactly `main.rs` and `input/chord.rs`,
+which is what D1's adapter rule bought. **The coalescer is shipped and works**, so there is no
+urgency. The decision is Josh's, after running the probe in conhost and answering Q8.
+
+Not done, with reasons:
+
+- **Hand-testing in the three terminals.** It needs a person with a clipboard.
+- **Q8** (how much paste matters day to day) is still open, and is the other half of the backend
+  decision.
 
 **M3.5 — Wire to Layer 2.** *(2 days; depends: M3.4; Layer 2's snapshot + subscribe + attach
 milestone; Layer 1's screen model)*
@@ -883,7 +940,7 @@ submits after the first line. Three responses, in order:
    ~5ms between them in runs longer than ~3, flush as one chunk, and wrap it in
    `ESC[200~ … ESC[201~` ourselves before handing it to the child. Heuristic and imperfect — a very
    fast typist can trip it — but it is the difference between paste working and not.
-3. **Evaluate `termina` at M3.4** (D1). Its VT mode gives real bracketed paste on Windows 10
+3. **Evaluate `termina` at M3.4** (D1). *(Done: the coalescer shipped and termina was measured — see M3.4.)* Its VT mode gives real bracketed paste on Windows 10
    17763+, which crossterm structurally cannot.
 
 **X5 — Ctrl+C.** In raw mode crossterm disables processed input, so Ctrl+C arrives as a key event
@@ -1067,9 +1124,9 @@ refusing independently of which features we build:
    mouse handling, different font metrics. If it is a target it constrains the keymap further and
    adds a third terminal to every test pass.
 
-5. **Is typing into an agent modal (a lock you enter and leave), or is the focused pane always live?**
-   Modal is unambiguous and leaves bare keys for the UI; always-live means every UI action needs a
-   modifier. **This decides the whole keymap. Needed before M3.4.**
+5. ~~**Is typing into an agent modal (a lock you enter and leave), or is the focused pane always
+   live?**~~ **Answered: modal**, as Josh approved in M3.4's Gate 1, and built at M3.4. Enter on a
+   session locks, Ctrl+Q unlocks, and bare letters stay free for the UI's verbs.
 
 6. **Rebindable keys at v1, or a fixed keymap?** Nebula's rebinding machinery is ~1,530 lines plus a
    settings UI plus a "will your terminal actually deliver this chord" warning system. A fixed map
@@ -1083,3 +1140,5 @@ refusing independently of which features we build:
    Code is a daily gesture, the crossterm Windows bracketed-paste gap (X4) is a first-class problem
    and may justify switching the backend to `termina` early rather than shipping a heuristic
    coalescer. If you mostly type, the coalescer is fine and we stay on the mature crate.
+   *M3.4 shipped the coalescer and measured termina — see that entry. This answer, plus the
+   probe run in conhost, is what decides D1.*
