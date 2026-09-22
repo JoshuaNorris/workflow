@@ -249,7 +249,8 @@ and the difference is visible all the way up:
 
 - **Tree shape.** The middle level is not always present. `project → worktree → session` and
   `project → session` must both render, and rollup has to work across a ragged tree. Layer 3's D4
-  assumed a uniform three-level tree — this needs revisiting at M3.1.
+  assumed a uniform three-level tree; **done at M3.1** — both shapes render and the rollup crosses
+  them, pinned by a test.
 - **Cleanup asymmetry — the important one.** We may remove a worktree we created. We must **never**
   remove, reset or prune the user's own working directory. Ownership has to be recorded on the
   session at creation, not inferred later from the path.
@@ -290,7 +291,7 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      ├── M2.1 transport + handshake + auto-spawn ──── M2.2 store ── M2.3 deltas ── M2.4 git
      │         (no Layer 1 dependency)
      │
-     ├── M3.0 something on screen ✔ done ── M3.1 tree ── M3.2 app skeleton
+     ├── M3.0 something on screen ✔ done ── M3.1 tree ✔ done ── M3.2 app skeleton
      │
      └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
                                                             │

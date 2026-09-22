@@ -1,0 +1,164 @@
+//! Drawing the tree. Reads the model; decides nothing.
+//!
+//! A row is `indent`, a twisty for parents, the status dot, and the label:
+//!
+//! ```text
+//! v * workflow
+//!   v * feat/tree-widget
+//!       * m3.1 the tree
+//! ```
+//!
+//! The dot is the signature idea: a project you folded an hour ago still tells
+//! you that something under it wants you.
+
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::Frame;
+
+use crate::model::status;
+use crate::model::tree::{NodeKind, Row};
+use crate::model::Model;
+use crate::theme::{Role, Theme};
+
+/// Draws the pane and returns the rows viewport, which is what the loop feeds
+/// back into the model as the scroll height.
+pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Rect {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(m.theme.style(Role::Dim))
+        .title(Span::styled(" sessions ", m.theme.style(Role::Accent)));
+    let inner = block.inner(area);
+
+    if inner.width == 0 || inner.height == 0 {
+        frame.render_widget(block, area);
+        return inner;
+    }
+
+    let rows = m.tree.rows();
+    let first = m.tree.scroll().min(rows.len());
+    let visible = rows.len().saturating_sub(first).min(inner.height as usize);
+    let selected = m.tree.selected();
+
+    // The overflow count goes on the bottom border, not over the last row —
+    // a row that silently loses its last few characters is worse than no
+    // indicator at all.
+    let block = match overflow(m, first, visible, rows.len()) {
+        Some(text) => {
+            block.title_bottom(Line::styled(text, m.theme.style(Role::Dim)).right_aligned())
+        }
+        None => block,
+    };
+    frame.render_widget(block, area);
+
+    for (offset, row) in rows[first..first + visible].iter().enumerate() {
+        let row_area = Rect {
+            x: inner.x,
+            y: inner.y + offset as u16,
+            width: inner.width,
+            height: 1,
+        };
+        let is_selected = row.id == selected;
+        // A Paragraph styles its whole area, which is what carries the selection
+        // bar across the full width rather than only under the text.
+        let style = if is_selected {
+            m.theme.selected()
+        } else {
+            Style::default()
+        };
+        frame.render_widget(
+            Paragraph::new(line(row, m, is_selected, inner.width)).style(style),
+            row_area,
+        );
+    }
+
+    inner
+}
+
+/// How many rows are out of sight, and which way. Cheaper to read than a
+/// scrollbar at this width, and it survives a pane two columns wide.
+fn overflow(m: &Model, first: usize, visible: usize, total: usize) -> Option<String> {
+    let above = first;
+    let below = total - first - visible;
+    let (up, down) = (m.caps.pick('↑', '^'), m.caps.pick('↓', 'v'));
+    match (above, below) {
+        (0, 0) => None,
+        (0, b) => Some(format!(" {b} below ")),
+        (a, 0) => Some(format!(" {a} above ")),
+        (a, b) => Some(format!(" {a}{up} {b}{down} ")),
+    }
+}
+
+fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
+    let theme = &m.theme;
+    // indent + twisty + dot + space
+    let gutter = row.depth as usize * 2 + 4;
+    let label = truncate(&row.label, (width as usize).saturating_sub(gutter), m);
+    Line::from(vec![
+        Span::raw("  ".repeat(row.depth as usize)),
+        Span::styled(twisty(row, m), theme.style(Role::Dim)),
+        dot(row, m),
+        Span::raw(" "),
+        Span::styled(label, label_style(row, theme, is_selected)),
+    ])
+}
+
+/// Cut a label that will not fit, and say so.
+///
+/// Counting chars is wrong for CJK and emoji; the width machinery that fixes it
+/// arrives with the pane at M3.3 (`ForcedWidth`) and this becomes one call into
+/// it. A hard clip at the pane edge is the thing worth not shipping — an
+/// ellipsis says "there is more", a severed word says nothing.
+fn truncate(label: &str, room: usize, m: &Model) -> String {
+    if label.chars().count() <= room {
+        return label.to_string();
+    }
+    let ellipsis = m.caps.pick('…', '~');
+    if room <= 1 {
+        return ellipsis.to_string().repeat(room);
+    }
+    let kept: String = label.chars().take(room - 1).collect();
+    format!("{kept}{ellipsis}")
+}
+
+fn twisty(row: &Row, m: &Model) -> String {
+    if !row.has_children {
+        return "  ".to_string();
+    }
+    let glyph = if row.collapsed {
+        m.caps.pick('▸', '>')
+    } else {
+        m.caps.pick('▾', 'v')
+    };
+    format!("{glyph} ")
+}
+
+fn dot(row: &Row, m: &Model) -> Span<'static> {
+    let Some(id) = row.status else {
+        return Span::raw(" ");
+    };
+    let kind = status::kind(id);
+    let glyph = m.caps.pick(kind.glyph.unicode, kind.glyph.ascii);
+    let mut style = m.theme.style(kind.role);
+    // A rolled-up dot is a summary of something below, not a state of its own;
+    // keeping it unemphasised stops a folded project from shouting louder than
+    // the session it is speaking for.
+    if !row.rolled_up {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    Span::styled(glyph.to_string(), style)
+}
+
+fn label_style(row: &Row, theme: &Theme, is_selected: bool) -> Style {
+    if is_selected {
+        // The selection bar already supplies fg and bg; overriding them here
+        // would fight it.
+        return Style::default();
+    }
+    match row.kind {
+        NodeKind::Project => theme.style(Role::Text).add_modifier(Modifier::BOLD),
+        NodeKind::Worktree => theme.style(Role::Muted),
+        NodeKind::Session => theme.style(Role::Text),
+    }
+}

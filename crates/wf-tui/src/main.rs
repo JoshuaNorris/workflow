@@ -1,26 +1,17 @@
-//! M3.0 — the first thing on screen.
+//! Entry point: the terminal, the panic hook, and the event loop.
 //!
-//! A bordered box showing the terminal size and a running clock, quitting on `q`.
-//! Its real job is to prove the toolchain end to end and to get the terminal
-//! teardown right before anything else is built on top: the panic hook is
-//! installed *first*, so a panic can never leave the shell in raw mode.
-//!
-//! `crossterm` is named here and nowhere else in the crate (see plan D1) — the
-//! adapter rule that keeps a later `termina` evaluation a spike, not a rewrite.
+//! `crossterm` is named here and nowhere else in the crate (D1) — the adapter
+//! rule that keeps a later `termina` evaluation a spike rather than a rewrite.
+//! Everything below the key translation is plain data, which is why the same app
+//! runs in `tests/` with no terminal at all.
 
 use std::io;
-use std::time::{Duration, Instant};
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
-use ratatui::{DefaultTerminal, Frame};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::DefaultTerminal;
 
-/// One token back every 16ms is the eventual frame pacer (D2); for now a plain
-/// tick is enough to keep the clock moving on an idle terminal.
-const TICK: Duration = Duration::from_millis(100);
+use wf_tui::theme::{Caps, Theme};
+use wf_tui::{handle_key, sample, view, Key, LayoutReport, Model};
 
 fn main() -> io::Result<()> {
     install_panic_hook();
@@ -43,108 +34,64 @@ fn install_panic_hook() {
 }
 
 fn run(mut terminal: DefaultTerminal) -> io::Result<()> {
-    let started = Instant::now();
-    loop {
-        terminal.draw(|frame| view(frame, started.elapsed()))?;
+    let mut model = Model::new(sample::tree(), Theme::from_env(), Caps::detect());
 
-        // A resize needs no handling: it falls through to the next draw, which
-        // reads the new size from the backend.
-        if event::poll(TICK)? {
-            if let Event::Key(key) = event::read()? {
-                // Windows emits Release for every key; without this filter every
-                // keypress fires twice (plan: Windows traps).
-                let quit = matches!(key.code, KeyCode::Char('q') | KeyCode::Esc);
-                if key.kind == KeyEventKind::Press && quit {
-                    return Ok(());
+    loop {
+        let mut report = LayoutReport::default();
+        terminal.draw(|frame| view(frame, &model, &mut report))?;
+
+        // Rule 1's other half: the view measured, the model applies. If that
+        // moved the viewport, the frame just drawn is stale — redraw before
+        // blocking on input rather than showing it until the next keypress.
+        if model.apply_layout(&report) {
+            continue;
+        }
+
+        // Blocking: nothing animates yet, so there is no reason to wake up. A
+        // resize arrives as an event of its own and falls through to the draw.
+        match event::read()? {
+            Event::Key(key) => {
+                if let Some(key) = translate(key) {
+                    handle_key(&mut model, key);
                 }
             }
+            Event::Resize(_, _) => {}
+            _ => {}
+        }
+
+        if model.quit {
+            return Ok(());
         }
     }
 }
 
-fn view(frame: &mut Frame, elapsed: Duration) {
-    let area = frame.area();
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" Workflow — M3.0 ");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let [size_line, clock_line, _gap, hint_line] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(inner);
-
-    frame.render_widget(
-        Paragraph::new(field(
-            "terminal",
-            format!("{} x {}", area.width, area.height),
-        )),
-        size_line,
-    );
-    frame.render_widget(
-        Paragraph::new(field("running", format_clock(elapsed))),
-        clock_line,
-    );
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            "q or Esc to quit",
-            Style::default().add_modifier(Modifier::DIM),
-        ))),
-        hint_line,
-    );
-}
-
-fn field<'a>(label: &'a str, value: String) -> Line<'a> {
-    Line::from(vec![
-        Span::styled(
-            format!("{label:<9}"),
-            Style::default().add_modifier(Modifier::DIM),
-        ),
-        Span::styled(value, Style::default().add_modifier(Modifier::BOLD)),
-    ])
-}
-
-fn format_clock(elapsed: Duration) -> String {
-    let secs = elapsed.as_secs();
-    let tenths = elapsed.subsec_millis() / 100;
-    format!("{:02}:{:02}.{}", secs / 60, secs % 60, tenths)
-}
-
-#[cfg(test)]
-mod tests {
-    use ratatui::backend::TestBackend;
-    use ratatui::Terminal;
-
-    use super::*;
-
-    #[test]
-    fn clock_rolls_over_into_minutes() {
-        assert_eq!(format_clock(Duration::from_millis(0)), "00:00.0");
-        assert_eq!(format_clock(Duration::from_millis(9_500)), "00:09.5");
-        assert_eq!(format_clock(Duration::from_secs(61)), "01:01.0");
+/// crossterm's `KeyEvent` to ours. The only place the two vocabularies meet.
+fn translate(key: KeyEvent) -> Option<Key> {
+    // Windows emits Release for every key; without this filter every keypress
+    // fires twice (X1).
+    if key.kind != KeyEventKind::Press {
+        return None;
     }
-
-    #[test]
-    fn view_reports_the_terminal_size_and_the_clock() {
-        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
-        terminal
-            .draw(|frame| view(frame, Duration::from_millis(3_400)))
-            .unwrap();
-
-        let screen: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
-
-        assert!(screen.contains("40 x 8"), "{screen}");
-        assert!(screen.contains("00:03.4"), "{screen}");
-        assert!(screen.contains("q or Esc to quit"), "{screen}");
+    // Ctrl+C always quits, whatever the keymap later becomes.
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('c') => Some(Key::Char('q')),
+            _ => None,
+        };
     }
+    let translated = match key.code {
+        KeyCode::Char(c) => Key::Char(c),
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::Esc => Key::Esc,
+        _ => return None,
+    };
+    Some(translated)
 }

@@ -340,7 +340,9 @@ an otherwise idle app, and a correctness edge case (the tick after the last swee
 or a row is stranded mid-gradient). Decoration.
 
 **Cost of being wrong:** moderate. The tree widget is ~300 lines; switching to Miller columns later
-means rewriting it and the focus model. Ask Josh (Q1) before M3.1.
+means rewriting it and the focus model. **Settled (Q1): the single indented tree.** Built at M3.1;
+`model/tree.rs` came out at 302 lines, and the tree turned out to be ragged as well as indented —
+a project whose sessions run in its own working directory has no worktree level at all.
 
 ---
 
@@ -473,13 +475,40 @@ Four things landed here that later milestones depend on:
 
 Not done: the VS Code terminal pass, and the `windows-latest` + `ubuntu-latest` CI matrix (M0).
 
-**M3.1 — The tree, static and navigable.** *(2 days; depends: M3.0)*
-A hardcoded three-level tree drawn as indented rows with status dots. `j/k` and arrows move the
-selection, `h/l` / Enter collapse and expand, the list scrolls when it outgrows the pane, parents
-show a rolled-up dot by rank. Model/view split (Rule 1) from the first commit.
-**Works:** *"a ratatui app in Windows Terminal draws a three-level tree, moves selection with j/k,
-collapses with h, and the project dot turns red when a session under it needs feedback."* The
-signature idea, visible on day two.
+**M3.1 — The tree, static and navigable.** ✔ **DONE 2026-09-22** *(depends: M3.0)*
+A hardcoded tree drawn as indented rows with status dots. `j/k` and arrows move the selection,
+`h/l` / Enter collapse and expand, the list scrolls when it outgrows the pane, parents show a
+rolled-up dot by rank. Model/view split (Rule 1) from the first commit.
+**Works:** the tree draws, `j/k` moves, `h` folds, and a folded project's dot stays red while a
+session under it needs feedback — asserted headlessly in `tests/tree.rs` (16 tests).
+
+What landed, and the four things later milestones lean on:
+
+- **Rule 1 is real, not aspirational.** `view(frame, &Model, &mut LayoutReport)` — the view cannot
+  mutate, so the scroll clamp it would have done mid-draw happens in `Model::apply_layout` after
+  the frame, and the loop redraws when that moved anything. `LayoutReport` already carries
+  `pane_viewport` for M3.3, which is the case that made the seam worth having: a PTY must be
+  resized from a measured rect, after the frame.
+- **The crate is a lib plus a thin bin**, so `tests/` can drive the whole app through `TestBackend`
+  with no terminal (Rule 4). That is most of M3.2's harness, arriving early because it cost
+  nothing once `crossterm` was already behind an adapter.
+- **`Key` is our own enum**, translated from crossterm in `main.rs` alone. `update` only ever sees
+  an `Action`, so Q6 (rebindable keys) stays open at no cost.
+- **The status vocabulary is data** (`model/status.rs`): `{ id, label, rank, role, glyph }`, the
+  `StatusKind` half of the Layer 4 seam, seeded so the tree has something to roll up. Layer 3
+  resolves the role to a colour and picks the glyph by capability; it knows nothing else.
+
+Two decisions made while building, both cheap to revisit:
+
+- **Rank is seven entries, not five.** Nebula's order with unread-finished slotted between running
+  and read-finished, so a parent's dot distinguishes "done, nobody has looked" from "done, seen" —
+  which is the whole point D4 makes about green.
+- **The ragged tree is load-bearing**, per Josh's answer 4: `project → session` renders beside
+  `project → worktree → session`, rollup crosses both, and `tests/tree.rs` pins it.
+
+Deferred by design: `h` on a folded node steps out to the parent rather than opening a jump list
+(M3.7), and label truncation counts chars rather than display width — it becomes one call into the
+width machinery the pane brings at M3.3.
 
 **M3.2 — App skeleton: loop, actions, effects, tests.** *(2 days; depends: M3.1)*
 Refactor M3.1 into the real shape: `tokio::select!` loop producing `Msg`, `update -> Vec<Effect>`,
@@ -864,11 +893,10 @@ refusing independently of which features we build:
 
 ## Open questions for Josh
 
-1. **Single indented tree, or side-by-side columns?** The brief describes a tree; nebula actually
-   ships Miller columns (Projects | Worktrees | Sessions, each with its own cursor). I recommend the
-   tree — one cursor, better narrow, rollup reads adjacently. Columns show more rows per level and
-   scan better with many sessions, at the cost of a three-cursor focus model.
-   **Changes the tree widget and the whole focus/keymap design. Needed before M3.1.**
+1. ~~**Single indented tree, or side-by-side columns?**~~ **Answered: the single indented tree**,
+   and built at M3.1. One cursor, better narrow, rollup reads adjacently. Josh's answer 4 added the
+   part the original question missed: the tree is *ragged*, because a project may run its sessions
+   in its own working directory with no worktree level at all.
 
 2. **Does the terminal emulator run in the TUI process or in the daemon?** Client-side (Layer 2 ships
    bytes + seq) is simpler and proven; daemon-side (Layer 2 ships screen diffs) is better over ssh
