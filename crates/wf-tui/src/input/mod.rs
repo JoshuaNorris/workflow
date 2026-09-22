@@ -13,9 +13,11 @@
 
 pub mod chord;
 pub mod keymap;
+pub mod paste;
 pub mod route;
 
 pub use keymap::Keymap;
+pub use paste::{Coalescer, Input};
 pub use route::Route;
 
 /// A key with no modifier information. The vocabulary is ours, not crossterm's
@@ -119,6 +121,8 @@ pub enum Action {
     CollapseAll,
     ExpandAll,
     Toggle,
+    /// Enter: into the pane on a session, a fold anywhere else.
+    Open,
     Quit,
 }
 
@@ -131,6 +135,7 @@ impl Action {
             Action::Collapse | Action::Expand => "fold",
             Action::CollapseAll | Action::ExpandAll => "fold all",
             Action::Toggle => "toggle",
+            Action::Open => "type",
             Action::Quit => "quit",
         }
     }

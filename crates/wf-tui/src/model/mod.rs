@@ -24,9 +24,9 @@ pub struct Model {
     pub overlays: Vec<Box<dyn Overlay>>,
     /// The agent pane, when something is attached to it.
     pub pane: Option<Pane>,
-    /// True while the agent has the keyboard. Nothing sets it until M3.4, but
-    /// the routing chain asks it on every key, so the stage is live rather than
-    /// pencilled in.
+    /// True while the agent has the keyboard: Enter on a session sets it, the
+    /// hatch and the child's exit clear it. One `bool` rather than a type in
+    /// `model/pane.rs`, because that is all it is.
     pub pane_locked: bool,
     /// The last chord bound to nothing, for a "that key does nothing" hint.
     /// Recorded, never beeped (D5, stage 5); nothing displays it yet.
@@ -54,6 +54,22 @@ impl Model {
     pub fn with_pane(mut self, pane: Pane) -> Model {
         self.pane = Some(pane);
         self
+    }
+
+    /// Whether Enter would give the pane the keyboard: the selection is a
+    /// session and the pane has a live child. Asked by `update`, which acts on
+    /// it, and by the footer, which offers it — one answer, so the hint never
+    /// promises a key that does something else.
+    ///
+    /// Every session opens the same pane today: the scaffold has one shell, not
+    /// one per session. M3.5 attaches the selected session's own.
+    pub fn can_lock_pane(&self) -> bool {
+        let on_session = self
+            .tree
+            .rows()
+            .get(self.tree.selected_index())
+            .is_some_and(|row| row.kind == tree::NodeKind::Session);
+        on_session && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
     }
 
     /// Apply what the frame measured.

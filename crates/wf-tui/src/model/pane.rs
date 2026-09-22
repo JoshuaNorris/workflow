@@ -1,8 +1,8 @@
 //! The attached pane: a screen, what to call it, and whether its child is gone.
 //!
-//! The lock is not here yet — it is still the one `bool` on `Model` that the
-//! routing chain asks, and M3.4 is where it grows the footer indicator and the
-//! rules that make it worth moving. Scroll state arrives with M3.6.
+//! The lock is not here: it is one `bool` on `Model`, and its rules — who may
+//! set it, who clears it — live in `update/pane.rs`. Scroll state arrives with
+//! M3.6.
 
 use ratatui::layout::Rect;
 

@@ -145,8 +145,6 @@ impl App {
                         io.write(&bytes);
                     }
                 }
-                // M3.4 encodes these and sends them to the agent.
-                Effect::PaneKey(_) => {}
             }
         }
         true

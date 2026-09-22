@@ -1,4 +1,5 @@
-//! One line: what the selection is, and what the keys do.
+//! One line: what the selection is, and what the keys do — or, while the pane
+//! has the keyboard, that it does and how to get it back.
 //!
 //! The hints are generated from the keymap's own vocabulary rather than typed
 //! out, so M3.7's help overlay and this line cannot drift apart.
@@ -13,31 +14,52 @@ use crate::model::tree::NodeKind;
 use crate::model::Model;
 use crate::theme::Role;
 
+/// While locked, the footer says so first and says nothing else but the way
+/// out: a user whose arrows have stopped moving the tree needs to know why, and
+/// every other hint would be a lie while the pane has the keys.
+const LOCKED_BADGE: &str = " INPUT ";
+const LOCKED_HINT: (&str, &str) = ("ctrl+q", "back to tree");
+
 /// Every binding there is, which is the point of keeping the map this small:
 /// the footer *is* the help until M3.7 gives it an overlay.
-fn hints(m: &Model) -> [(&'static str, &'static str); 4] {
+///
+/// `enter type` appears only where Enter would do it — on a session, with a
+/// live pane — and goes first there, because it is the one thing a session row
+/// is for.
+fn hints(m: &Model) -> Vec<(&'static str, &'static str)> {
     let arrows = if m.caps.unicode {
         [("↑↓", "move"), ("←→", "fold")]
     } else {
         [("up/dn", "move"), ("lt/rt", "fold")]
     };
-    [arrows[0], arrows[1], ("v/z", "fold all"), ("esc", "quit")]
+    let mut hints = Vec::with_capacity(5);
+    if m.can_lock_pane() {
+        hints.push(("enter", "type"));
+    }
+    hints.extend([arrows[0], arrows[1], ("v/z", "fold all"), ("esc", "quit")]);
+    hints
 }
 
 pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
     if area.height == 0 {
         return;
     }
-    let mut spans = vec![Span::styled(" ", m.theme.style(Role::Dim))];
-    spans.extend(selection_spans(m));
-    spans.push(Span::raw("  "));
+    let (mut spans, hints) = if m.pane_locked {
+        let badge = Span::styled(LOCKED_BADGE, m.theme.style(Role::Accent).reversed());
+        (vec![badge, Span::raw("  ")], vec![LOCKED_HINT])
+    } else {
+        let mut spans = vec![Span::styled(" ", m.theme.style(Role::Dim))];
+        spans.extend(selection_spans(m));
+        spans.push(Span::raw("  "));
+        (spans, hints(m))
+    };
 
     // Hints are dropped whole rather than clipped: a line ending in "q qui"
     // reads as a bug. The selection keeps the space it needs; the hints take
     // what is left, in order, and the rest is what the help overlay is for.
     let mut used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let separator = " · ";
-    for (i, (keys, what)) in hints(m).iter().enumerate() {
+    for (i, (keys, what)) in hints.iter().enumerate() {
         let sep = if i > 0 { separator.chars().count() } else { 0 };
         let width = sep + keys.chars().count() + 1 + what.chars().count();
         if used + width > area.width as usize {

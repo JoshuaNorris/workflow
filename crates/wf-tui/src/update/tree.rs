@@ -4,6 +4,8 @@ use crate::input::Action;
 use crate::model::Model;
 use crate::msg::Effect;
 
+use super::pane;
+
 pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
     match action {
         Action::SelectNext => m.tree.select_next(),
@@ -13,6 +15,11 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::CollapseAll => m.tree.collapse_all(),
         Action::ExpandAll => m.tree.expand_all(),
         Action::Toggle => m.tree.toggle(),
+        Action::Open => {
+            if !pane::lock(m) {
+                m.tree.toggle();
+            }
+        }
         Action::Quit => fx.push(Effect::Quit),
     }
     // Selection moves are what push the viewport around, so follow it here as

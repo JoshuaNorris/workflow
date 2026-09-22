@@ -28,6 +28,7 @@ use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{self, NamedColor, Processor};
 use alacritty_terminal::Term;
 
+use super::keys::InputModes;
 use super::screen::{Attrs, CellRef, Color, ScreenView};
 
 /// Scrollback kept by the scaffold. Nothing reads it until M3.6.
@@ -63,6 +64,16 @@ impl LocalScreen {
     /// of the time; a cursor report or a device-attributes answer otherwise.
     pub fn take_replies(&mut self) -> Vec<u8> {
         std::mem::take(&mut *self.replies.borrow_mut())
+    }
+
+    /// What the child has asked of its input, which is how its keys and
+    /// pastes have to be spelled.
+    pub fn input_modes(&self) -> InputModes {
+        let mode = self.term.mode();
+        InputModes {
+            app_cursor: mode.contains(TermMode::APP_CURSOR),
+            bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+        }
     }
 
     /// Whether the child has switched to the alternate screen. Nothing asks yet;

@@ -6,11 +6,12 @@
 //! all — and why a later `termina` evaluation is a spike rather than a rewrite.
 
 use std::io;
+use std::time::Instant;
 
 use ratatui::crossterm::event::{self, Event};
 use tokio::sync::mpsc::{self, Sender};
 
-use wf_tui::input::chord;
+use wf_tui::input::{chord, Coalescer, Input};
 use wf_tui::model::Pane;
 use wf_tui::term::{LocalPty, LocalScreen, Shell};
 use wf_tui::theme::{Caps, Theme};
@@ -24,6 +25,7 @@ const OPENING_SIZE: (u16, u16) = (80, 24);
 async fn main() -> io::Result<()> {
     install_panic_hook();
     let mut terminal = ratatui::init();
+    set_bracketed_paste(true);
 
     let (tx, mut rx) = mpsc::channel(128);
     let keys = tx.clone();
@@ -42,6 +44,7 @@ async fn main() -> io::Result<()> {
     };
     let result = run(&mut app, &mut terminal, &mut rx).await;
 
+    set_bracketed_paste(false);
     ratatui::restore();
     // The channel first, then the shell: a reader thread blocked handing over
     // output must see the channel close and let go of the PTY, or closing the
@@ -58,9 +61,29 @@ async fn main() -> io::Result<()> {
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        set_bracketed_paste(false);
         ratatui::restore();
         previous(info);
     }));
+}
+
+/// Ask the terminal to mark pastes, everywhere but Windows.
+///
+/// On Windows crossterm never parses the markers, so asking only buys the
+/// newline corruption of crossterm #962 and no paste events (X4); the
+/// coalescer in the reader stands in there. Elsewhere a terminal that honours
+/// it delivers a real `Event::Paste`, and the coalescer never sees the keys.
+fn set_bracketed_paste(on: bool) {
+    if cfg!(windows) {
+        return;
+    }
+    use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+    use ratatui::crossterm::execute;
+    let _ = if on {
+        execute!(io::stdout(), EnableBracketedPaste)
+    } else {
+        execute!(io::stdout(), DisableBracketedPaste)
+    };
 }
 
 /// Blocking terminal reads, on a thread of their own.
@@ -70,20 +93,59 @@ fn install_panic_hook() {
 /// deliberately reach only through ratatui. A dedicated OS thread that blocks on
 /// `read()` and hands finished messages to the runtime is simpler, has the same
 /// shape from the loop's side, and ends when the process does.
+///
+/// Keys go through the paste coalescer on their way out (X4). It holds a run of
+/// text keys until the run is decided, so while one is open the thread waits
+/// only until the run's deadline rather than for the next event.
 fn read_terminal(tx: Sender<Msg>) {
+    let mut paste = Coalescer::new();
     loop {
+        if let Some(due) = paste.deadline() {
+            let wait = due.saturating_duration_since(Instant::now());
+            match event::poll(wait) {
+                Ok(true) => {}
+                Ok(false) => {
+                    if !send(&tx, paste.flush()) {
+                        return;
+                    }
+                    continue;
+                }
+                Err(_) => return,
+            }
+        }
         let Ok(event) = event::read() else { return };
-        let msg = match event {
+        let decided = match event {
             Event::Key(key) => match chord::from_event(key) {
-                Some(chord) => Msg::Key(chord),
+                Some(chord) => paste.push(chord, Instant::now()),
                 None => continue,
             },
-            Event::Resize(_, _) => Msg::Resize,
+            Event::Paste(text) => {
+                let mut out = paste.flush();
+                out.push(Input::Paste(text));
+                out
+            }
+            Event::Resize(_, _) => {
+                if !send(&tx, paste.flush()) || tx.blocking_send(Msg::Resize).is_err() {
+                    return;
+                }
+                continue;
+            }
             _ => continue,
         };
-        // The receiver is gone: the app has quit and this thread is finished.
-        if tx.blocking_send(msg).is_err() {
+        if !send(&tx, decided) {
             return;
         }
     }
+}
+
+/// False once the receiver is gone: the app has quit and the reader is
+/// finished.
+fn send(tx: &Sender<Msg>, inputs: Vec<Input>) -> bool {
+    inputs.into_iter().all(|input| {
+        let msg = match input {
+            Input::Key(chord) => Msg::Key(chord),
+            Input::Paste(text) => Msg::Paste(text),
+        };
+        tx.blocking_send(msg).is_ok()
+    })
 }

@@ -12,11 +12,8 @@
 //! consumed twice, and that bug only exists when the order lives in more than
 //! one place.
 //!
-//! Stages 1 and 3 are for things that do not happen yet — there is a shell in
-//! the pane, but nothing locks it until M3.4, so the hatch has nothing to
-//! unlock. They are wired anyway rather than added later, because the order is
-//! the part that is expensive to get wrong, and a stage that is never asked is a
-//! stage nobody notices is missing.
+//! A paste does not come through here: it is text, not a chord, and it has
+//! exactly one place to go (`update/pane.rs`).
 
 use crate::input::{Action, Key, KeyChord};
 use crate::model::Model;

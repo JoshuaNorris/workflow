@@ -21,6 +21,7 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         // Nothing to change: the next frame measures the new size and
         // `apply_layout` feeds it back. The message exists to force that frame.
         Msg::Resize => {}
+        Msg::Paste(text) => pane::paste(m, &text, fx),
         Msg::PaneOutput(bytes) => pane::output(m, &bytes, fx),
         Msg::PaneExited(code) => pane::exited(m, code),
     }
@@ -28,15 +29,15 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
 
 fn dispatch(m: &mut Model, routed: Route, fx: &mut Vec<Effect>) {
     match routed {
-        // Close everything and give the tree the keyboard back. Both halves are
-        // no-ops today; both are the reason the hatch can never trap anyone.
+        // Close everything and give the tree the keyboard back — the reason
+        // the hatch can never trap anyone.
         Route::Hatch => {
             m.overlays.clear();
             m.pane_locked = false;
         }
         // The overlay already did whatever it does, in `on_key`.
         Route::Overlay => {}
-        Route::Pane(chord) => fx.push(Effect::PaneKey(chord)),
+        Route::Pane(chord) => pane::key(m, chord, fx),
         Route::Action(action) => tree::apply(m, action, fx),
         Route::Unhandled(chord) => m.last_unhandled = Some(chord),
     }

@@ -30,7 +30,9 @@ const DEFAULT: &[Binding] = &[
     bind(KeyChord::plain(Key::Right), Action::Expand),
     bind(KeyChord::char('v'), Action::CollapseAll),
     bind(KeyChord::char('z'), Action::ExpandAll),
-    bind(KeyChord::plain(Key::Enter), Action::Toggle),
+    // Enter is the way into the pane, and still folds a row that has no pane
+    // behind it; Space only ever folds.
+    bind(KeyChord::plain(Key::Enter), Action::Open),
     bind(KeyChord::char(' '), Action::Toggle),
     // Esc is the only way out. `q` is a letter like any other, and letters are
     // reserved (Q5) — a fold-all key that quits by mistype is worse than one

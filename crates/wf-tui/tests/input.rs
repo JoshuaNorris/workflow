@@ -12,6 +12,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use wf_tui::input::chord::from_event;
 use wf_tui::input::route::HATCH;
+use wf_tui::model::Pane;
+use wf_tui::term::LocalScreen;
 use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods};
 
 fn press(code: KeyCode, mods: KeyModifiers) -> Option<KeyChord> {
@@ -97,6 +99,7 @@ fn a_modifier_chord_is_not_the_bare_letter() {
 #[test]
 fn a_locked_pane_gets_the_keys_before_the_tree_does() {
     let mut app = App::new(90, 24);
+    app.model.pane = Some(Pane::new("sh", LocalScreen::new(80, 24)));
     app.model.pane_locked = true;
     let before = app.selected_label();
 
@@ -106,8 +109,8 @@ fn a_locked_pane_gets_the_keys_before_the_tree_does() {
     assert_eq!(
         app.effects,
         vec![
-            Effect::PaneKey(KeyChord::plain(Key::Down)),
-            Effect::PaneKey(KeyChord::char('v')),
+            Effect::PaneWrite(b"[B".to_vec()),
+            Effect::PaneWrite(b"v".to_vec()),
         ]
     );
 }
@@ -145,7 +148,7 @@ fn the_map_is_the_seven_bindings_and_nothing_else() {
         (KeyChord::plain(Key::Right), Action::Expand),
         (KeyChord::char('v'), Action::CollapseAll),
         (KeyChord::char('z'), Action::ExpandAll),
-        (KeyChord::plain(Key::Enter), Action::Toggle),
+        (KeyChord::plain(Key::Enter), Action::Open),
         (KeyChord::char(' '), Action::Toggle),
         (KeyChord::plain(Key::Esc), Action::Quit),
     ] {
@@ -161,9 +164,10 @@ fn the_map_is_the_seven_bindings_and_nothing_else() {
 fn the_table_reads_backwards_for_the_help_it_generates() {
     let keymap = Keymap::default();
     assert_eq!(
-        keymap.chords_for(Action::Toggle),
-        vec![KeyChord::plain(Key::Enter), KeyChord::char(' ')]
+        keymap.chords_for(Action::CollapseAll),
+        vec![KeyChord::char('v')]
     );
+    assert_eq!(keymap.chords_for(Action::Toggle), vec![KeyChord::char(' ')]);
     assert_eq!(Action::CollapseAll.label(), "fold all");
 }
 
