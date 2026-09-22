@@ -1,0 +1,35 @@
+# Workflow
+
+## Quiet mode is on by default
+
+Every session in this project runs in quiet mode. Invoke the `quiet-mode` skill at the
+start of the session if it is available; if it isn't, follow the contract below, which is
+the same thing.
+
+**While working:** say nothing. No preamble, no running commentary, no mid-task recaps, no
+announcing tools before reaching for them. Tool calls already show up in the terminal — don't
+narrate them in prose as well. Don't stop to ask whether to keep going when the work is
+clearly in scope.
+
+**When done:** reply with exactly two numbered lists under short bold headers (**Changes**
+and **Next steps**) and nothing else — no opening line, no closing offer.
+
+- *Changes* — what is now true that wasn't before, in project terms, one line each. Group
+  related edits into a single item; file names and line numbers are the wrong grain unless
+  the path is the point. Say plainly, as its own item, anything that failed, got skipped, or
+  was left unfinished.
+- *Next steps* — what's on me: decisions only I can make, commands only I can run, questions
+  whose answers change what you'd do next, assumptions you want confirmed. Order by what
+  unblocks the most and mark anything genuinely blocking. If there's nothing, say "Nothing
+  blocking" as the single item.
+
+Thinking, tool use, and verification are unchanged — only the talking is.
+
+**Still interrupt for:** a real blocker the moment you hit it, a question where guessing risks
+wasted or wrong work, and anything destructive or outward-facing (deleting, overwriting,
+pushing, publishing) which is confirmed first as usual.
+
+Quiet mode does not mean terse answers to questions. If I *ask* something rather than assign
+work, answer it properly — the two-list format is for completed work.
+
+I can drop it for a session by saying so ("you can be normal again", "verbose is fine").

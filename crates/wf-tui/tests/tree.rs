@@ -162,55 +162,69 @@ fn a_project_without_worktrees_puts_its_sessions_one_level_down() {
 // -- navigation ------------------------------------------------------------
 
 #[test]
-fn j_and_k_walk_the_visible_rows() {
+fn the_arrows_walk_the_visible_rows() {
     let mut app = App::new(90, 24);
     assert_eq!(app.selected_label(), "workflow");
 
-    app.feed(&[Key::Char('j'), Key::Char('j')]);
+    app.feed(&[Key::Down, Key::Down]);
     assert_eq!(app.selected_label(), "m3.1 the tree");
 
-    app.feed(&[Key::Char('k')]);
+    app.feed(&[Key::Up]);
     assert_eq!(app.selected_label(), "feat/tree-widget");
 
-    app.feed(&[Key::Down, Key::Down]);
-    assert_eq!(app.selected_label(), "rollup ranks");
+    app.feed(&[Key::Down, Key::Down, Key::Down]);
+    assert_eq!(app.selected_label(), "feat/palette");
+}
+
+#[test]
+fn the_vim_letters_are_not_bound() {
+    let mut app = App::new(90, 24);
+    let before = app.selected_label();
+    for letter in ['j', 'k', 'h', 'l'] {
+        app.feed(&[Key::Char(letter)]);
+        assert_eq!(
+            app.selected_label(),
+            before,
+            "{letter} should do nothing — bare letters are reserved (Q5)"
+        );
+    }
 }
 
 #[test]
 fn selection_stops_at_both_ends() {
     let mut app = App::new(90, 24);
-    app.feed(&[Key::Char('k'), Key::Char('k')]);
+    app.feed(&[Key::Up, Key::Up]);
     assert_eq!(app.selected_label(), "workflow");
 
     app.feed(&[Key::Char('G')]);
     let last = app.model.tree.rows().last().unwrap().label.clone();
     assert_eq!(app.selected_label(), last);
 
-    app.feed(&[Key::Char('j')]);
+    app.feed(&[Key::Down]);
     assert_eq!(app.selected_label(), last);
 }
 
 #[test]
-fn h_folds_then_steps_out_and_l_unfolds_then_steps_in() {
+fn left_folds_then_steps_out_and_right_unfolds_then_steps_in() {
     let mut app = App::new(90, 24);
-    app.feed(&[Key::Char('j')]); // feat/tree-widget
+    app.feed(&[Key::Down]); // feat/tree-widget
 
-    app.feed(&[Key::Char('h')]);
+    app.feed(&[Key::Left]);
     assert!(!app.shows("m3.1 the tree"), "fold should hide children");
     assert_eq!(app.selected_label(), "feat/tree-widget");
 
-    // Already folded, so the second h steps out to the project.
-    app.feed(&[Key::Char('h')]);
+    // Already folded, so the second left steps out to the project.
+    app.feed(&[Key::Left]);
     assert_eq!(app.selected_label(), "workflow");
 
-    app.feed(&[Key::Char('l')]);
+    app.feed(&[Key::Right]);
     assert_eq!(
         app.selected_label(),
         "feat/tree-widget",
         "already open, so step in"
     );
 
-    app.feed(&[Key::Char('l')]);
+    app.feed(&[Key::Right]);
     assert!(
         app.shows("m3.1 the tree"),
         "unfold should show children again"
@@ -220,11 +234,11 @@ fn h_folds_then_steps_out_and_l_unfolds_then_steps_in() {
 #[test]
 fn folding_a_parent_keeps_the_selection_instead_of_losing_it() {
     let mut app = App::new(90, 24);
-    app.feed(&[Key::Char('j'), Key::Char('j')]); // m3.1 the tree, a leaf
+    app.feed(&[Key::Down, Key::Down]); // m3.1 the tree, a leaf
     assert_eq!(app.selected_label(), "m3.1 the tree");
 
     // Folding the project two levels up hides the selection entirely.
-    app.feed(&[Key::Char('h'), Key::Char('h'), Key::Char('h')]);
+    app.feed(&[Key::Left, Key::Left, Key::Left]);
     assert_eq!(
         app.selected_label(),
         "workflow",
@@ -276,7 +290,7 @@ fn rollup_ranks_unread_finished_above_read() {
 fn rollup_survives_folding_and_the_dot_turns_red() {
     let mut app = App::new(90, 24);
     // Fold everything under the first project.
-    app.feed(&[Key::Char('h')]);
+    app.feed(&[Key::Left]);
 
     assert!(
         !app.shows("m3.1 the tree"),
@@ -339,7 +353,7 @@ fn scroll_never_leaves_a_gap_under_a_list_that_could_fill_it() {
 
     // Unfolding is not needed; folding shortens the list, and the scroll has to
     // come back with it rather than stranding the view past the end.
-    app.feed(&[Key::Char('h'), Key::Char('h')]);
+    app.feed(&[Key::Left, Key::Left]);
     let total = app.model.tree.rows().len();
     assert!(app.model.tree.scroll() + height <= total.max(height));
 }
@@ -379,6 +393,29 @@ fn a_label_too_long_for_the_pane_is_cut_with_an_ellipsis() {
         !line.contains("this pane"),
         "the tail should be gone, not wrapped:\n{line}"
     );
+}
+
+#[test]
+fn the_footer_drops_whole_hints_rather_than_clipping_one() {
+    let app = App::new(52, 12);
+    let footer = app.screen().last().unwrap().clone();
+    assert!(footer.chars().count() <= 52, "footer overflowed:\n{footer}");
+
+    // Whatever survived must have survived whole: a key with no word after it
+    // is a severed hint.
+    for (keys, what) in [
+        ("up/dn", "move"),
+        ("lt/rt", "fold"),
+        ("g/G", "ends"),
+        ("q", "quit"),
+    ] {
+        if footer.contains(keys) {
+            assert!(
+                footer.contains(&format!("{keys} {what}")),
+                "{keys:?} was kept without {what:?}:\n{footer}"
+            );
+        }
+    }
 }
 
 #[test]

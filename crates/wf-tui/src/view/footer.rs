@@ -13,12 +13,17 @@ use crate::model::tree::NodeKind;
 use crate::model::Model;
 use crate::theme::Role;
 
-const HINTS: &[(&str, &str)] = &[
-    ("j/k", "move"),
-    ("h/l", "fold"),
-    ("g/G", "ends"),
-    ("q", "quit"),
-];
+/// The four worth advertising. `PageUp`/`PageDown` and `Home`/`End` are bound
+/// too, but a footer that lists everything is a help overlay (M3.7) in the wrong
+/// place.
+fn hints(m: &Model) -> [(&'static str, &'static str); 4] {
+    let arrows = if m.caps.unicode {
+        [("↑↓", "move"), ("←→", "fold")]
+    } else {
+        [("up/dn", "move"), ("lt/rt", "fold")]
+    };
+    [arrows[0], arrows[1], ("g/G", "ends"), ("q", "quit")]
+}
 
 pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
     if area.height == 0 {
@@ -27,9 +32,21 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
     let mut spans = vec![Span::styled(" ", m.theme.style(Role::Dim))];
     spans.extend(selection_spans(m));
     spans.push(Span::raw("  "));
-    for (i, (keys, what)) in HINTS.iter().enumerate() {
+
+    // Hints are dropped whole rather than clipped: a line ending in "q qui"
+    // reads as a bug. The selection keeps the space it needs; the hints take
+    // what is left, in order, and the rest is what the help overlay is for.
+    let mut used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let separator = " · ";
+    for (i, (keys, what)) in hints(m).iter().enumerate() {
+        let sep = if i > 0 { separator.chars().count() } else { 0 };
+        let width = sep + keys.chars().count() + 1 + what.chars().count();
+        if used + width > area.width as usize {
+            break;
+        }
+        used += width;
         if i > 0 {
-            spans.push(Span::styled(" · ", m.theme.style(Role::Dim)));
+            spans.push(Span::styled(separator, m.theme.style(Role::Dim)));
         }
         spans.push(Span::styled(*keys, m.theme.style(Role::Muted)));
         spans.push(Span::raw(" "));

@@ -198,9 +198,9 @@ impl Tree {
 
     // -- collapse ----------------------------------------------------------
 
-    /// `h` / left: fold the selection if it is an open parent, otherwise step out
-    /// to its parent. The second half is what makes `h` usable as "go up a
-    /// level" without spending a second key on it.
+    /// Left: fold the selection if it is an open parent, otherwise step out to
+    /// its parent. The second half is what makes one key do "go up a level"
+    /// without spending a second one on it.
     pub fn collapse_or_parent(&mut self) {
         let id = self.selected;
         if self.has_children(id) && !self.collapsed.contains(&id) {
@@ -211,7 +211,7 @@ impl Tree {
         }
     }
 
-    /// `l` / right: unfold the selection, or step into it if it is already open.
+    /// Right: unfold the selection, or step into it if it is already open.
     pub fn expand_or_child(&mut self) {
         let id = self.selected;
         if !self.has_children(id) {

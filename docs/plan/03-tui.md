@@ -476,11 +476,11 @@ Four things landed here that later milestones depend on:
 Not done: the VS Code terminal pass, and the `windows-latest` + `ubuntu-latest` CI matrix (M0).
 
 **M3.1 — The tree, static and navigable.** ✔ **DONE 2026-09-22** *(depends: M3.0)*
-A hardcoded tree drawn as indented rows with status dots. `j/k` and arrows move the selection,
-`h/l` / Enter collapse and expand, the list scrolls when it outgrows the pane, parents show a
+A hardcoded tree drawn as indented rows with status dots. Arrows move the selection, left/right
+and Enter collapse and expand, the list scrolls when it outgrows the pane, parents show a
 rolled-up dot by rank. Model/view split (Rule 1) from the first commit.
-**Works:** the tree draws, `j/k` moves, `h` folds, and a folded project's dot stays red while a
-session under it needs feedback — asserted headlessly in `tests/tree.rs` (16 tests).
+**Works:** the tree draws, the arrows move, left folds, and a folded project's dot stays red while
+a session under it needs feedback — asserted headlessly in `tests/tree.rs` (17 tests).
 
 What landed, and the four things later milestones lean on:
 
@@ -506,7 +506,13 @@ Two decisions made while building, both cheap to revisit:
 - **The ragged tree is load-bearing**, per Josh's answer 4: `project → session` renders beside
   `project → worktree → session`, rollup crosses both, and `tests/tree.rs` pins it.
 
-Deferred by design: `h` on a folded node steps out to the parent rather than opening a jump list
+**The vim letters are unbound, on Josh's call (2026-09-22).** `j/k/h/l` were bound alongside the
+arrows in the first cut and then dropped: the arrows already cover movement and folding, and bare
+letters are the scarce resource the moment Q5 is answered either way — an always-live pane needs
+them for the agent, a modal one wants them for verbs. `g/G`, `Space` and `q` stay. A test asserts
+the four letters do nothing, so rebinding them later is a deliberate act rather than a regression.
+
+Deferred by design: left on a folded node steps out to the parent rather than opening a jump list
 (M3.7), and label truncation counts chars rather than display width — it becomes one call into the
 width machinery the pane brings at M3.3.
 

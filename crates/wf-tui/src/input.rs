@@ -38,10 +38,14 @@ pub enum Action {
 
 pub fn action_for(key: Key) -> Option<Action> {
     let action = match key {
-        Key::Char('j') | Key::Down => Action::SelectNext,
-        Key::Char('k') | Key::Up => Action::SelectPrev,
-        Key::Char('h') | Key::Left => Action::Collapse,
-        Key::Char('l') | Key::Right => Action::Expand,
+        // Arrows only for movement and folding. The vim letters are deliberately
+        // unbound: bare letters are the scarce resource once typing into an agent
+        // is in play (Q5), and spending four of them on keys the arrows already
+        // cover is the trade nebula made and regretted.
+        Key::Down => Action::SelectNext,
+        Key::Up => Action::SelectPrev,
+        Key::Left => Action::Collapse,
+        Key::Right => Action::Expand,
         Key::Enter | Key::Char(' ') => Action::Toggle,
         Key::Char('g') | Key::Home => Action::SelectFirst,
         Key::Char('G') | Key::End => Action::SelectLast,
