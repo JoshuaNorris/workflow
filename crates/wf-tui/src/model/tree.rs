@@ -175,27 +175,6 @@ impl Tree {
         }
     }
 
-    pub fn select_first(&mut self) {
-        if let Some(row) = self.rows.first() {
-            self.selected = row.id;
-        }
-    }
-
-    pub fn select_last(&mut self) {
-        if let Some(row) = self.rows.last() {
-            self.selected = row.id;
-        }
-    }
-
-    pub fn select_page(&mut self, pages: isize, page_height: usize) {
-        let step = page_height.max(1) as isize;
-        let last = self.rows.len().saturating_sub(1) as isize;
-        let target = (self.selected_index() as isize + pages * step).clamp(0, last);
-        if let Some(row) = self.rows.get(target as usize) {
-            self.selected = row.id;
-        }
-    }
-
     // -- collapse ----------------------------------------------------------
 
     /// Left: fold the selection if it is an open parent, otherwise step out to

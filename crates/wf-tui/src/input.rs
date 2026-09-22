@@ -15,10 +15,6 @@ pub enum Key {
     Left,
     Right,
     Enter,
-    Home,
-    End,
-    PageUp,
-    PageDown,
     Esc,
 }
 
@@ -26,10 +22,6 @@ pub enum Key {
 pub enum Action {
     SelectNext,
     SelectPrev,
-    SelectFirst,
-    SelectLast,
-    PageDown,
-    PageUp,
     Collapse,
     Expand,
     Toggle,
@@ -47,10 +39,6 @@ pub fn action_for(key: Key) -> Option<Action> {
         Key::Left => Action::Collapse,
         Key::Right => Action::Expand,
         Key::Enter | Key::Char(' ') => Action::Toggle,
-        Key::Char('g') | Key::Home => Action::SelectFirst,
-        Key::Char('G') | Key::End => Action::SelectLast,
-        Key::PageDown => Action::PageDown,
-        Key::PageUp => Action::PageUp,
         Key::Char('q') | Key::Esc => Action::Quit,
         _ => return None,
     };

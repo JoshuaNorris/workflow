@@ -477,7 +477,7 @@ Not done: the VS Code terminal pass, and the `windows-latest` + `ubuntu-latest` 
 
 **M3.1 — The tree, static and navigable.** ✔ **DONE 2026-09-22** *(depends: M3.0)*
 A hardcoded tree drawn as indented rows with status dots. Arrows move the selection, left/right
-and Enter collapse and expand, the list scrolls when it outgrows the pane, parents show a
+and `Enter` collapse and expand, the list scrolls when it outgrows the pane, parents show a
 rolled-up dot by rank. Model/view split (Rule 1) from the first commit.
 **Works:** the tree draws, the arrows move, left folds, and a folded project's dot stays red while
 a session under it needs feedback — asserted headlessly in `tests/tree.rs` (17 tests).
@@ -506,11 +506,19 @@ Two decisions made while building, both cheap to revisit:
 - **The ragged tree is load-bearing**, per Josh's answer 4: `project → session` renders beside
   `project → worktree → session`, rollup crosses both, and `tests/tree.rs` pins it.
 
-**The vim letters are unbound, on Josh's call (2026-09-22).** `j/k/h/l` were bound alongside the
-arrows in the first cut and then dropped: the arrows already cover movement and folding, and bare
-letters are the scarce resource the moment Q5 is answered either way — an always-live pane needs
-them for the agent, a modal one wants them for verbs. `g/G`, `Space` and `q` stay. A test asserts
-the four letters do nothing, so rebinding them later is a deliberate act rather than a regression.
+**The keymap is six bindings, on Josh's call (2026-09-22): four arrows, `Enter`/`Space`, `q`.**
+The first cut also had `j/k/h/l`, `g/G`, `Home`/`End` and `PageUp`/`PageDown`; all were dropped to
+keep the starting map as small as it can be. Two reasons this is the right direction rather than a
+loss. Bare letters are the scarce resource the moment Q5 is answered either way — an always-live
+pane needs them for the agent, a modal one wants them for verbs — and the map is now small enough
+that the footer *is* the help screen, which is worth something until M3.7 builds a real one.
+
+`Model` keeps `tree_height` (the scroll clamp needs it) but `Tree` lost `select_first`,
+`select_last` and `select_page` along with the keys that called them: about fifteen lines, and
+they come back with M3.2's action table if they are wanted. The scrolling tests now walk to the
+ends with repeated arrows, which exercises the clamp on every step rather than in one leap —
+a better test than the one it replaced. One test pins the whole decision: the six bare letters
+that used to be bound now do nothing.
 
 Deferred by design: left on a folded node steps out to the parent rather than opening a jump list
 (M3.7), and label truncation counts chars rather than display width — it becomes one call into the

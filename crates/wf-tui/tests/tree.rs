@@ -118,6 +118,17 @@ impl App {
     }
 }
 
+/// Enough Downs to reach the last row of any tree in these tests, and enough
+/// Ups to get back. Walking is the only way there now that the jump keys are
+/// gone, and it exercises the scroll on every step rather than in one leap.
+fn to_bottom() -> Vec<Key> {
+    vec![Key::Down; 64]
+}
+
+fn to_top() -> Vec<Key> {
+    vec![Key::Up; 64]
+}
+
 // -- shape -----------------------------------------------------------------
 
 #[test]
@@ -177,15 +188,17 @@ fn the_arrows_walk_the_visible_rows() {
 }
 
 #[test]
-fn the_vim_letters_are_not_bound() {
+fn only_the_arrows_move_the_selection() {
+    // The keymap is deliberately four arrows, a toggle and a quit. Everything
+    // else stays unbound until there is a reason to spend it.
     let mut app = App::new(90, 24);
     let before = app.selected_label();
-    for letter in ['j', 'k', 'h', 'l'] {
+    for letter in ['j', 'k', 'h', 'l', 'g', 'G'] {
         app.feed(&[Key::Char(letter)]);
         assert_eq!(
             app.selected_label(),
             before,
-            "{letter} should do nothing — bare letters are reserved (Q5)"
+            "{letter} should do nothing — the bare letters are all still free"
         );
     }
 }
@@ -196,12 +209,12 @@ fn selection_stops_at_both_ends() {
     app.feed(&[Key::Up, Key::Up]);
     assert_eq!(app.selected_label(), "workflow");
 
-    app.feed(&[Key::Char('G')]);
     let last = app.model.tree.rows().last().unwrap().label.clone();
+    app.feed(&to_bottom());
     assert_eq!(app.selected_label(), last);
 
     app.feed(&[Key::Down]);
-    assert_eq!(app.selected_label(), last);
+    assert_eq!(app.selected_label(), last, "and it does not fall off");
 }
 
 #[test]
@@ -324,7 +337,7 @@ fn the_list_scrolls_to_keep_the_selection_visible() {
     assert!(app.model.tree.rows().len() > app.model.tree_height);
     assert_eq!(app.model.tree.scroll(), 0);
 
-    app.feed(&[Key::Char('G')]);
+    app.feed(&to_bottom());
     let last = app.model.tree.rows().last().unwrap().label.clone();
     assert!(
         app.shows(&last),
@@ -338,7 +351,7 @@ fn the_list_scrolls_to_keep_the_selection_visible() {
         app.dump()
     );
 
-    app.feed(&[Key::Char('g')]);
+    app.feed(&to_top());
     assert_eq!(app.model.tree.scroll(), 0);
     assert!(app.shows("workflow"));
 }
@@ -346,7 +359,7 @@ fn the_list_scrolls_to_keep_the_selection_visible() {
 #[test]
 fn scroll_never_leaves_a_gap_under_a_list_that_could_fill_it() {
     let mut app = App::new(90, 10);
-    app.feed(&[Key::Char('G')]);
+    app.feed(&to_bottom());
     let height = app.model.tree_height;
     let total = app.model.tree.rows().len();
     assert_eq!(app.model.tree.scroll(), total - height);
@@ -368,7 +381,7 @@ fn the_pane_says_how_many_rows_are_out_of_sight() {
         app.dump()
     );
 
-    app.feed(&[Key::Char('G')]);
+    app.feed(&to_bottom());
     assert!(
         app.shows(&format!("{hidden} above")),
         "and the other way round at the bottom:\n{}",
@@ -403,12 +416,7 @@ fn the_footer_drops_whole_hints_rather_than_clipping_one() {
 
     // Whatever survived must have survived whole: a key with no word after it
     // is a severed hint.
-    for (keys, what) in [
-        ("up/dn", "move"),
-        ("lt/rt", "fold"),
-        ("g/G", "ends"),
-        ("q", "quit"),
-    ] {
+    for (keys, what) in [("up/dn", "move"), ("lt/rt", "fold"), ("q", "quit")] {
         if footer.contains(keys) {
             assert!(
                 footer.contains(&format!("{keys} {what}")),

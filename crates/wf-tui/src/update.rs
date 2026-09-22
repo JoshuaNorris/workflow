@@ -14,10 +14,6 @@ pub fn update(m: &mut Model, action: Action) {
     match action {
         Action::SelectNext => m.tree.select_next(),
         Action::SelectPrev => m.tree.select_prev(),
-        Action::SelectFirst => m.tree.select_first(),
-        Action::SelectLast => m.tree.select_last(),
-        Action::PageDown => m.tree.select_page(1, m.tree_height),
-        Action::PageUp => m.tree.select_page(-1, m.tree_height),
         Action::Collapse => m.tree.collapse_or_parent(),
         Action::Expand => m.tree.expand_or_child(),
         Action::Toggle => m.tree.toggle(),

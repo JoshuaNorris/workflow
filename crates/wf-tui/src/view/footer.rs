@@ -13,16 +13,15 @@ use crate::model::tree::NodeKind;
 use crate::model::Model;
 use crate::theme::Role;
 
-/// The four worth advertising. `PageUp`/`PageDown` and `Home`/`End` are bound
-/// too, but a footer that lists everything is a help overlay (M3.7) in the wrong
-/// place.
-fn hints(m: &Model) -> [(&'static str, &'static str); 4] {
+/// Every binding there is, which is the point of keeping the map this small:
+/// the footer *is* the help until M3.7 gives it an overlay.
+fn hints(m: &Model) -> [(&'static str, &'static str); 3] {
     let arrows = if m.caps.unicode {
         [("↑↓", "move"), ("←→", "fold")]
     } else {
         [("up/dn", "move"), ("lt/rt", "fold")]
     };
-    [arrows[0], arrows[1], ("g/G", "ends"), ("q", "quit")]
+    [arrows[0], arrows[1], ("q", "quit")]
 }
 
 pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
