@@ -11,3 +11,6 @@
 Thumbs.db
 *.swp
 .idea/
+
+# Spikes are standalone crates with their own workspaces and builds.
+/spikes/*/target/

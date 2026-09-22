@@ -1,0 +1,12 @@
+[package]
+name = "paste-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Its own workspace: the spike must not put termina into the app's graph.
+[workspace]
+
+[dependencies]
+ratatui = { version = "0.30", features = ["crossterm_0_29"] }
+termina = "0.4"
