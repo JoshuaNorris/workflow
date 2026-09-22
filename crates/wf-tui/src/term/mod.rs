@@ -1,20 +1,19 @@
-//! The agent pane's screen: the seam Layer 1 fills, and the widget that draws it.
+//! The agent pane's screen: the seam, the screen the daemon sends, and the
+//! widget that draws it.
 //!
 //! * [`screen`] — `ScreenView`, the trait. Layer 3 owns it.
+//! * [`remote`] — `RemoteScreen`, a copy of a session's screen kept up to date
+//!   from the frames the daemon sends. The emulator is in the daemon (L1 D3);
+//!   nothing in this crate parses a byte of a child's output.
 //! * [`widget`] — `ScreenWidget`, which draws any `ScreenView`.
-//! * [`local`], [`pty`] and [`keys`] — **scaffolding**: a screen and a shell
-//!   owned by this process, and the spelling of what is typed into it, so the
-//!   pane is live before Layers 1 and 2 exist. All three go when the pane
-//!   reaches a session through the daemon (M3.5).
+//! * [`keys`] — how what is typed is spelled for the child.
 
 pub mod keys;
-pub mod local;
-pub mod pty;
+pub mod remote;
 pub mod screen;
 pub mod widget;
 
 pub use keys::{encode_key, encode_paste, InputModes};
-pub use local::LocalScreen;
-pub use pty::{LocalPty, PaneIo, Shell};
+pub use remote::RemoteScreen;
 pub use screen::ScreenView;
 pub use widget::ScreenWidget;

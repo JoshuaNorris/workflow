@@ -1,4 +1,4 @@
-//! Entry point: the terminal, the panic hook, and the source of messages.
+//! Entry point: the terminal, the panic hook, and the sources of messages.
 //!
 //! One of exactly two files allowed to name `termina` (D1); the other is
 //! `input/chord.rs`, which translates its key events. Everything below those two
@@ -15,14 +15,9 @@ use ratatui::Terminal;
 use tokio::sync::mpsc::{self, Sender};
 
 use wf_tui::input::chord;
-use wf_tui::model::Pane;
-use wf_tui::term::{LocalPty, LocalScreen, Shell};
+use wf_tui::model::tree::TreeBuilder;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{run, sample, App, Model, Msg};
-
-/// What the shell is opened at. The first frame measures the real pane and
-/// resizes it straight away; this only has to be a size a shell can start in.
-const OPENING_SIZE: (u16, u16) = (80, 24);
+use wf_tui::{link, run, App, Model, Msg};
 
 /// The modes the app switches on, in the order it does. Leaving undoes them in
 /// reverse, on the way out and from the panic hook alike.
@@ -43,27 +38,21 @@ async fn main() -> io::Result<()> {
     let keys = tx.clone();
     std::thread::spawn(move || read_terminal(events, keys));
 
-    let model = Model::new(sample::tree(), Theme::from_env(), Caps::detect());
-    let (cols, rows) = OPENING_SIZE;
-    let shell = Shell::detect();
-    let mut app = match LocalPty::spawn(&shell, cols, rows, tx) {
-        Ok(pty) => {
-            let pane = Pane::new(shell.name(), LocalScreen::new(cols, rows));
-            App::new(model.with_pane(pane)).with_pane_io(Box::new(pty), OPENING_SIZE)
-        }
-        // No shell is not a reason to have no tree; the pane says it is empty.
-        Err(_) => App::new(model),
-    };
+    // Empty until the daemon's snapshot arrives; the pane says what it is
+    // waiting for meanwhile.
+    let model = Model::new(
+        TreeBuilder::new().build(),
+        Theme::from_env(),
+        Caps::detect(),
+    );
+    let outbox = link::spawn(link::address(), tx);
+    let mut app = App::new(model).with_outbox(Box::new(outbox));
     let result = run(&mut app, &mut terminal, &mut rx).await;
 
     let _ = leave(terminal.backend_mut());
-    // Dropping the terminal hands the console its original modes back.
+    // Dropping the terminal hands the console its original modes back. The
+    // sessions are the daemon's and carry on without us.
     drop(terminal);
-    // The channel first, then the shell: a reader thread blocked handing over
-    // output must see the channel close and let go of the PTY, or closing the
-    // pseudoconsole waits on it.
-    drop(rx);
-    drop(app);
     result
 }
 

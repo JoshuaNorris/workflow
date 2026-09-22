@@ -13,11 +13,14 @@
 //! * [`input`] — normalise a chord, route it, look it up.
 //! * [`update`] — the only `&mut Model` in the crate.
 //! * [`view`] — `&Model` only, and a `LayoutReport` back (Rule 1).
-//! * [`term`] — the pane's screen seam, its widget, and the local scaffold.
+//! * [`term`] — the pane's screen seam, the screen the daemon sends, and the
+//!   widget that draws it.
+//! * [`link`] — the connection to the daemon, kept up on a task of its own.
 //! * [`app`] — the loop that joins them, generic over the backend.
 
 pub mod app;
 pub mod input;
+pub mod link;
 pub mod model;
 pub mod msg;
 pub mod overlay;

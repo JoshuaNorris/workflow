@@ -34,6 +34,39 @@ fn sources() -> Vec<(String, String)> {
     found
 }
 
+/// Every `.rs` file under every crate's `src/`, named `crate/path`. The line
+/// limit is a repo rule, not a UI one; it lives here only because this is
+/// where the tests for it already were.
+fn workspace_sources() -> Vec<(String, String)> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates/")
+        .to_path_buf();
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&crates).expect("crates/ should be readable") {
+        let src = entry.expect("a crate").path().join("src");
+        if !src.is_dir() {
+            continue;
+        }
+        let name = src
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut files = Vec::new();
+        collect(&src, &src, &mut files);
+        found.extend(
+            files
+                .into_iter()
+                .map(|(f, body)| (format!("{name}/{f}"), body)),
+        );
+    }
+    found.sort();
+    found
+}
+
 fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
     for entry in fs::read_dir(dir).expect("src/ should be readable") {
         let path = entry.expect("a directory entry").path();
@@ -84,7 +117,7 @@ fn production_lines(source: &str) -> usize {
 
 #[test]
 fn no_file_is_over_the_limit() {
-    let over: Vec<String> = sources()
+    let over: Vec<String> = workspace_sources()
         .iter()
         .map(|(name, body)| (name, production_lines(body)))
         .filter(|(_, lines)| *lines > LIMIT)

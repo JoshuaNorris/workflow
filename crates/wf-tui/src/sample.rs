@@ -1,4 +1,6 @@
-//! A hardcoded tree, standing in for Layer 2's snapshot until M3.5 wires one up.
+//! A hardcoded tree, for the tests. The app itself shows the daemon's since
+//! M3.5; this stays because a test about folding or rollup should not need a
+//! daemon to have something to fold.
 //!
 //! It is shaped to exercise the cases that are easy to get wrong rather than to
 //! look tidy: a project whose sessions sit in worktrees, a project with no

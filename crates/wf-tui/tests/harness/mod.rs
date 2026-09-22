@@ -12,8 +12,41 @@ use ratatui::buffer::Cell;
 use ratatui::style::Color;
 use ratatui::Terminal;
 
+use wf_core::proto::{EntityId, Event};
+use wf_core::screen::Grid;
+use wf_screen::Screen;
+use wf_tui::model::Pane;
+use wf_tui::term::RemoteScreen;
 use wf_tui::theme::{Caps, Theme};
 use wf_tui::{sample, view, Effect, KeyChord, LayoutReport, Model, Msg};
+
+/// The session a hand-made pane shows.
+pub const SESSION: EntityId = EntityId(1);
+
+/// A pane on [`SESSION`], blank, at 80×24 until the first frame fits it.
+pub fn pane(title: &str) -> Pane {
+    Pane::new(SESSION, title, RemoteScreen::new(80, 24))
+}
+
+/// A screen showing what `bytes` would put on one, as the daemon would send
+/// it: parsed by the daemon's emulator, carried as a frame.
+pub fn remote(cols: u16, rows: u16, bytes: &str) -> RemoteScreen {
+    let mut emulator = Screen::new(cols, rows);
+    emulator.feed(bytes.as_bytes());
+    let mut screen = RemoteScreen::new(cols, rows);
+    if let Some(frame) = emulator.grid().diff(None, SESSION) {
+        screen.apply(&frame);
+    }
+    screen
+}
+
+/// The daemon's half of a session, for `App::output`: its emulator, and the
+/// grid it last sent.
+struct Daemonside {
+    session: EntityId,
+    screen: Screen,
+    sent: Option<Grid>,
+}
 
 pub struct App {
     pub model: Model,
@@ -24,6 +57,7 @@ pub struct App {
     /// What the last frame measured, after the loop's second draw if it took one.
     pub report: LayoutReport,
     terminal: Terminal<TestBackend>,
+    daemon: Option<Daemonside>,
 }
 
 impl App {
@@ -41,6 +75,7 @@ impl App {
             effects: Vec::new(),
             report: LayoutReport::default(),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
+            daemon: None,
         };
         app.draw();
         app
@@ -72,9 +107,32 @@ impl App {
         self
     }
 
-    /// Bytes from the pane's child, as if its PTY had just produced them.
+    /// Bytes from the pane's child, as the daemon would pass them on: into its
+    /// emulator, at the pane's size, and out as the frame that changed.
     pub fn output(&mut self, bytes: &str) -> &mut Self {
-        self.send(Msg::PaneOutput(bytes.as_bytes().to_vec()));
+        let pane = self.model.pane.as_ref().expect("a pane to print into");
+        let (session, (cols, rows)) = (pane.session, pane.size());
+        if self.daemon.as_ref().map(|d| d.session) != Some(session) {
+            self.daemon = Some(Daemonside {
+                session,
+                screen: Screen::new(cols, rows),
+                sent: None,
+            });
+        }
+        let d = self.daemon.as_mut().unwrap();
+        if d.screen.size() != (cols, rows) {
+            d.screen.resize(cols, rows);
+        }
+        d.screen.feed(bytes.as_bytes());
+        // The daemon answers the child's questions itself; nothing reaches
+        // the app.
+        let _ = d.screen.take_replies();
+        let grid = d.screen.grid();
+        let frame = grid.diff(d.sent.as_ref(), session);
+        d.sent = Some(grid);
+        if let Some(frame) = frame {
+            self.send(Msg::Daemon(Event::Screen(frame)));
+        }
         self.draw();
         self
     }

@@ -1,10 +1,12 @@
 //! What comes in, and what goes out.
 //!
-//! `Msg` is everything that can wake the app: a key, output from the pane's
-//! child, a snapshot delta at M3.5. `Effect` is everything the app asks the
-//! outside world for. Keeping both as plain data is what makes the loop
+//! `Msg` is everything that can wake the app: a key, a paste, word from the
+//! daemon or about the connection to it. `Effect` is everything the app asks
+//! the outside world for. Keeping both as plain data is what makes the loop
 //! swappable — the tests push `Msg`s straight in and read `Effect`s straight
-//! out, with no terminal and no runtime in the way.
+//! out, with no terminal, no socket and no runtime in the way.
+
+use wf_core::proto::{Event, Request};
 
 use crate::input::KeyChord;
 
@@ -17,10 +19,18 @@ pub enum Msg {
     /// The terminal changed size. Carries no size: the next frame measures it,
     /// which is the only measurement Rule 1 trusts.
     Resize,
-    /// Bytes from the pane's child, in the order it wrote them.
-    PaneOutput(Vec<u8>),
-    /// The pane's child exited, with its code when the platform gave one.
-    PaneExited(Option<i32>),
+    /// The connection to the daemon came up or went down.
+    Link(LinkEvent),
+    /// Something the daemon said: the tree, a change to it, a screen frame.
+    Daemon(Event),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum LinkEvent {
+    /// Connected, and the daemon accepted the handshake.
+    Up,
+    /// Not connected, and why, in words. Sent again on every failed retry.
+    Down(String),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -29,8 +39,10 @@ pub enum Effect {
     /// thing `update` currently asks for goes out the same door as everything
     /// that comes later, so the drain is exercised rather than merely declared.
     Quit,
-    /// Bytes for the pane's child: what was typed or pasted into it, already
-    /// spelled for its modes, and the emulator's own answers — the cursor
-    /// report ConPTY blocks on, device attributes.
+    /// Bytes for the attached session's child: what was typed or pasted into
+    /// it, already spelled for its modes. The loop addresses it to the pane's
+    /// session.
     PaneWrite(Vec<u8>),
+    /// Anything else for the daemon.
+    Send(Request),
 }

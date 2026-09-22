@@ -1,20 +1,70 @@
-//! The pane: what its child said, what is typed into it, and who has the
+//! The pane: which session it shows, what is typed into it, and who has the
 //! keyboard.
 
-use crate::input::KeyChord;
-use crate::model::Model;
-use crate::msg::Effect;
-use crate::term::{encode_key, encode_paste};
+use wf_core::proto::{EntityId, Request};
 
-pub fn output(m: &mut Model, bytes: &[u8], fx: &mut Vec<Effect>) {
-    let Some(pane) = &mut m.pane else { return };
-    pane.screen.feed(bytes);
-    // Answered in the same turn as the question, because the child may be
-    // blocked on it — ConPTY is, at startup, until its cursor report arrives.
-    let replies = pane.screen.take_replies();
-    if !replies.is_empty() {
-        fx.push(Effect::PaneWrite(replies));
+use crate::input::KeyChord;
+use crate::model::tree::NodeKind;
+use crate::model::{Link, Model, Pane};
+use crate::msg::Effect;
+use crate::term::{encode_key, encode_paste, RemoteScreen};
+
+/// What a session is attached at when nothing has been measured yet.
+const FALLBACK_SIZE: (u16, u16) = (80, 24);
+
+/// Show the session the selection is on.
+///
+/// On a session, that session. On a project or worktree, the pane keeps what
+/// it shows if that lives beneath it, and otherwise shows the first session
+/// that does — so opening the app on a project already shows its shell. Only
+/// while connected: attaching is a request to the daemon.
+pub fn follow(m: &mut Model, fx: &mut Vec<Effect>) {
+    if m.link != Link::Up || m.tree.is_empty() {
+        return;
     }
+    let selected = m.tree.selected();
+    let target = if m.tree.node(selected).kind == NodeKind::Session {
+        Some(selected)
+    } else {
+        let shown = m.pane.as_ref().and_then(|p| m.tree.find(p.session.0));
+        if shown.is_some_and(|id| m.tree.is_within(id, selected)) {
+            return;
+        }
+        m.tree.first_session(selected)
+    };
+    let Some(target) = target else { return };
+    let node = m.tree.node(target);
+    let session = EntityId(node.key);
+    if m.pane.as_ref().is_some_and(|p| p.session == session) {
+        return;
+    }
+    let title = node.label.clone();
+    let size = m
+        .pane
+        .as_ref()
+        .map(Pane::size)
+        .or(m.pane_area)
+        .unwrap_or(FALLBACK_SIZE);
+    m.pane = Some(Pane::new(session, title, RemoteScreen::new(size.0, size.1)));
+    m.pane_locked = false;
+    attach(m, fx);
+}
+
+/// Ask the daemon for the pane's session, at the pane's size. Also how a pane
+/// that survived a lost connection gets its screen back: the daemon starts
+/// every attach with the whole screen.
+pub fn attach(m: &mut Model, fx: &mut Vec<Effect>) {
+    let Some(pane) = &mut m.pane else { return };
+    let (cols, rows) = pane.size();
+    pane.told = Some((cols, rows));
+    // A daemon that restarted has a new child behind the same id; if that one
+    // has exited as well, the attach says so.
+    pane.exited = None;
+    fx.push(Effect::Send(Request::Attach {
+        session: pane.session,
+        cols,
+        rows,
+    }));
 }
 
 pub fn exited(m: &mut Model, code: Option<i32>) {

@@ -12,9 +12,11 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 
+use wf_core::proto::{EntityId, Request};
 use wf_tui::app::RESIZE_DEBOUNCE;
+use wf_tui::link::Outbox;
 use wf_tui::model::Pane;
-use wf_tui::term::{LocalScreen, PaneIo};
+use wf_tui::term::RemoteScreen;
 use wf_tui::theme::{Caps, Theme};
 use wf_tui::{run, sample, App, Key, Model, Msg};
 
@@ -86,32 +88,43 @@ async fn a_burst_of_messages_all_land_before_it_quits() {
     assert!(app.model.tree.scroll() > 0, "and the view followed it");
 }
 
-// -- the pane's PTY --------------------------------------------------------
+// -- what the daemon is asked ----------------------------------------------
 
-/// A PTY with nothing behind it: remembers what it was asked to do.
+/// A daemon with nothing behind it: remembers what it was asked.
 #[derive(Clone, Default)]
 struct Recorder {
-    writes: Rc<RefCell<Vec<u8>>>,
-    resizes: Rc<RefCell<Vec<(u16, u16)>>>,
+    sent: Rc<RefCell<Vec<Request>>>,
 }
 
-impl PaneIo for Recorder {
-    fn write(&mut self, bytes: &[u8]) {
-        self.writes.borrow_mut().extend_from_slice(bytes);
-    }
-
-    fn resize(&mut self, cols: u16, rows: u16) {
-        self.resizes.borrow_mut().push((cols, rows));
+impl Recorder {
+    fn resizes(&self) -> Vec<(u16, u16)> {
+        self.sent
+            .borrow()
+            .iter()
+            .filter_map(|r| match r {
+                Request::Resize { cols, rows, .. } => Some((*cols, *rows)),
+                _ => None,
+            })
+            .collect()
     }
 }
 
+impl Outbox for Recorder {
+    fn send(&mut self, req: Request) {
+        self.sent.borrow_mut().push(req);
+    }
+}
+
+const SESSION: EntityId = EntityId(4);
 const OPENED_AT: (u16, u16) = (80, 24);
 
-fn with_pty() -> (App, Recorder) {
+/// A pane attached at `OPENED_AT`, as `update` leaves one after an attach.
+fn attached() -> (App, Recorder) {
     let io = Recorder::default();
-    let model = Model::new(sample::tree(), Theme::DARK, Caps::ASCII)
-        .with_pane(Pane::new("sh", LocalScreen::new(OPENED_AT.0, OPENED_AT.1)));
-    let app = App::new(model).with_pane_io(Box::new(io.clone()), OPENED_AT);
+    let mut pane = Pane::new(SESSION, "sh", RemoteScreen::new(OPENED_AT.0, OPENED_AT.1));
+    pane.told = Some(OPENED_AT);
+    let model = Model::new(sample::tree(), Theme::DARK, Caps::ASCII).with_pane(pane);
+    let app = App::new(model).with_outbox(Box::new(io.clone()));
     (app, io)
 }
 
@@ -124,27 +137,31 @@ fn pane_size(app: &App) -> (u16, u16) {
 }
 
 #[test]
-fn the_child_hears_its_new_size_only_after_the_debounce() {
-    let (mut app, io) = with_pty();
+fn the_daemon_hears_the_new_size_only_after_the_debounce() {
+    let (mut app, io) = attached();
     let before = Instant::now();
     app.draw(&mut terminal(100, 30)).unwrap();
 
     assert_ne!(pane_size(&app), OPENED_AT, "the screen resized locally");
-    assert!(
-        io.resizes.borrow().is_empty(),
-        "but the child has not heard"
-    );
+    assert!(io.resizes().is_empty(), "but the daemon has not heard");
     let due = app.resize_due().expect("a resize is owed");
     assert!(due >= before + RESIZE_DEBOUNCE);
 
     app.flush_resize();
-    assert_eq!(*io.resizes.borrow(), vec![pane_size(&app)]);
+    assert_eq!(io.resizes(), vec![pane_size(&app)]);
     assert_eq!(app.resize_due(), None);
+    assert!(matches!(
+        io.sent.borrow()[0],
+        Request::Resize {
+            session: SESSION,
+            ..
+        }
+    ));
 }
 
 #[test]
 fn a_drag_sends_one_resize_at_the_size_it_ended() {
-    let (mut app, io) = with_pty();
+    let (mut app, io) = attached();
     let mut term = terminal(100, 30);
     for width in [101, 104, 110, 117, 120] {
         term.backend_mut().resize(width, 30);
@@ -153,23 +170,22 @@ fn a_drag_sends_one_resize_at_the_size_it_ended() {
         app.draw(&mut term).unwrap();
     }
     app.flush_resize();
-    assert_eq!(*io.resizes.borrow(), vec![pane_size(&app)]);
+    assert_eq!(io.resizes(), vec![pane_size(&app)]);
 }
 
 #[test]
-fn a_streaming_child_does_not_push_its_own_resize_back() {
-    let (mut app, _io) = with_pty();
+fn a_streaming_session_does_not_push_its_own_resize_back() {
+    let (mut app, _io) = attached();
     let mut term = terminal(100, 30);
     app.draw(&mut term).unwrap();
     let due = app.resize_due().expect("a resize is owed");
 
-    // Redraws at the same size, as output streams in.
+    // Redraws at the same size, as frames stream in. They arrive at the size
+    // the daemon still has, which must not count as the pane changing size.
     for _ in 0..5 {
-        app.handle(Msg::PaneOutput(
-            b"tick
-"
-            .to_vec(),
-        ));
+        let grid = wf_core::screen::Grid::blank(OPENED_AT.0, OPENED_AT.1);
+        let frame = grid.diff(None, SESSION).unwrap();
+        app.handle(Msg::Daemon(wf_core::proto::Event::Screen(frame)));
         app.draw(&mut term).unwrap();
     }
     assert_eq!(app.resize_due(), Some(due), "the deadline did not move");
@@ -177,43 +193,28 @@ fn a_streaming_child_does_not_push_its_own_resize_back() {
 
 #[test]
 fn a_size_that_never_changed_is_never_sent() {
-    let (mut app, io) = with_pty();
+    let (mut app, io) = attached();
     let mut term = terminal(100, 30);
     app.draw(&mut term).unwrap();
     app.flush_resize();
     app.draw(&mut term).unwrap();
     assert_eq!(app.resize_due(), None);
-    assert_eq!(io.resizes.borrow().len(), 1);
+    assert_eq!(io.resizes().len(), 1);
 }
 
 #[tokio::test]
-async fn the_loop_sends_the_emulators_answers_back_to_the_child() {
-    let (mut app, io) = with_pty();
+async fn what_is_typed_goes_to_the_daemon_addressed_to_the_pane() {
+    let (mut app, io) = attached();
+    app.model.pane_locked = true;
     let mut term = terminal(100, 30);
     let (tx, mut rx) = mpsc::channel(8);
-    tx.send(Msg::PaneOutput(b"[6n".to_vec())).await.unwrap();
-    tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
-
-    run(&mut app, &mut term, &mut rx).await.unwrap();
-
-    assert_eq!(*io.writes.borrow(), b"[1;1R".to_vec());
-}
-
-#[tokio::test]
-async fn the_loop_delivers_the_debounced_resize_by_itself() {
-    let (mut app, io) = with_pty();
-    let mut term = terminal(100, 30);
-    let (tx, mut rx) = mpsc::channel(8);
-
-    // Quit only once the debounce has certainly run out, and keep the
-    // channel open until then so the loop is waiting rather than finished.
-    let quit = tx.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(RESIZE_DEBOUNCE * 3 + std::time::Duration::from_millis(50)).await;
-        quit.send(Msg::Key(Key::Esc.into())).await.unwrap();
-    });
+    tx.send(Msg::Key(Key::Char('x').into())).await.unwrap();
     drop(tx);
+
     run(&mut app, &mut term, &mut rx).await.unwrap();
 
-    assert_eq!(*io.resizes.borrow(), vec![pane_size(&app)]);
+    assert!(io.sent.borrow().contains(&Request::Input {
+        session: SESSION,
+        data: b"x".to_vec(),
+    }));
 }

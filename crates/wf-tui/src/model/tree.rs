@@ -7,6 +7,10 @@
 //!   snapshot or the collapse set changes. At hundreds of rows that is free, and
 //!   it deletes the whole class of bug where a delta removes a row above the
 //!   cursor and the cursor silently moves.
+//! * **Nodes have stable keys.** A `NodeId` is an arena index and is only good
+//!   for one build; the key is the daemon's entity id. When a snapshot or a
+//!   delta rebuilds the tree, [`Tree::replace`] carries the selection and the
+//!   folds across by key, so a change elsewhere in the tree never moves you.
 //! * **The shape is ragged.** A session lives either in a worktree we created or
 //!   in the project's own working directory, so `project -> worktree -> session`
 //!   and `project -> session` both have to render, and rollup has to cross both.
@@ -28,6 +32,9 @@ pub enum NodeKind {
 #[derive(Clone, Debug)]
 pub struct Node {
     pub id: NodeId,
+    /// Stable across rebuilds: the entity id for a tree from the daemon, the
+    /// position for one built by hand.
+    pub key: u64,
     pub parent: Option<NodeId>,
     pub kind: NodeKind,
     pub label: String,
@@ -79,29 +86,37 @@ impl TreeBuilder {
     }
 
     pub fn project(&mut self, label: &str) -> NodeId {
-        let id = self.push(None, NodeKind::Project, label, None);
-        self.roots.push(id);
-        id
+        let key = self.nodes.len() as u64;
+        self.keyed(key, None, NodeKind::Project, label, None)
     }
 
     pub fn worktree(&mut self, parent: NodeId, label: &str) -> NodeId {
-        self.push(Some(parent), NodeKind::Worktree, label, None)
+        let key = self.nodes.len() as u64;
+        self.keyed(key, Some(parent), NodeKind::Worktree, label, None)
     }
 
     pub fn session(&mut self, parent: NodeId, label: &str, status: StatusId) -> NodeId {
-        self.push(Some(parent), NodeKind::Session, label, Some(status))
+        let key = self.nodes.len() as u64;
+        self.keyed(key, Some(parent), NodeKind::Session, label, Some(status))
     }
 
-    fn push(
+    /// Any node, with a key of the caller's choosing. A node without a parent
+    /// is a root.
+    pub fn keyed(
         &mut self,
+        key: u64,
         parent: Option<NodeId>,
         kind: NodeKind,
         label: &str,
         status: Option<StatusId>,
     ) -> NodeId {
         let id = NodeId(self.nodes.len() as u32);
+        if parent.is_none() {
+            self.roots.push(id);
+        }
         self.nodes.push(Node {
             id,
+            key,
             parent,
             kind,
             label: label.to_string(),
@@ -150,6 +165,65 @@ impl Tree {
         &self.nodes[id.0 as usize]
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The selected node's key; `None` in an empty tree.
+    pub fn selected_key(&self) -> Option<u64> {
+        self.nodes.get(self.selected.0 as usize).map(|n| n.key)
+    }
+
+    pub fn find(&self, key: u64) -> Option<NodeId> {
+        self.nodes.iter().find(|n| n.key == key).map(|n| n.id)
+    }
+
+    /// The first session at or beneath `id`, in tree order.
+    pub fn first_session(&self, id: NodeId) -> Option<NodeId> {
+        let node = self.node(id);
+        if node.kind == NodeKind::Session {
+            return Some(id);
+        }
+        node.children.iter().find_map(|&c| self.first_session(c))
+    }
+
+    /// Whether `id` is `ancestor` or sits beneath it.
+    pub fn is_within(&self, id: NodeId, ancestor: NodeId) -> bool {
+        let mut at = Some(id);
+        while let Some(node) = at {
+            if node == ancestor {
+                return true;
+            }
+            at = self.node(node).parent;
+        }
+        false
+    }
+
+    /// Take `next`'s nodes, keeping what the user did to this tree: the
+    /// selection, the folds and the scroll, matched up by key.
+    ///
+    /// A selection whose node has gone moves to its nearest ancestor that is
+    /// still there, and to the first row when none is.
+    pub fn replace(&mut self, mut next: Tree) {
+        let mut want = self.selected_key().map(|_| self.selected);
+        let mut selected = None;
+        while let (Some(id), None) = (want, selected) {
+            selected = next.find(self.node(id).key);
+            want = self.node(id).parent;
+        }
+        if let Some(id) = selected {
+            next.selected = id;
+        }
+        next.collapsed = self
+            .collapsed
+            .iter()
+            .filter_map(|&id| next.find(self.node(id).key))
+            .collect();
+        next.scroll = self.scroll;
+        next.rebuild();
+        *self = next;
+    }
+
     /// Where the selection sits among the visible rows. Resolved on demand, so a
     /// row appearing or disappearing above it cannot move it.
     pub fn selected_index(&self) -> usize {
@@ -181,6 +255,9 @@ impl Tree {
     /// its parent. The second half is what makes one key do "go up a level"
     /// without spending a second one on it.
     pub fn collapse_or_parent(&mut self) {
+        if self.is_empty() {
+            return;
+        }
         let id = self.selected;
         if self.has_children(id) && !self.collapsed.contains(&id) {
             self.collapsed.insert(id);
@@ -193,7 +270,7 @@ impl Tree {
     /// Right: unfold the selection, or step into it if it is already open.
     pub fn expand_or_child(&mut self) {
         let id = self.selected;
-        if !self.has_children(id) {
+        if self.is_empty() || !self.has_children(id) {
             return;
         }
         if self.collapsed.remove(&id) {
@@ -227,7 +304,7 @@ impl Tree {
     /// Enter: a plain toggle.
     pub fn toggle(&mut self) {
         let id = self.selected;
-        if !self.has_children(id) {
+        if self.is_empty() || !self.has_children(id) {
             return;
         }
         if !self.collapsed.remove(&id) {
@@ -280,7 +357,7 @@ impl Tree {
 
         // A collapse can swallow the selection. Walk back up to the ancestor
         // that hid it rather than dropping the cursor at row 0.
-        if !self.rows.iter().any(|r| r.id == self.selected) {
+        if !self.is_empty() && !self.rows.iter().any(|r| r.id == self.selected) {
             let mut id = self.selected;
             while let Some(parent) = self.node(id).parent {
                 id = parent;

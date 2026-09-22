@@ -16,12 +16,16 @@ name = "wf-tui"
 path = "src/main.rs"
 
 [dependencies]
-alacritty_terminal.workspace = true
-portable-pty.workspace = true
 ratatui.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
 unicode-width.workspace = true
+wf-core.workspace = true
 
 [dev-dependencies]
 # `run` is driven end to end in tests/app.rs; that needs a runtime to drive it.
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
+# The daemon's emulator, so a test can write escape sequences and have the pane
+# receive the frames the daemon would send for them.
+wf-screen.workspace = true
+# A real daemon on a test instance, for the end-to-end run in tests/link.rs.
+wf-daemon = { path = "../wf-daemon" }

@@ -1,0 +1,81 @@
+//! Word from the daemon, and about the connection to it.
+//!
+//! The tree is rebuilt from the world on every change to either, so a
+//! disconnected daemon shows as disconnected sessions without anything having
+//! to remember to repaint them.
+
+use wf_core::proto::{Event, Request};
+
+use crate::model::{Link, Model};
+use crate::msg::{Effect, LinkEvent};
+
+use super::pane;
+
+pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
+    match event {
+        LinkEvent::Up => {
+            m.link = Link::Up;
+            // The snapshot that answers this re-attaches the pane.
+            fx.push(Effect::Send(Request::Subscribe));
+        }
+        LinkEvent::Down(reason) => {
+            // Nothing to type into: keys would go nowhere, and a lock that
+            // swallows them says the opposite.
+            m.pane_locked = false;
+            m.link = Link::Down(reason);
+        }
+    }
+    m.rebuild_tree();
+}
+
+pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
+    match event {
+        Event::Snapshot { entities } => {
+            m.world.replace(entities);
+            m.rebuild_tree();
+            // Every snapshot starts a fresh subscription — a new connection,
+            // or a client that fell behind — so a pane that is still in the
+            // world is attached again, and one that is not is let go.
+            match &m.pane {
+                Some(p) if m.world.contains(p.session) => pane::attach(m, fx),
+                Some(_) => drop_pane(m),
+                None => {}
+            }
+            pane::follow(m, fx);
+        }
+        Event::Upserted(entity) => {
+            m.world.upsert(entity);
+            m.rebuild_tree();
+            pane::follow(m, fx);
+        }
+        Event::Removed(id) => {
+            m.world.remove(id);
+            if m.pane.as_ref().is_some_and(|p| p.session == id) {
+                drop_pane(m);
+            }
+            m.rebuild_tree();
+            pane::follow(m, fx);
+        }
+        Event::Screen(frame) => {
+            // A frame from a session the pane has just moved away from is
+            // still in flight; it is not this pane's.
+            if let Some(p) = m.pane.as_mut().filter(|p| p.session == frame.session) {
+                p.screen.apply(&frame);
+            }
+        }
+        Event::Exited { session, code } => {
+            if m.pane.as_ref().is_some_and(|p| p.session == session) {
+                pane::exited(m, code);
+            }
+        }
+        // The handshake is the link task's business, and the one error the
+        // daemon sends today — attaching a session it no longer has — is
+        // followed by the `Removed` that explains it.
+        Event::Welcome { .. } | Event::Incompatible { .. } | Event::Error { .. } => {}
+    }
+}
+
+fn drop_pane(m: &mut Model) {
+    m.pane = None;
+    m.pane_locked = false;
+}

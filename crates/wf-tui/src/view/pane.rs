@@ -1,15 +1,15 @@
 //! Drawing the agent pane: a border, the screen inside it, and what it is.
 //!
-//! The border's title names the program; its bottom edge says when the program
-//! has exited, so a pane that has stopped changing never looks like a pane
-//! that is merely quiet.
+//! The border's title names the session; its bottom edge says when the program
+//! has exited or the daemon has stopped answering, so a pane that has stopped
+//! changing never looks like a pane that is merely quiet.
 
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
-use crate::model::Model;
+use crate::model::{Link, Model};
 use crate::term::{ScreenView, ScreenWidget};
 use crate::theme::Role;
 
@@ -41,17 +41,25 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
             format!(" {} ", pane.title),
             m.theme.style(Role::Muted),
         ));
-    if let Some(code) = pane.exited {
-        let text = match code {
+    // Lost outranks exited: an exit reported before the connection went is
+    // old news, and whether the child is still alive is exactly what nobody
+    // can say while the daemon is not answering.
+    let notice = if m.link.is_down() {
+        let dot = m.caps.pick('·', '-');
+        Some(format!(" daemon lost {dot} reconnecting "))
+    } else {
+        pane.exited.map(|code| match code {
             Some(code) => format!(" exited with code {code} "),
             None => " exited ".to_string(),
-        };
+        })
+    };
+    if let Some(text) = notice {
         block = block.title_bottom(Line::styled(text, m.theme.style(Role::Warn)).right_aligned());
     }
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let live = pane.exited.is_none();
+    let live = pane.exited.is_none() && !m.link.is_down();
     frame.render_widget(ScreenWidget::new(&pane.screen).show_cursor(live), inner);
 
     // The real cursor goes where the child's is only while the child has the
@@ -70,8 +78,8 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
     Some(Drawn { inner, cursor })
 }
 
-/// Nothing attached. The layout the pane lives in is still measured, so the
-/// tree is never designed against a full screen it will not get.
+/// Nothing attached, and why. The layout the pane lives in is still measured,
+/// so the tree is never designed against a full screen it will not get.
 fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -79,8 +87,27 @@ fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
         .title(" agent ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let dots = if m.caps.unicode { "…" } else { "..." };
+    let (lines, role): (Vec<String>, Role) = match &m.link {
+        Link::Connecting => (vec![format!("connecting to the daemon{dots}")], Role::Dim),
+        Link::Up => (vec!["nothing attached".into()], Role::Dim),
+        Link::Down(reason) => (
+            vec![
+                format!("daemon: {reason}"),
+                String::new(),
+                "start it in another terminal with".into(),
+                "  cargo daemon".into(),
+                String::new(),
+                format!("retrying{dots}"),
+            ],
+            Role::Warn,
+        ),
+    };
+    let text: Vec<Line> = lines.into_iter().map(Line::from).collect();
     frame.render_widget(
-        Paragraph::new("nothing attached").style(m.theme.style(Role::Dim)),
+        Paragraph::new(text)
+            .style(m.theme.style(role))
+            .wrap(ratatui::widgets::Wrap { trim: false }),
         inner,
     );
     Drawn {

@@ -5,6 +5,7 @@
 //! test with a list of keys, and why swapping the loop underneath it changes
 //! nothing here.
 
+mod daemon;
 mod pane;
 mod tree;
 
@@ -22,8 +23,8 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         // `apply_layout` feeds it back. The message exists to force that frame.
         Msg::Resize => {}
         Msg::Paste(text) => pane::paste(m, &text, fx),
-        Msg::PaneOutput(bytes) => pane::output(m, &bytes, fx),
-        Msg::PaneExited(code) => pane::exited(m, code),
+        Msg::Link(event) => daemon::link(m, event, fx),
+        Msg::Daemon(event) => daemon::event(m, event, fx),
     }
 }
 

@@ -7,6 +7,7 @@
 pub mod pane;
 pub mod status;
 pub mod tree;
+pub mod world;
 
 use crate::input::{KeyChord, Keymap};
 use crate::overlay::Overlay;
@@ -14,9 +15,30 @@ use crate::theme::{Caps, Theme};
 use crate::view::LayoutReport;
 
 pub use pane::Pane;
+pub use world::World;
+
+/// Where the connection to the daemon stands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Link {
+    /// Before the first answer. There is no pane yet — unless a test put one
+    /// there, which is why this does not stop the lock the way `Down` does.
+    Connecting,
+    Up,
+    /// Lost, or never found, and retrying. Says why, in words for the pane.
+    Down(String),
+}
+
+impl Link {
+    pub fn is_down(&self) -> bool {
+        matches!(self, Link::Down(_))
+    }
+}
 
 pub struct Model {
     pub tree: tree::Tree,
+    /// What the daemon says exists. The tree is derived from it.
+    pub world: World,
+    pub link: Link,
     pub theme: Theme,
     pub caps: Caps,
     pub keymap: Keymap,
@@ -34,12 +56,17 @@ pub struct Model {
     /// How many rows the tree pane held on the last frame. Written by
     /// `apply_layout`, never by the view itself (Rule 1).
     pub tree_height: usize,
+    /// The size of the pane's screen area on the last frame, attached or not:
+    /// what a session is attached at, so its first frame already fits.
+    pub pane_area: Option<(u16, u16)>,
 }
 
 impl Model {
     pub fn new(tree: tree::Tree, theme: Theme, caps: Caps) -> Model {
         Model {
             tree,
+            world: World::default(),
+            link: Link::Connecting,
             theme,
             caps,
             keymap: Keymap::default(),
@@ -48,6 +75,7 @@ impl Model {
             pane_locked: false,
             last_unhandled: None,
             tree_height: 0,
+            pane_area: None,
         }
     }
 
@@ -57,19 +85,24 @@ impl Model {
     }
 
     /// Whether Enter would give the pane the keyboard: the selection is a
-    /// session and the pane has a live child. Asked by `update`, which acts on
-    /// it, and by the footer, which offers it — one answer, so the hint never
-    /// promises a key that does something else.
-    ///
-    /// Every session opens the same pane today: the scaffold has one shell, not
-    /// one per session. M3.5 attaches the selected session's own.
+    /// session, the pane has a live child, and the daemon is there to take
+    /// the keys. Asked by `update`, which acts on it, and by the footer, which
+    /// offers it — one answer, so the hint never promises a key that does
+    /// something else.
     pub fn can_lock_pane(&self) -> bool {
         let on_session = self
             .tree
             .rows()
             .get(self.tree.selected_index())
             .is_some_and(|row| row.kind == tree::NodeKind::Session);
-        on_session && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
+        on_session && !self.link.is_down() && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
+    }
+
+    /// Derive the tree from the world again, keeping the selection and folds.
+    pub fn rebuild_tree(&mut self) {
+        let next = self.world.tree(self.link.is_down());
+        self.tree.replace(next);
+        self.tree.clamp_scroll(self.tree_height);
     }
 
     /// Apply what the frame measured.
@@ -83,6 +116,7 @@ impl Model {
         let height = report.tree_viewport.map_or(0, |r| r.height as usize);
         self.tree_height = height;
         let scrolled = self.tree.clamp_scroll(height);
+        self.pane_area = report.pane_viewport.map(|r| (r.width, r.height));
         let resized = match (&mut self.pane, report.pane_viewport) {
             (Some(pane), Some(rect)) => pane.fit(rect),
             _ => false,

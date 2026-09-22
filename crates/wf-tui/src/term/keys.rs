@@ -1,10 +1,10 @@
 //! Keys and pastes, turned into the bytes a child reads.
 //!
-//! **Scaffolding**, like the rest of `term/` below the seam. D5 puts this in
-//! Layer 1 as `encode_key(chord, child_flags)`, next to the emulator, because it
-//! is the inverse of parsing and the emulator is what knows which modes the
-//! child has asked for. Until Layer 1 exists it lives here and reads the modes
-//! from `LocalScreen`, and when Layer 1 arrives it goes with it.
+//! D5 puts this in Layer 1 as `encode_key(chord, child_flags)`, next to the
+//! emulator, because it is the inverse of parsing. It stays here at M3.5, with
+//! the emulator now in the daemon, because encoding on this side costs one
+//! frame of modes and saves sending every chord across the socket in our own
+//! vocabulary. The modes come from the last screen frame.
 //!
 //! Legacy xterm encoding only — no kitty keyboard protocol. The keymap never
 //! needs the chords it adds (X2), and legacy is what ConPTY translates back

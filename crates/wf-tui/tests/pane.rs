@@ -1,8 +1,9 @@
 //! The agent pane: a screen drawn beside the tree, at the size it was measured,
-//! with the emulator's widths trusted and its questions answered.
+//! with the emulator's widths trusted.
 //!
-//! No process runs here — the child's output is fed in as bytes, which is all a
-//! PTY ever gives the pane. `tests/pty.rs` is the one that starts a real shell.
+//! No daemon runs here — the harness plays its part, putting the child's bytes
+//! through the daemon's own emulator and sending the frames that come out.
+//! `tests/link.rs` is the one that starts a real daemon.
 
 mod harness;
 
@@ -13,16 +14,23 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier};
 use ratatui::widgets::Widget;
 
-use harness::App;
-use wf_tui::model::Pane;
-use wf_tui::term::{LocalScreen, ScreenView, ScreenWidget};
+use harness::{pane, remote, App, SESSION};
+use wf_core::proto::Event;
+use wf_tui::msg::LinkEvent;
+use wf_tui::term::{ScreenView, ScreenWidget};
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{sample, Effect, Key, Model, Msg};
+use wf_tui::{sample, Key, Model, Msg};
 
 fn with_pane(width: u16, height: u16) -> App {
-    let model = Model::new(sample::tree(), Theme::DARK, Caps::ASCII)
-        .with_pane(Pane::new("pwsh", LocalScreen::new(80, 24)));
+    let model = Model::new(sample::tree(), Theme::DARK, Caps::ASCII).with_pane(pane("pwsh"));
     App::with_model(model, width, height)
+}
+
+fn exited(code: Option<i32>) -> Msg {
+    Msg::Daemon(Event::Exited {
+        session: SESSION,
+        code,
+    })
 }
 
 fn pane_origin(app: &App) -> (u16, u16) {
@@ -44,7 +52,7 @@ fn output_appears_in_the_pane_and_the_tree_is_still_there() {
         "the tree still draws:\n{}",
         app.dump()
     );
-    assert!(app.shows(" pwsh "), "the border names the program");
+    assert!(app.shows(" pwsh "), "the border names the session");
 }
 
 #[test]
@@ -89,8 +97,7 @@ fn a_wide_character_takes_two_columns_and_ratatui_is_told_so() {
     // Straight into a buffer rather than through the backend: the backend only
     // ever sees what the diff sends, and the point of `ForcedWidth(2)` is that
     // the diff *skips* the continuation cell.
-    let mut screen = LocalScreen::new(10, 1);
-    screen.feed("日本x".as_bytes());
+    let screen = remote(10, 1, "日本x");
     let area = Rect::new(0, 0, 10, 1);
     let mut buf = Buffer::empty(area);
     ScreenWidget::new(&screen).render(area, &mut buf);
@@ -121,8 +128,7 @@ fn a_wide_character_lines_up_on_the_real_screen() {
 
 #[test]
 fn a_wide_character_cut_by_the_edge_becomes_a_space() {
-    let mut screen = LocalScreen::new(10, 1);
-    screen.feed("abc日".as_bytes());
+    let screen = remote(10, 1, "abc日");
     let area = Rect::new(0, 0, 4, 1);
     let mut buf = Buffer::empty(area);
     ScreenWidget::new(&screen).render(area, &mut buf);
@@ -188,11 +194,13 @@ fn a_hidden_cursor_is_not_painted() {
 // -- the child's questions -------------------------------------------------
 
 #[test]
-fn a_cursor_position_query_is_answered_in_the_same_turn() {
-    // ConPTY sends this at startup and blocks until it is answered (L1 D0).
+fn the_pane_answers_nothing_itself() {
+    // ConPTY's cursor query is answered by the daemon, next to the PTY, whether
+    // or not anyone is watching (L1 D3). A pane that also answered would send
+    // the child a second reply it never asked for.
     let mut app = with_pane(100, 24);
     app.output("ab\x1b[6n");
-    assert_eq!(app.effects, vec![Effect::PaneWrite(b"\x1b[1;3R".to_vec())]);
+    assert!(app.effects.is_empty(), "{:?}", app.effects);
 }
 
 #[test]
@@ -208,7 +216,7 @@ fn ordinary_output_asks_for_nothing() {
 fn an_exited_shell_says_so_and_keeps_its_last_screen() {
     let mut app = with_pane(100, 24);
     app.output("goodbye");
-    app.send(Msg::PaneExited(Some(3)));
+    app.send(exited(Some(3)));
     app.draw();
 
     assert!(app.shows("exited with code 3"), "{}", app.dump());
@@ -224,25 +232,34 @@ fn an_exited_shell_says_so_and_keeps_its_last_screen() {
 fn an_exit_releases_a_locked_pane() {
     let mut app = with_pane(100, 24);
     app.model.pane_locked = true;
-    app.send(Msg::PaneExited(None));
+    app.send(exited(None));
     assert!(!app.model.pane_locked);
 }
 
 #[test]
-fn without_a_pane_the_space_says_nothing_is_attached() {
-    let app = App::new(100, 24);
-    assert!(app.shows("nothing attached"), "{}", app.dump());
+fn without_a_pane_the_space_says_what_it_is_waiting_for() {
+    let mut app = App::new(100, 24);
+    assert!(app.shows("connecting to the daemon"), "{}", app.dump());
     assert!(app.report.pane_viewport.is_some(), "and is still measured");
+
+    app.send(Msg::Link(LinkEvent::Up));
+    app.draw();
+    assert!(app.shows("nothing attached"), "{}", app.dump());
+
+    app.send(Msg::Link(LinkEvent::Down("not running".into())));
+    app.draw();
+    assert!(app.shows("daemon: not running"), "{}", app.dump());
+    assert!(app.shows("cargo daemon"), "and how to start one");
 }
 
 // -- the screen seam itself ------------------------------------------------
 
 #[test]
-fn the_live_grid_is_the_last_rows_of_the_history() {
-    let mut screen = LocalScreen::new(10, 3);
-    screen.feed(b"one\r\ntwo\r\nthree\r\nfour");
+fn the_screen_the_daemon_sends_is_the_live_grid_alone() {
+    // Scrollback travels at M3.6. Until then the history is the grid.
+    let screen = remote(10, 3, "one\r\ntwo\r\nthree\r\nfour");
     let top = screen.live_top();
-    assert_eq!(top, screen.history_len() - 3);
+    assert_eq!((top, screen.history_len()), (0, 3));
 
     let text = |line: u64| -> String {
         screen
@@ -253,8 +270,7 @@ fn the_live_grid_is_the_last_rows_of_the_history() {
             .trim_end()
             .to_string()
     };
-    assert_eq!(text(top), "two");
-    assert_eq!(text(top + 2), "four");
-    assert_eq!(text(top - 1), "one", "and what scrolled off is still there");
+    assert_eq!(text(0), "two");
+    assert_eq!(text(2), "four");
     assert!(screen.row(screen.history_len()).is_none());
 }

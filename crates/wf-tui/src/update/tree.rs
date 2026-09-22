@@ -26,4 +26,6 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
     // well as after the frame: otherwise a move past the bottom edge shows one
     // stale frame before the scroll catches up.
     m.tree.clamp_scroll(m.tree_height);
+    // And the pane follows the selection to whichever session it lands on.
+    pane::follow(m, fx);
 }

@@ -6,17 +6,16 @@
 
 mod harness;
 
-use harness::App;
+use harness::{pane, App, SESSION};
 
+use wf_core::proto::Event;
 use wf_tui::input::route::HATCH;
-use wf_tui::model::Pane;
-use wf_tui::term::LocalScreen;
+use wf_tui::model::Link;
 use wf_tui::theme::{Caps, Theme};
 use wf_tui::{sample, Effect, Key, KeyChord, Model, Msg};
 
 fn with_pane() -> App {
-    let model = Model::new(sample::tree(), Theme::DARK, Caps::ASCII)
-        .with_pane(Pane::new("pwsh", LocalScreen::new(80, 24)));
+    let model = Model::new(sample::tree(), Theme::DARK, Caps::ASCII).with_pane(pane("pwsh"));
     App::with_model(model, 110, 24)
 }
 
@@ -68,10 +67,22 @@ fn space_folds_and_never_locks() {
 #[test]
 fn an_exited_pane_cannot_be_locked() {
     let mut app = with_pane();
-    app.send(Msg::PaneExited(Some(0)));
+    app.send(Msg::Daemon(Event::Exited {
+        session: SESSION,
+        code: Some(0),
+    }));
     on_a_session(&mut app);
     app.feed(&[Key::Enter]);
     assert!(!app.model.pane_locked, "nothing left to type into");
+}
+
+#[test]
+fn with_the_daemon_gone_the_pane_cannot_be_locked() {
+    let mut app = with_pane();
+    app.model.link = Link::Down("the daemon went away".into());
+    on_a_session(&mut app);
+    app.feed(&[Key::Enter]);
+    assert!(!app.model.pane_locked, "keys would go nowhere");
 }
 
 #[test]

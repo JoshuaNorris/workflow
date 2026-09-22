@@ -12,8 +12,6 @@ use ratatui::termina::event::{KeyCode, KeyEvent, KeyEventKind, Modifiers};
 
 use wf_tui::input::chord::from_event;
 use wf_tui::input::route::HATCH;
-use wf_tui::model::Pane;
-use wf_tui::term::LocalScreen;
 use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods};
 
 fn press(code: KeyCode, mods: Modifiers) -> Option<KeyChord> {
@@ -105,7 +103,7 @@ fn a_modifier_chord_is_not_the_bare_letter() {
 #[test]
 fn a_locked_pane_gets_the_keys_before_the_tree_does() {
     let mut app = App::new(90, 24);
-    app.model.pane = Some(Pane::new("sh", LocalScreen::new(80, 24)));
+    app.model.pane = Some(harness::pane("sh"));
     app.model.pane_locked = true;
     let before = app.selected_label();
 

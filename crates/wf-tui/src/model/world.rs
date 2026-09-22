@@ -1,0 +1,166 @@
+//! What the daemon has said exists: the entities from the last snapshot, with
+//! every change since applied.
+//!
+//! Flat, as they arrive. The tree is derived from this — never edited — so a
+//! delta is "change the world, rebuild the tree", and the selection and folds
+//! carry across by key ([`Tree::replace`]).
+
+use std::collections::BTreeMap;
+
+use wf_core::proto::{Entity, EntityId};
+
+use crate::model::status::{self, StatusId};
+use crate::model::tree::{NodeKind, Tree, TreeBuilder};
+
+#[derive(Default)]
+pub struct World {
+    /// By id, which is creation order — the order the tree shows them in.
+    entities: BTreeMap<EntityId, Entity>,
+}
+
+impl World {
+    pub fn replace(&mut self, entities: Vec<Entity>) {
+        self.entities = entities.into_iter().map(|e| (e.id(), e)).collect();
+    }
+
+    pub fn upsert(&mut self, entity: Entity) {
+        self.entities.insert(entity.id(), entity);
+    }
+
+    pub fn remove(&mut self, id: EntityId) {
+        self.entities.remove(&id);
+    }
+
+    pub fn contains(&self, id: EntityId) -> bool {
+        self.entities.contains_key(&id)
+    }
+
+    /// The tree to show. `offline` shows every session as disconnected: the
+    /// last word from the daemon is not a status anyone should trust once the
+    /// daemon has stopped answering.
+    pub fn tree(&self, offline: bool) -> Tree {
+        let mut b = TreeBuilder::new();
+        for project in self.entities.values() {
+            let Entity::Project(p) = project else {
+                continue;
+            };
+            let node = b.keyed(p.id.0, None, NodeKind::Project, &p.name, None);
+            for child in self.entities.values() {
+                match child {
+                    Entity::Worktree(w) if w.project == p.id => {
+                        let wt = b.keyed(w.id.0, Some(node), NodeKind::Worktree, &w.name, None);
+                        self.sessions_under(&mut b, w.id, wt, offline);
+                    }
+                    _ => {}
+                }
+            }
+            // Sessions in the project's own directory, after its worktrees.
+            self.sessions_under(&mut b, p.id, node, offline);
+        }
+        b.build()
+    }
+
+    fn sessions_under(
+        &self,
+        b: &mut TreeBuilder,
+        parent: EntityId,
+        node: crate::model::tree::NodeId,
+        offline: bool,
+    ) {
+        for entity in self.entities.values() {
+            let Entity::Session(s) = entity else { continue };
+            if s.parent != parent {
+                continue;
+            }
+            let status = if offline {
+                status::DISCONNECTED
+            } else {
+                resolve(&s.status)
+            };
+            b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
+        }
+    }
+}
+
+/// The wire carries a status as a string; the table holds `&'static str`s. An
+/// id the table does not know is shown as idle, as `status::kind` would.
+fn resolve(id: &str) -> StatusId {
+    status::all()
+        .iter()
+        .find(|k| k.id == id)
+        .map_or(status::FRESH, |k| k.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_core::proto::{Project, Session, Worktree};
+
+    fn project(id: u64, name: &str) -> Entity {
+        Entity::Project(Project {
+            id: EntityId(id),
+            name: name.into(),
+            path: String::new(),
+        })
+    }
+
+    fn worktree(id: u64, project: u64, name: &str) -> Entity {
+        Entity::Worktree(Worktree {
+            id: EntityId(id),
+            project: EntityId(project),
+            name: name.into(),
+            path: String::new(),
+        })
+    }
+
+    fn session(id: u64, parent: u64, name: &str, status: &str) -> Entity {
+        Entity::Session(Session {
+            id: EntityId(id),
+            parent: EntityId(parent),
+            name: name.into(),
+            status: status.into(),
+        })
+    }
+
+    fn labels(tree: &Tree) -> Vec<(u8, String)> {
+        tree.rows()
+            .iter()
+            .map(|r| (r.depth, r.label.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn the_ragged_shape_comes_through() {
+        let mut world = World::default();
+        world.replace(vec![
+            project(1, "workflow"),
+            worktree(2, 1, "feat/x"),
+            session(3, 2, "in a worktree", "running"),
+            session(4, 1, "in the checkout", "fresh"),
+        ]);
+        assert_eq!(
+            labels(&world.tree(false)),
+            [
+                (0, "workflow".to_string()),
+                (1, "feat/x".to_string()),
+                (2, "in a worktree".to_string()),
+                (1, "in the checkout".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn offline_every_session_is_disconnected() {
+        let mut world = World::default();
+        world.replace(vec![project(1, "p"), session(2, 1, "s", "running")]);
+        let tree = world.tree(true);
+        assert_eq!(tree.rows()[1].status, Some(status::DISCONNECTED));
+    }
+
+    #[test]
+    fn an_unknown_status_is_idle_rather_than_an_error() {
+        let mut world = World::default();
+        world.replace(vec![project(1, "p"), session(2, 1, "s", "who-knows")]);
+        assert_eq!(world.tree(false).rows()[1].status, Some(status::FRESH));
+    }
+}

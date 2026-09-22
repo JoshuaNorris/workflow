@@ -1,9 +1,9 @@
 //! The Layer-1 seam: what the pane may ask of a screen, and nothing more.
 //!
 //! Layer 3 owns this trait and Layer 1 implements it. The widget is generic
-//! over it, so the emulator behind it — `alacritty_terminal` today, in
-//! `term/local.rs`, and whatever Layer 1 builds on later — is a type parameter,
-//! not a dependency of anything under `view/`.
+//! over it, so what is behind it — since M3.5 a copy of the screen the daemon
+//! sends, in `term/remote.rs` — is a type parameter, not a dependency of
+//! anything under `view/`.
 //!
 //! **Deliberately not here:** a `Rect`, a `Theme`, a ratatui colour, or a scroll
 //! offset. The screen never learns how it is being looked at (L3 D6).
@@ -24,6 +24,7 @@ pub enum Color {
 pub struct Attrs(u8);
 
 impl Attrs {
+    pub const NONE: Attrs = Attrs(0);
     pub const BOLD: Attrs = Attrs(1);
     pub const DIM: Attrs = Attrs(1 << 1);
     pub const ITALIC: Attrs = Attrs(1 << 2);
@@ -31,6 +32,11 @@ impl Attrs {
     pub const REVERSE: Attrs = Attrs(1 << 4);
     pub const STRIKE: Attrs = Attrs(1 << 5);
     pub const HIDDEN: Attrs = Attrs(1 << 6);
+
+    /// From the wire's bits, which share this layout by construction.
+    pub const fn from_bits(bits: u8) -> Attrs {
+        Attrs(bits)
+    }
 
     pub fn contains(self, other: Attrs) -> bool {
         self.0 & other.0 == other.0

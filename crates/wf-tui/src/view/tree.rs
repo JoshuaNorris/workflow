@@ -26,10 +26,19 @@ use crate::theme::{Role, Theme};
 /// Draws the pane and returns the rows viewport, which is what the loop feeds
 /// back into the model as the scroll height.
 pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Rect {
+    let title = if m.link.is_down() {
+        let dot = m.caps.pick('·', '-');
+        Span::styled(
+            format!(" sessions {dot} offline "),
+            m.theme.style(Role::Warn),
+        )
+    } else {
+        Span::styled(" sessions ", m.theme.style(Role::Accent))
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(m.theme.style(Role::Dim))
-        .title(Span::styled(" sessions ", m.theme.style(Role::Accent)));
+        .title(title);
     let inner = block.inner(area);
 
     if inner.width == 0 || inner.height == 0 {

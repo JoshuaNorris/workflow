@@ -1,9 +1,9 @@
 //! The loop: messages in, frames out.
 //!
 //! `select!` over every source, one `update`, drain the effects, draw when the
-//! pacer allows it. The keyboard and the pane's child both arrive on the one
-//! channel; the pane's child is what makes the pacer earn its place, because it
-//! produces frames with nobody at the keyboard.
+//! pacer allows it. The keyboard and the daemon both arrive on the one
+//! channel; the daemon is what makes the pacer earn its place, because a busy
+//! session sends frames with nobody at the keyboard.
 //!
 //! The file is named `app.rs` rather than the plan's `loop.rs` for the dull
 //! reason that `loop` is a keyword and `mod r#loop` is worse than a rename.
@@ -18,18 +18,21 @@ use ratatui::Terminal;
 use tokio::sync::mpsc::Receiver;
 use tokio::time::sleep_until;
 
+use wf_core::proto::Request;
+
+use crate::link::Outbox;
 use crate::model::Model;
 use crate::msg::{Effect, Msg};
 use crate::pacer::Pacer;
-use crate::term::PaneIo;
 use crate::update::update;
 use crate::view::{view, LayoutReport};
 
-/// How long the pane's size must hold still before the child is told.
+/// How long the pane's size must hold still before the daemon is told.
 ///
 /// ConPTY reflows its buffer on every resize, can drop content doing it, and a
 /// window drag asks for one per frame (X12). A unix PTY resize is a cheap ioctl,
-/// so there it goes straight through.
+/// so there it goes straight through. The PTY is the daemon's now, but the
+/// platform it runs on is this one.
 pub const RESIZE_DEBOUNCE: Duration = if cfg!(windows) {
     Duration::from_millis(100)
 } else {
@@ -41,11 +44,11 @@ pub struct App {
     pacer: Pacer,
     /// Something changed and the screen has not caught up.
     dirty: bool,
-    /// Where the pane's bytes and size go. `None` with nothing attached.
-    io: Option<Box<dyn PaneIo>>,
-    /// The size the child was last told.
-    told: Option<(u16, u16)>,
-    /// The size it is about to be told, and when.
+    /// Where requests for the daemon go. `None` with no daemon, as in tests
+    /// that only look at the screen.
+    io: Option<Box<dyn Outbox>>,
+    /// The size the daemon is about to be told, and when. What it was last
+    /// told is on the pane, because it is per session.
     pending: Option<(u16, u16)>,
     resize_due: Option<Instant>,
 }
@@ -58,17 +61,14 @@ impl App {
             // The first frame has not been drawn.
             dirty: true,
             io: None,
-            told: None,
             pending: None,
             resize_due: None,
         }
     }
 
-    /// Attach the PTY behind the model's pane. `size` is what it was opened at,
-    /// so a first frame that measures the same thing sends nothing.
-    pub fn with_pane_io(mut self, io: Box<dyn PaneIo>, size: (u16, u16)) -> App {
+    /// Where the daemon's requests go.
+    pub fn with_outbox(mut self, io: Box<dyn Outbox>) -> App {
         self.io = Some(io);
-        self.told = Some(size);
         self
     }
 
@@ -95,28 +95,32 @@ impl App {
         Ok(())
     }
 
-    /// When the child is next due to hear its size, if it is owed one.
+    /// When the daemon is next due to hear the pane's size, if it is owed one.
     pub fn resize_due(&self) -> Option<Instant> {
         self.resize_due
     }
 
-    /// Tell the child the pane's size now. The loop calls this when the
+    /// Tell the daemon the pane's size now. The loop calls this when the
     /// debounce runs out; a test may call it to skip the wait.
     pub fn flush_resize(&mut self) {
         self.resize_due = None;
         self.pending = None;
-        let (Some(pane), Some(io)) = (&self.model.pane, &mut self.io) else {
+        let (Some(pane), Some(io)) = (&mut self.model.pane, &mut self.io) else {
             return;
         };
-        let size = pane.size();
-        if self.told != Some(size) {
-            io.resize(size.0, size.1);
-            self.told = Some(size);
+        let (cols, rows) = pane.size();
+        if pane.told != Some((cols, rows)) {
+            io.send(Request::Resize {
+                session: pane.session,
+                cols,
+                rows,
+            });
+            pane.told = Some((cols, rows));
         }
     }
 
     /// The screen was resized locally, straight away, by `apply_layout`; the
-    /// child hears about it once the size has stopped moving. Every *change*
+    /// daemon hears about it once the size has stopped moving. Every *change*
     /// restarts the wait, so a drag sends one resize at the end, not one per
     /// frame — but a frame that merely redraws does not, or a child streaming
     /// output would push its own resize back forever.
@@ -126,7 +130,7 @@ impl App {
             return;
         }
         let size = Some(pane.size());
-        if size == self.told {
+        if size == pane.told {
             self.pending = None;
             self.resize_due = None;
         } else if size != self.pending {
@@ -136,13 +140,21 @@ impl App {
     }
 
     /// Carry out what `update` asked for. Returns false when it asked to quit.
-    fn apply(&mut self, effects: Vec<Effect>) -> bool {
+    pub fn apply(&mut self, effects: Vec<Effect>) -> bool {
         for effect in effects {
             match effect {
                 Effect::Quit => return false,
-                Effect::PaneWrite(bytes) => {
+                Effect::PaneWrite(data) => {
+                    if let (Some(pane), Some(io)) = (&self.model.pane, &mut self.io) {
+                        io.send(Request::Input {
+                            session: pane.session,
+                            data,
+                        });
+                    }
+                }
+                Effect::Send(req) => {
                     if let Some(io) = &mut self.io {
-                        io.write(&bytes);
+                        io.send(req);
                     }
                 }
             }
