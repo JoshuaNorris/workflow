@@ -255,11 +255,10 @@ fn without_a_pane_the_space_says_what_it_is_waiting_for() {
 // -- the screen seam itself ------------------------------------------------
 
 #[test]
-fn the_screen_the_daemon_sends_is_the_live_grid_alone() {
-    // Scrollback travels at M3.6. Until then the history is the grid.
+fn the_live_grid_is_numbered_after_the_lines_above_it() {
+    // "one" has scrolled off: it is line 0, and the live grid starts at 1.
     let screen = remote(10, 3, "one\r\ntwo\r\nthree\r\nfour");
-    let top = screen.live_top();
-    assert_eq!((top, screen.history_len()), (0, 3));
+    assert_eq!((screen.oldest(), screen.live_top()), (0, 1));
 
     let text = |line: u64| -> String {
         screen
@@ -270,7 +269,8 @@ fn the_screen_the_daemon_sends_is_the_live_grid_alone() {
             .trim_end()
             .to_string()
     };
-    assert_eq!(text(0), "two");
-    assert_eq!(text(2), "four");
-    assert!(screen.row(screen.history_len()).is_none());
+    assert_eq!(text(1), "two");
+    assert_eq!(text(3), "four");
+    assert!(screen.row(0).is_none(), "history is fetched, not sent");
+    assert!(screen.row(4).is_none(), "and nothing is past the grid");
 }

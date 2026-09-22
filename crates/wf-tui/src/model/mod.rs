@@ -59,6 +59,9 @@ pub struct Model {
     /// The size of the pane's screen area on the last frame, attached or not:
     /// what a session is attached at, so its first frame already fits.
     pub pane_area: Option<(u16, u16)>,
+    /// Everything the last frame measured. Where a click or the wheel landed
+    /// is decided against this — the frame the user was looking at.
+    pub layout: LayoutReport,
 }
 
 impl Model {
@@ -76,6 +79,7 @@ impl Model {
             last_unhandled: None,
             tree_height: 0,
             pane_area: None,
+            layout: LayoutReport::default(),
         }
     }
 
@@ -113,6 +117,7 @@ impl Model {
     /// frame just drawn is stale and should be drawn again before waiting for
     /// input.
     pub fn apply_layout(&mut self, report: &LayoutReport) -> bool {
+        self.layout = *report;
         let height = report.tree_viewport.map_or(0, |r| r.height as usize);
         self.tree_height = height;
         let scrolled = self.tree.clamp_scroll(height);

@@ -6,8 +6,11 @@
 //! nothing here.
 
 mod daemon;
+mod mouse;
 mod pane;
 mod tree;
+
+pub use mouse::WHEEL_LINES;
 
 use crate::input::route::{route, Route};
 use crate::model::Model;
@@ -22,6 +25,7 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         // Nothing to change: the next frame measures the new size and
         // `apply_layout` feeds it back. The message exists to force that frame.
         Msg::Resize => {}
+        Msg::Mouse(event) => mouse::mouse(m, event, fx),
         Msg::Paste(text) => pane::paste(m, &text, fx),
         Msg::Link(event) => daemon::link(m, event, fx),
         Msg::Daemon(event) => daemon::event(m, event, fx),

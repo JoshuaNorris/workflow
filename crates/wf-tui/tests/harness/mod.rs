@@ -12,13 +12,13 @@ use ratatui::buffer::Cell;
 use ratatui::style::Color;
 use ratatui::Terminal;
 
-use wf_core::proto::{EntityId, Event};
+use wf_core::proto::{EntityId, Event, Request};
 use wf_core::screen::Grid;
 use wf_screen::Screen;
 use wf_tui::model::Pane;
 use wf_tui::term::RemoteScreen;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{sample, view, Effect, KeyChord, LayoutReport, Model, Msg};
+use wf_tui::{sample, view, Effect, KeyChord, LayoutReport, Model, Mouse, MouseKind, Msg};
 
 /// The session a hand-made pane shows.
 pub const SESSION: EntityId = EntityId(1);
@@ -58,6 +58,9 @@ pub struct App {
     pub report: LayoutReport,
     terminal: Terminal<TestBackend>,
     daemon: Option<Daemonside>,
+    /// How many of `effects` have been looked at for history requests.
+    answered: usize,
+    hold_history: bool,
 }
 
 impl App {
@@ -76,6 +79,8 @@ impl App {
             report: LayoutReport::default(),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             daemon: None,
+            answered: 0,
+            hold_history: false,
         };
         app.draw();
         app
@@ -151,9 +156,91 @@ impl App {
         self
     }
 
+    /// One mouse event at screen coordinates, and a redraw.
+    pub fn mouse(&mut self, kind: MouseKind, col: u16, row: u16) -> &mut Self {
+        self.send(Msg::Mouse(Mouse { kind, col, row }));
+        self.draw();
+        self
+    }
+
+    /// The wheel over the middle of the pane, `notches` times.
+    pub fn wheel_pane(&mut self, up: bool, notches: usize) -> &mut Self {
+        let inner = self.report.pane_viewport.expect("the pane was drawn");
+        let (col, row) = (inner.x + inner.width / 2, inner.y + inner.height / 2);
+        let kind = if up {
+            MouseKind::WheelUp
+        } else {
+            MouseKind::WheelDown
+        };
+        for _ in 0..notches {
+            self.mouse(kind, col, row);
+        }
+        self
+    }
+
+    /// Every byte written to the child since the model was built, in order.
+    pub fn written(&self) -> Vec<u8> {
+        self.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::PaneWrite(bytes) => Some(bytes.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// History requests sent since the model was built.
+    pub fn history_asked(&self) -> usize {
+        self.effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Send(Request::History { .. })))
+            .count()
+    }
+
+    /// Stop answering history requests, so a test can see what a pane shows
+    /// while they are on the way.
+    pub fn hold_history(&mut self) -> &mut Self {
+        self.hold_history = true;
+        self
+    }
+
+    /// Answer every history request not yet answered, as the daemon would,
+    /// from the daemon side's emulator.
+    fn answer_history(&mut self) {
+        if self.hold_history {
+            return;
+        }
+        while self.answered < self.effects.len() {
+            let effect = self.effects[self.answered].clone();
+            self.answered += 1;
+            let Effect::Send(Request::History {
+                session,
+                from,
+                count,
+            }) = effect
+            else {
+                continue;
+            };
+            let Some(d) = self.daemon.as_ref().filter(|d| d.session == session) else {
+                continue;
+            };
+            let (from, lines) = d.screen.scrollback(from, count as usize);
+            let epoch = d.screen.history().epoch;
+            let reply = Event::History {
+                session,
+                epoch,
+                from,
+                lines,
+            };
+            wf_tui::update(&mut self.model, Msg::Daemon(reply), &mut self.effects);
+        }
+    }
+
     /// One message straight into `update`, for the ones no key produces.
     pub fn send(&mut self, msg: Msg) -> &mut Self {
         wf_tui::update(&mut self.model, msg, &mut self.effects);
+        self.answer_history();
         self
     }
 

@@ -7,8 +7,10 @@
 //! [`Grid::apply`]s each frame to it. Both halves live here so they are tested
 //! against each other rather than against two readings of a comment.
 //!
-//! The live grid only. Scrollback is M3.6's, and needs Layer 1's absolute line
-//! numbers before it can travel.
+//! Scrollback does not ride along with the frames. Every line carries an
+//! absolute number ([`History`]), which only ever grows, and a client that has
+//! scrolled back asks for the lines it is missing by number (L3 D6). A frame
+//! says where the numbering stands; history is fetched, never pushed.
 
 use serde::{Deserialize, Serialize};
 
@@ -83,13 +85,60 @@ impl Line {
 }
 
 /// What the child has asked of its terminal that the client has to honour:
-/// how to spell arrows, and whether to mark a paste. Plus the alternate
-/// screen, which the wheel policy will ask about at M3.6.
+/// how to spell arrows, whether to mark a paste, and what the wheel should do
+/// — which is what the alternate screen and the mouse modes are for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Modes {
     pub app_cursor: bool,
     pub bracketed_paste: bool,
     pub alt_screen: bool,
+    pub mouse: MouseMode,
+}
+
+/// Which mouse events the child asked to be told about, and how it wants
+/// them spelled. The wheel is reported under any of the three.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct MouseMode {
+    pub report: MouseReport,
+    pub encoding: MouseEncoding,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum MouseReport {
+    #[default]
+    Off,
+    /// Mode 1000: presses and releases.
+    Click,
+    /// Mode 1002: those, and motion with a button held.
+    Drag,
+    /// Mode 1003: every motion.
+    Motion,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum MouseEncoding {
+    /// `ESC [ M` and three bytes, coordinates capped at 223.
+    #[default]
+    Legacy,
+    /// Mode 1005: the same, coordinates as UTF-8.
+    Utf8,
+    /// Mode 1006: `ESC [ <` and decimal numbers.
+    Sgr,
+}
+
+/// Where the line numbering stands. Line numbers are absolute and count every
+/// line the screen has held, so a number means the same line for as long as
+/// the line exists — a view anchored to one stays put while output arrives.
+///
+/// The live grid's rows are `top..top + rows`; history is `oldest..top`. On the
+/// alternate screen there is no history, and `oldest == top`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct History {
+    pub oldest: u64,
+    pub top: u64,
+    /// Changes when lines already numbered were rewrapped — a resize reflows
+    /// them — so a client drops whatever history it kept.
+    pub epoch: u32,
 }
 
 /// What changed, for one client.
@@ -101,6 +150,7 @@ pub struct Frame {
     /// `(col, row)`; `None` when the child has hidden it.
     pub cursor: Option<(u16, u16)>,
     pub modes: Modes,
+    pub history: History,
     /// Changed rows, by index. Every row when the size changed.
     pub lines: Vec<(u16, Line)>,
 }
@@ -112,6 +162,7 @@ pub struct Grid {
     pub rows: u16,
     pub cursor: Option<(u16, u16)>,
     pub modes: Modes,
+    pub history: History,
     pub lines: Vec<Line>,
 }
 
@@ -122,6 +173,7 @@ impl Grid {
             rows,
             cursor: None,
             modes: Modes::default(),
+            history: History::default(),
             lines: vec![Line::blank(cols); rows as usize],
         }
     }
@@ -139,7 +191,9 @@ impl Grid {
             .collect();
         let unchanged = same_size
             && lines.is_empty()
-            && prev.is_some_and(|p| p.cursor == self.cursor && p.modes == self.modes);
+            && prev.is_some_and(|p| {
+                p.cursor == self.cursor && p.modes == self.modes && p.history == self.history
+            });
         if unchanged {
             return None;
         }
@@ -149,6 +203,7 @@ impl Grid {
             rows: self.rows,
             cursor: self.cursor,
             modes: self.modes,
+            history: self.history,
             lines,
         })
     }
@@ -163,6 +218,7 @@ impl Grid {
         }
         self.cursor = frame.cursor;
         self.modes = frame.modes;
+        self.history = frame.history;
         for (i, line) in &frame.lines {
             if let Some(slot) = self.lines.get_mut(*i as usize) {
                 *slot = line.clone();
@@ -247,6 +303,18 @@ mod tests {
             prev = Some(next);
         }
         assert_eq!(client, c);
+    }
+
+    #[test]
+    fn new_numbering_is_a_frame_even_with_no_rows() {
+        let before = grid_with(&["ab"]);
+        let mut after = before.clone();
+        after.history.oldest = 3;
+        let frame = after.diff(Some(&before), S).unwrap();
+        assert!(frame.lines.is_empty());
+        let mut client = before.clone();
+        client.apply(&frame);
+        assert_eq!(client.history.oldest, 3);
     }
 
     #[test]

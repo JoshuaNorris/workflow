@@ -61,6 +61,17 @@ pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
             // still in flight; it is not this pane's.
             if let Some(p) = m.pane.as_mut().filter(|p| p.session == frame.session) {
                 p.screen.apply(&frame);
+                pane::screen_changed(m, fx);
+            }
+        }
+        Event::History {
+            session,
+            epoch,
+            from,
+            lines,
+        } => {
+            if m.pane.as_ref().is_some_and(|p| p.session == session) {
+                pane::history(m, epoch, from, lines, fx);
             }
         }
         Event::Exited { session, code } => {

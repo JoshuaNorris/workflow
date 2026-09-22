@@ -249,6 +249,13 @@ impl Tree {
         }
     }
 
+    /// Select the `index`th visible row, if there is one.
+    pub fn select_row(&mut self, index: usize) {
+        if let Some(row) = self.rows.get(index) {
+            self.selected = row.id;
+        }
+    }
+
     // -- collapse ----------------------------------------------------------
 
     /// Left: fold the selection if it is an open parent, otherwise step out to
@@ -343,6 +350,20 @@ impl Tree {
         let max_scroll = self.rows.len().saturating_sub(height);
         self.scroll = self.scroll.min(max_scroll);
         before != self.scroll
+    }
+
+    /// Move the viewport `delta` rows, down when positive — the wheel. The
+    /// selection is carried along when it would leave the viewport, rather
+    /// than the viewport being pulled back to it by the next clamp.
+    pub fn scroll_by(&mut self, delta: isize, height: usize) {
+        if height == 0 || self.rows.is_empty() {
+            return;
+        }
+        let max_scroll = self.rows.len().saturating_sub(height);
+        self.scroll = self.scroll.saturating_add_signed(delta).min(max_scroll);
+        let last = (self.scroll + height).min(self.rows.len()) - 1;
+        let selected = self.selected_index().clamp(self.scroll, last);
+        self.selected = self.rows[selected].id;
     }
 
     // -- derived state -----------------------------------------------------

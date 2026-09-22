@@ -20,7 +20,16 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
                 m.tree.toggle();
             }
         }
-        Action::Quit => fx.push(Effect::Quit),
+        Action::PageUp => pane::page(m, true, fx),
+        Action::PageDown => pane::page(m, false, fx),
+        // Esc on a pane scrolled back is "take me back", not "quit": the wheel
+        // puts people in history without their deciding to, and an app that
+        // exits on the key they reach for to get out of it is a trap.
+        Action::Quit => {
+            if !pane::to_live(m) {
+                fx.push(Effect::Quit);
+            }
+        }
     }
     // Selection moves are what push the viewport around, so follow it here as
     // well as after the frame: otherwise a move past the bottom edge shows one

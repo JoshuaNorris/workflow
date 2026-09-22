@@ -1,18 +1,20 @@
 //! What comes in, and what goes out.
 //!
-//! `Msg` is everything that can wake the app: a key, a paste, word from the
-//! daemon or about the connection to it. `Effect` is everything the app asks
-//! the outside world for. Keeping both as plain data is what makes the loop
+//! `Msg` is everything that can wake the app: a key, the mouse, a paste, word
+//! from the daemon or about the connection to it. `Effect` is everything the
+//! app asks the outside world for. Keeping both as plain data is what makes the loop
 //! swappable — the tests push `Msg`s straight in and read `Effect`s straight
 //! out, with no terminal, no socket and no runtime in the way.
 
 use wf_core::proto::{Event, Request};
 
-use crate::input::KeyChord;
+use crate::input::{KeyChord, Mouse};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Msg {
     Key(KeyChord),
+    /// The wheel or a click. Where it lands decides what it means.
+    Mouse(Mouse),
     /// Text the terminal marked as pasted (X4). One message, however many
     /// lines.
     Paste(String),

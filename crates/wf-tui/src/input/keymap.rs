@@ -5,7 +5,8 @@
 //! hints and the bindings cannot drift apart, and Q6 — rebindable keys — becomes
 //! a different `Keymap` rather than a different `update`.
 //!
-//! **The map is seven bindings, on Josh's call (2026-09-22).** The rule that
+//! **The map was seven bindings, on Josh's call (2026-09-22)**, and M3.6 added
+//! Page Up and Page Down for the pane's scrollback. The rule that
 //! fell out of cutting it down is worth keeping: a bare letter has to earn its
 //! place by doing something no arrow can. `v` and `z` do; `j/k/h/l` did not.
 
@@ -34,6 +35,11 @@ const DEFAULT: &[Binding] = &[
     // behind it; Space only ever folds.
     bind(KeyChord::plain(Key::Enter), Action::Open),
     bind(KeyChord::char(' '), Action::Toggle),
+    // The pane's history, while the tree has the keyboard. Once the pane has
+    // it, these belong to the child like every other key, and the wheel is
+    // the way back through history.
+    bind(KeyChord::plain(Key::PageUp), Action::PageUp),
+    bind(KeyChord::plain(Key::PageDown), Action::PageDown),
     // Esc is the only way out. `q` is a letter like any other, and letters are
     // reserved (Q5) — a fold-all key that quits by mistype is worse than one
     // more Esc.

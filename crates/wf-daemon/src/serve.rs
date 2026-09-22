@@ -175,6 +175,23 @@ impl Connection {
                 }
                 true
             }
+            Request::History {
+                session,
+                from,
+                count,
+            } => {
+                let Some(found) = self.daemon.session(session) else {
+                    return true;
+                };
+                let (epoch, from, lines) = found.scrollback(from, count as usize);
+                let reply = Event::History {
+                    session,
+                    epoch,
+                    from,
+                    lines,
+                };
+                self.out.send(reply).await.is_ok()
+            }
         }
     }
 

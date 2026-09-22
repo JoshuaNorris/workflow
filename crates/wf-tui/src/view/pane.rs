@@ -56,19 +56,34 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
     if let Some(text) = notice {
         block = block.title_bottom(Line::styled(text, m.theme.style(Role::Warn)).right_aligned());
     }
+    // Scrolled back, the border says how far, so a pane that is not showing
+    // the live screen never passes for one that is.
+    if pane.is_scrolled() {
+        let back = pane.lines_back();
+        let up = m.caps.pick('↑', '^');
+        let text = match back {
+            1 => format!(" {up} 1 line back "),
+            n => format!(" {up} {n} lines back "),
+        };
+        block = block.title_top(Line::styled(text, m.theme.style(Role::Accent)).right_aligned());
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let live = pane.exited.is_none() && !m.link.is_down();
-    frame.render_widget(ScreenWidget::new(&pane.screen).show_cursor(live), inner);
+    let widget = ScreenWidget::new(&pane.screen)
+        .show_cursor(live)
+        .top(pane.view_top());
+    frame.render_widget(widget, inner);
 
     // The real cursor goes where the child's is only while the child has the
-    // keyboard: a blinking caret in the pane while the arrows move the tree
-    // says the wrong thing about where your typing will land.
+    // keyboard, and only while its screen is what is showing: a blinking caret
+    // in the pane while the arrows move the tree says the wrong thing about
+    // where your typing will land.
     let cursor = pane
         .screen
         .cursor()
-        .filter(|_| live && m.pane_locked)
+        .filter(|_| live && m.pane_locked && !pane.is_scrolled())
         .filter(|&(x, y)| x < inner.width && y < inner.height)
         .map(|(x, y)| Position::new(inner.x + x, inner.y + y));
     if let Some(at) = cursor {

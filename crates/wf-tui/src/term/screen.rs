@@ -6,7 +6,10 @@
 //! anything under `view/`.
 //!
 //! **Deliberately not here:** a `Rect`, a `Theme`, a ratatui colour, or a scroll
-//! offset. The screen never learns how it is being looked at (L3 D6).
+//! offset. The screen never learns how it is being looked at (L3 D6): the pane
+//! holds the line number it is scrolled to, and asks for rows by number.
+
+pub use wf_core::screen::{MouseEncoding, MouseMode, MouseReport};
 
 /// A colour as the child asked for it. Resolved to a terminal colour at draw
 /// time, so the seam carries no rendering library's types.
@@ -74,21 +77,28 @@ pub trait ScreenView {
     /// Columns and rows of the live grid.
     fn grid_size(&self) -> (u16, u16);
 
-    /// Lines held, scrollback and live grid together. The live grid is always
-    /// the last `rows` of them.
-    fn history_len(&self) -> u64;
+    /// The line number of the oldest line of history still held. Line numbers
+    /// are absolute and only grow (D6): a number names the same line for as
+    /// long as the line exists.
+    fn oldest(&self) -> u64;
+
+    /// The line number of the live grid's top row. History is
+    /// `oldest()..live_top()`; the live grid is the `rows` lines from here.
+    fn live_top(&self) -> u64;
 
     /// Grid coordinates, `(col, row)`; `None` when the child has hidden it.
     fn cursor(&self) -> Option<(u16, u16)>;
 
-    /// A row by its line number in the history. `None` past either end.
+    /// A row by its line number. `None` for a line not held — gone, not yet
+    /// written, or history that has not arrived yet.
     fn row(&self, line: u64) -> Option<Self::Row<'_>>;
 
     /// The one way Layer 3 changes a screen.
     fn resize(&mut self, cols: u16, rows: u16);
 
-    /// The line number of the live grid's top row.
-    fn live_top(&self) -> u64 {
-        self.history_len().saturating_sub(self.grid_size().1 as u64)
-    }
+    /// Whether the child is on the alternate screen, which has no history.
+    fn alt_screen(&self) -> bool;
+
+    /// Which mouse events the child asked for, and in what spelling.
+    fn mouse_mode(&self) -> MouseMode;
 }

@@ -17,6 +17,11 @@
 //!   watching. That is the reason the emulator moved to the daemon.
 //! * **Never move its own viewport.** Scrolling is the client's business; rows
 //!   are read directly, the display offset stays at zero.
+//! * **Number every line** (L3 D6). alacritty indexes history from the live
+//!   grid upward, so a line's index changes with every line of output, and it
+//!   does not count what it drops off the far end. So it is given a little more
+//!   room than [`HISTORY`] and trimmed back after every [`CHUNK`] of input:
+//!   what the trim drops is counted, and the count is where numbering starts.
 
 use std::sync::{Arc, Mutex};
 
@@ -28,22 +33,37 @@ use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{self, NamedColor, Processor};
 use alacritty_terminal::Term;
 
-use wf_core::screen::{attr, color, Cell, Grid, Line, Modes};
+use wf_core::screen::{
+    attr, color, Cell, Grid, History, Line, Modes, MouseEncoding, MouseMode, MouseReport,
+};
 
-/// Scrollback kept. Nothing reads it until M3.6.
-const HISTORY: usize = 10_000;
+/// Lines of scrollback kept.
+pub const HISTORY: usize = 10_000;
+
+/// Input is fed at most this many bytes at a time, and history trimmed after
+/// each. A byte scrolls at most one line in anything but a pathological run of
+/// scroll-up sequences, so [`SLACK`] of this size is never outrun.
+const CHUNK: usize = 1024;
+const SLACK: usize = CHUNK;
 
 pub struct Screen {
     term: Term<Replies>,
     parser: Processor,
     replies: Arc<Mutex<Vec<u8>>>,
+    /// Lines dropped off the far end of history, ever: the number of the
+    /// oldest line still held.
+    dropped: u64,
+    /// History held by the primary screen at the last count. The alternate
+    /// screen has none of its own, so this stands still while it is up.
+    held: usize,
+    epoch: u32,
 }
 
 impl Screen {
     pub fn new(cols: u16, rows: u16) -> Screen {
         let replies = Arc::new(Mutex::new(Vec::new()));
         let config = Config {
-            scrolling_history: HISTORY,
+            scrolling_history: HISTORY + SLACK,
             ..Config::default()
         };
         let term = Term::new(config, &Size::new(cols, rows), Replies(replies.clone()));
@@ -51,12 +71,73 @@ impl Screen {
             term,
             parser: Processor::new(),
             replies,
+            dropped: 0,
+            held: 0,
+            epoch: 0,
         }
     }
 
     /// Bytes from the child.
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.parser.advance(&mut self.term, bytes);
+        for chunk in bytes.chunks(CHUNK) {
+            self.parser.advance(&mut self.term, chunk);
+            self.count();
+        }
+    }
+
+    /// Keep the numbering true after some input: trim history back to
+    /// [`HISTORY`], and count what went — by the trim, or by the child
+    /// clearing its scrollback, which shrinks it just the same.
+    fn count(&mut self) {
+        if self.alt_screen() {
+            return;
+        }
+        let held = self.term.grid().history_size();
+        if held < self.held {
+            self.dropped += (self.held - held) as u64;
+        }
+        if held > HISTORY {
+            self.dropped += (held - HISTORY) as u64;
+            let grid = self.term.grid_mut();
+            grid.update_history(HISTORY);
+            grid.update_history(HISTORY + SLACK);
+        }
+        self.held = held.min(HISTORY);
+    }
+
+    fn alt_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// Where the numbering stands.
+    pub fn history(&self) -> History {
+        let top = self.dropped + self.held as u64;
+        let oldest = if self.alt_screen() { top } else { self.dropped };
+        History {
+            oldest,
+            top,
+            epoch: self.epoch,
+        }
+    }
+
+    /// Up to `count` lines of history from line number `from`: the number of
+    /// the first line returned, and the lines. None on the alternate screen,
+    /// and none for lines gone or not yet in history.
+    pub fn scrollback(&self, from: u64, count: usize) -> (u64, Vec<Line>) {
+        let History { oldest, top, .. } = self.history();
+        let from = from.max(oldest);
+        let end = from.saturating_add(count as u64).min(top);
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let lines = (from..end)
+            .map(|n| {
+                // alacritty's history runs upward from the live grid: the line
+                // just above it is -1.
+                let row = &grid[Row(-((top - n) as i32))];
+                Line((0..cols).map(|x| cell(&row[Column(x)])).collect())
+            })
+            .collect();
+        (from, lines)
     }
 
     /// What the emulator wants written back to the child, in order. Empty most
@@ -65,8 +146,17 @@ impl Screen {
         std::mem::take(&mut *self.replies.lock().expect("replies lock"))
     }
 
+    /// A resize reflows history, so lines keep their places in the count but
+    /// not their contents: a new epoch tells clients to fetch them again.
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        if self.size() == (cols.max(2), rows.max(1)) {
+            return;
+        }
         self.term.resize(Size::new(cols, rows));
+        if !self.alt_screen() {
+            self.held = self.term.grid().history_size().min(HISTORY);
+        }
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -89,6 +179,7 @@ impl Screen {
             rows,
             cursor: self.cursor(),
             modes: self.modes(),
+            history: self.history(),
             lines,
         }
     }
@@ -99,6 +190,7 @@ impl Screen {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
             alt_screen: mode.contains(TermMode::ALT_SCREEN),
+            mouse: mouse(*mode),
         }
     }
 
@@ -116,6 +208,26 @@ impl Screen {
         }
         Some((col as u16, point.line.0.max(0) as u16))
     }
+}
+
+fn mouse(mode: TermMode) -> MouseMode {
+    let report = if mode.contains(TermMode::MOUSE_MOTION) {
+        MouseReport::Motion
+    } else if mode.contains(TermMode::MOUSE_DRAG) {
+        MouseReport::Drag
+    } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+        MouseReport::Click
+    } else {
+        MouseReport::Off
+    };
+    let encoding = if mode.contains(TermMode::SGR_MOUSE) {
+        MouseEncoding::Sgr
+    } else if mode.contains(TermMode::UTF8_MOUSE) {
+        MouseEncoding::Utf8
+    } else {
+        MouseEncoding::Legacy
+    };
+    MouseMode { report, encoding }
 }
 
 fn cell(c: &TermCell) -> Cell {
@@ -284,6 +396,94 @@ mod tests {
         screen.feed(b"\x1b[?1h\x1b[?2004h");
         let modes = screen.grid().modes;
         assert!(modes.app_cursor && modes.bracketed_paste);
+    }
+
+    fn numbered(n: usize) -> Vec<u8> {
+        (0..n)
+            .map(|i| format!("{i}\r\n"))
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    fn line_text(line: &Line) -> String {
+        let text: String = line.0.iter().map(|c| c.0).collect();
+        text.trim_end().to_string()
+    }
+
+    #[test]
+    fn lines_that_scroll_off_are_numbered_from_zero() {
+        let mut screen = Screen::new(10, 3);
+        screen.feed(&numbered(5));
+        // Five lines and the empty one the cursor sits on: three scrolled off.
+        let history = screen.history();
+        assert_eq!((history.oldest, history.top), (0, 3));
+        let (from, got) = screen.scrollback(0, 10);
+        assert_eq!(from, 0);
+        let got: Vec<String> = got.iter().map(line_text).collect();
+        assert_eq!(got, ["0", "1", "2"]);
+    }
+
+    #[test]
+    fn a_line_keeps_its_number_once_history_is_full() {
+        let mut screen = Screen::new(10, 2);
+        screen.feed(&numbered(HISTORY + 2500));
+        let history = screen.history();
+        assert_eq!(history.top - history.oldest, HISTORY as u64, "trimmed");
+        // Line n printed the text n, whatever has been dropped since.
+        for n in [history.oldest, history.oldest + 17, history.top - 1] {
+            let (_, got) = screen.scrollback(n, 1);
+            assert_eq!(line_text(&got[0]), n.to_string());
+        }
+        let (from, _) = screen.scrollback(0, 1);
+        assert_eq!(from, history.oldest, "a line that is gone is not returned");
+    }
+
+    #[test]
+    fn clearing_scrollback_does_not_reuse_numbers() {
+        let mut screen = Screen::new(10, 2);
+        screen.feed(&numbered(5));
+        let before = screen.history();
+        screen.feed(b"\x1b[3J");
+        let after = screen.history();
+        assert_eq!(after.top, before.top, "the live grid keeps its numbers");
+        assert_eq!(after.oldest, after.top, "and nothing is held above it");
+    }
+
+    #[test]
+    fn the_alternate_screen_has_no_history_and_keeps_the_count() {
+        let mut screen = Screen::new(10, 2);
+        screen.feed(&numbered(5));
+        let before = screen.history();
+        screen.feed(b"\x1b[?1049h");
+        screen.feed(&numbered(5));
+        let alt = screen.history();
+        assert_eq!(alt.oldest, alt.top);
+        screen.feed(b"\x1b[?1049l");
+        assert_eq!(screen.history(), before, "the primary's history is back");
+    }
+
+    #[test]
+    fn a_resize_starts_a_new_epoch() {
+        let mut screen = Screen::new(10, 2);
+        let epoch = screen.history().epoch;
+        screen.resize(12, 2);
+        assert_eq!(screen.history().epoch, epoch.wrapping_add(1));
+        screen.resize(12, 2);
+        assert_eq!(
+            screen.history().epoch,
+            epoch.wrapping_add(1),
+            "only a real change"
+        );
+    }
+
+    #[test]
+    fn the_mouse_modes_a_child_asks_for_are_reported() {
+        let mut screen = Screen::new(10, 2);
+        assert_eq!(screen.grid().modes.mouse.report, MouseReport::Off);
+        screen.feed(b"\x1b[?1002h\x1b[?1006h");
+        let mouse = screen.grid().modes.mouse;
+        assert_eq!(mouse.report, MouseReport::Drag);
+        assert_eq!(mouse.encoding, MouseEncoding::Sgr);
     }
 
     #[test]

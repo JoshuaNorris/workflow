@@ -19,9 +19,11 @@
 //! * In raw mode Enter may arrive as `Char('\r')`, and a `Ctrl`+letter may
 //!   arrive as the C0 control byte itself rather than as a letter plus a flag.
 
-use ratatui::termina::event::{KeyCode, KeyEvent, KeyEventKind, Modifiers};
+use ratatui::termina::event::{
+    KeyCode, KeyEvent, KeyEventKind, Modifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 
-use super::{Key, KeyChord, Mods};
+use super::{Key, KeyChord, Mods, Mouse, MouseKind};
 
 /// `None` for a key we have no vocabulary for, and for every event that is not
 /// a press.
@@ -88,4 +90,20 @@ fn normalise_char(c: char, mods: Mods) -> KeyChord {
         }
     };
     KeyChord::new(key, mods)
+}
+
+/// A mouse event, when it is one the app acts on: the wheel, and a left press.
+/// A release, a drag and a move are dropped here, so they never wake the loop.
+pub fn from_mouse(event: MouseEvent) -> Option<Mouse> {
+    let kind = match event.kind {
+        MouseEventKind::ScrollUp => MouseKind::WheelUp,
+        MouseEventKind::ScrollDown => MouseKind::WheelDown,
+        MouseEventKind::Down(MouseButton::Left) => MouseKind::Click,
+        _ => return None,
+    };
+    Some(Mouse {
+        kind,
+        col: event.column,
+        row: event.row,
+    })
 }

@@ -1,16 +1,23 @@
-//! The pane: which session it shows, what is typed into it, and who has the
-//! keyboard.
+//! The pane: which session it shows, what is typed into it, who has the
+//! keyboard, and how far back it is scrolled.
 
 use wf_core::proto::{EntityId, Request};
+use wf_core::screen::Line;
 
 use crate::input::KeyChord;
 use crate::model::tree::NodeKind;
 use crate::model::{Link, Model, Pane};
 use crate::msg::Effect;
-use crate::term::{encode_key, encode_paste, RemoteScreen};
+use crate::term::{encode_key, encode_paste, RemoteScreen, ScreenView};
 
 /// What a session is attached at when nothing has been measured yet.
 const FALLBACK_SIZE: (u16, u16) = (80, 24);
+
+/// History asked for beyond what the view needs, above it, so scrolling on
+/// does not wait on a round trip for every few lines.
+const FETCH_AHEAD: u64 = 200;
+/// The most history asked for at once.
+const FETCH_MAX: u64 = 1000;
 
 /// Show the session the selection is on.
 ///
@@ -57,6 +64,8 @@ pub fn attach(m: &mut Model, fx: &mut Vec<Effect>) {
     let Some(pane) = &mut m.pane else { return };
     let (cols, rows) = pane.size();
     pane.told = Some((cols, rows));
+    // Whatever was asked for before is not coming on this connection.
+    pane.asking = None;
     // A daemon that restarted has a new child behind the same id; if that one
     // has exited as well, the attach says so.
     pane.exited = None;
@@ -84,12 +93,87 @@ pub fn lock(m: &mut Model) -> bool {
     m.pane_locked
 }
 
-/// A key for the child, spelled the way its current modes want it.
+/// A key for the child, spelled the way its current modes want it. Typing
+/// goes back to the live screen first: nobody types into output they cannot
+/// see (tmux does the same).
 pub fn key(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) {
-    let Some(pane) = &m.pane else { return };
+    let Some(pane) = &mut m.pane else { return };
+    pane.to_live();
     if let Some(bytes) = encode_key(chord, pane.screen.input_modes()) {
         fx.push(Effect::PaneWrite(bytes));
     }
+}
+
+/// Move the view `delta` lines, up when negative, and ask for whatever history
+/// that brings into sight.
+pub fn scroll(m: &mut Model, delta: i64, fx: &mut Vec<Effect>) {
+    let Some(pane) = &mut m.pane else { return };
+    if pane.scroll_by(delta) {
+        fetch(m, fx);
+    }
+}
+
+/// A page up or down: the pane's height less one line, which stays in view
+/// as the thread to follow.
+pub fn page(m: &mut Model, up: bool, fx: &mut Vec<Effect>) {
+    let Some(pane) = &m.pane else { return };
+    let page = (pane.size().1 as i64 - 1).max(1);
+    scroll(m, if up { -page } else { page }, fx);
+}
+
+/// Back to the live screen. False when it was already there.
+pub fn to_live(m: &mut Model) -> bool {
+    let Some(pane) = m.pane.as_mut().filter(|p| p.is_scrolled()) else {
+        return false;
+    };
+    pane.to_live();
+    true
+}
+
+/// The screen changed: keep the view on real lines, and ask for any history
+/// it is now looking at.
+pub fn screen_changed(m: &mut Model, fx: &mut Vec<Effect>) {
+    if let Some(pane) = &mut m.pane {
+        pane.settle();
+    }
+    fetch(m, fx);
+}
+
+/// History the daemon sent back.
+pub fn history(m: &mut Model, epoch: u32, from: u64, lines: Vec<Line>, fx: &mut Vec<Effect>) {
+    let Some(pane) = &mut m.pane else { return };
+    pane.asking = None;
+    pane.screen.receive(epoch, from, lines);
+    fetch(m, fx);
+}
+
+/// Ask for the history in view that has not arrived, and some above it —
+/// once. Nothing while following the live screen, which needs none.
+fn fetch(m: &mut Model, fx: &mut Vec<Effect>) {
+    if m.link.is_down() {
+        return;
+    }
+    let Some(pane) = &mut m.pane else { return };
+    if !pane.is_scrolled() {
+        return;
+    }
+    let top = pane.view_top();
+    let rows = pane.size().1 as u64;
+    let Some((first, last)) = pane.screen.missing(top, top + rows) else {
+        return;
+    };
+    let from = first.saturating_sub(FETCH_AHEAD).max(pane.screen.oldest());
+    let ask = (pane.screen.epoch(), from);
+    if pane.asking == Some(ask) {
+        return;
+    }
+    pane.asking = Some(ask);
+    let count = (last + 1 - from).min(FETCH_MAX) as u16;
+    fx.push(Effect::Send(Request::History {
+        session: pane.session,
+        from,
+        count,
+    }));
 }
 
 /// A paste goes to the pane or nowhere.
@@ -102,7 +186,8 @@ pub fn paste(m: &mut Model, text: &str, fx: &mut Vec<Effect>) {
     if !m.pane_locked || !m.overlays.is_empty() {
         return;
     }
-    let Some(pane) = &m.pane else { return };
+    let Some(pane) = &mut m.pane else { return };
+    pane.to_live();
     fx.push(Effect::PaneWrite(encode_paste(
         text,
         pane.screen.input_modes(),

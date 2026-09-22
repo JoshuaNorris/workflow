@@ -194,6 +194,70 @@ async fn a_second_client_finds_the_same_shell_with_its_screen() {
 }
 
 #[tokio::test]
+async fn lines_scrolled_off_the_screen_can_be_asked_for_by_number() {
+    let (name, _stop) = start("history", interactive());
+    let mut client = Client::connect(&name).await;
+    let session = client.subscribe().await;
+    client
+        .send(Request::Attach {
+            session,
+            cols: 80,
+            rows: 6,
+        })
+        .await;
+    let count = if cfg!(windows) {
+        b"for /l %i in (1,1,30) do @echo row-%i\r".to_vec()
+    } else {
+        b"for i in $(seq 1 30); do echo row-$i; done\r".to_vec()
+    };
+    client
+        .send(Request::Input {
+            session,
+            data: count,
+        })
+        .await;
+    client.until_shown("row-30", 1).await;
+    assert!(
+        !client.text().lines().any(|l| l.trim_end() == "row-1"),
+        "row-1 has scrolled off"
+    );
+
+    let top = client.grid.history.top;
+    client
+        .send(Request::History {
+            session,
+            from: 0,
+            count: 200,
+        })
+        .await;
+    let (from, lines) = timeout(PATIENCE, async {
+        loop {
+            if let Event::History { from, lines, .. } = client.next().await {
+                return (from, lines);
+            }
+        }
+    })
+    .await
+    .expect("an answer");
+    let text: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            l.0.iter()
+                .map(|c| c.0)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(from, client.grid.history.oldest);
+    assert!(
+        from + lines.len() as u64 >= top,
+        "everything above the grid"
+    );
+    assert!(text.iter().any(|t| t == "row-1"), "{text:#?}");
+}
+
+#[tokio::test]
 async fn an_exit_reaches_the_tree_and_the_attached_screen() {
     let marker = "bye-from-the-shell";
     let shell = if cfg!(windows) {

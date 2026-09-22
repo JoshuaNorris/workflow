@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::screen::Frame;
+use crate::screen::{Frame, Line};
 
 /// One id space across projects, worktrees and sessions, so a client can key
 /// anything it remembers — a fold, a selection — by id alone.
@@ -92,6 +92,13 @@ pub enum Request {
         cols: u16,
         rows: u16,
     },
+    /// Scrollback: up to `count` lines from line number `from`, for the
+    /// attached session. Answered with `History`.
+    History {
+        session: EntityId,
+        from: u64,
+        count: u16,
+    },
 }
 
 /// Daemon to client.
@@ -112,6 +119,14 @@ pub enum Event {
     Removed(EntityId),
     /// What changed on the attached session's screen.
     Screen(Frame),
+    /// Scrollback asked for: `lines[0]` is line number `from`, and so on. Fewer
+    /// than asked for, or none, where the lines are gone or never were.
+    History {
+        session: EntityId,
+        epoch: u32,
+        from: u64,
+        lines: Vec<Line>,
+    },
     /// A session's child has gone. Its last screen stays.
     Exited {
         session: EntityId,

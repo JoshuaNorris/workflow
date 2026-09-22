@@ -32,9 +32,9 @@ pub mod update;
 pub mod view;
 
 pub use app::{run, App};
-pub use input::{Action, Key, KeyChord, Keymap, Mods};
+pub use input::{Action, Key, KeyChord, Keymap, Mods, Mouse, MouseKind};
 pub use model::Model;
 pub use msg::{Effect, Msg};
 pub use overlay::{Overlay, OverlayOutcome};
-pub use update::update;
+pub use update::{update, WHEEL_LINES};
 pub use view::{view, LayoutReport};

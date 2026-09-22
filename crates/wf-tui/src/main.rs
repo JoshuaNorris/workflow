@@ -30,9 +30,27 @@ const MODES: [DecPrivateModeCode; 2] = [
     DecPrivateModeCode::BracketedPaste,
 ];
 
+/// The mouse, unless switched off: presses and the wheel (1000, no motion —
+/// nothing here follows the pointer), reported in SGR (1006), which has no
+/// ceiling on the column the way the legacy encoding does.
+///
+/// With these on, the terminal's own click-and-drag selection is taken away;
+/// Windows Terminal gives it back while Shift is held (X6). That is the cost,
+/// and `WORKFLOW_MOUSE=off` is the way to not pay it.
+const MOUSE_MODES: [DecPrivateModeCode; 2] = [
+    DecPrivateModeCode::MouseTracking,
+    DecPrivateModeCode::SGRMouse,
+];
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    let (mut terminal, events) = enter()?;
+    let mouse = std::env::var("WORKFLOW_MOUSE").map_or(true, |v| {
+        !matches!(
+            v.to_ascii_lowercase().as_str(),
+            "off" | "0" | "false" | "no"
+        )
+    });
+    let (mut terminal, events) = enter(mouse)?;
 
     let (tx, mut rx) = mpsc::channel(128);
     let keys = tx.clone();
@@ -56,20 +74,21 @@ async fn main() -> io::Result<()> {
     result
 }
 
-/// Raw mode, the alternate screen, bracketed paste, and a panic hook that
-/// undoes all three before the panic message prints.
+/// Raw mode, the alternate screen, bracketed paste, the mouse when wanted, and
+/// a panic hook that undoes them all before the panic message prints.
 ///
 /// Without the hook, a panic in raw mode leaves the shell unusable — and during
 /// development you will hit it repeatedly. termina runs it with a fresh handle
 /// to the console and restores the console's own modes after it.
-fn enter() -> io::Result<(Terminal<TerminaBackend<PlatformTerminal>>, EventReader)> {
+fn enter(mouse: bool) -> io::Result<(Terminal<TerminaBackend<PlatformTerminal>>, EventReader)> {
     let mut output = PlatformTerminal::new()?;
     output.enter_raw_mode()?;
     output.set_panic_hook(|handle| {
         let _ = leave(handle);
     });
-    for mode in MODES {
-        write!(output, "{}", set(mode, true))?;
+    let mouse_modes = if mouse { &MOUSE_MODES[..] } else { &[] };
+    for mode in MODES.iter().chain(mouse_modes) {
+        write!(output, "{}", set(*mode, true))?;
     }
     output.flush()?;
 
@@ -79,8 +98,10 @@ fn enter() -> io::Result<(Terminal<TerminaBackend<PlatformTerminal>>, EventReade
 }
 
 /// Switch off what `enter` switched on, and show the cursor the frames hid.
+/// The mouse modes go off whether or not they were on; switching off a mode
+/// that is already off costs nothing.
 fn leave(out: &mut impl Write) -> io::Result<()> {
-    for mode in MODES.iter().rev() {
+    for mode in MODES.iter().chain(&MOUSE_MODES).rev() {
         write!(out, "{}", set(*mode, false))?;
     }
     write!(out, "{}", set(DecPrivateModeCode::ShowCursor, true))?;
@@ -113,6 +134,10 @@ fn read_terminal(events: EventReader, tx: Sender<Msg>) {
         let msg = match event {
             Event::Key(key) => match chord::from_event(key) {
                 Some(chord) => Msg::Key(chord),
+                None => continue,
+            },
+            Event::Mouse(mouse) => match chord::from_mouse(mouse) {
+                Some(mouse) => Msg::Mouse(mouse),
                 None => continue,
             },
             Event::Paste(text) => Msg::Paste(text),

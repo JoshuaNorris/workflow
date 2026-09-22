@@ -20,7 +20,7 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use tokio::sync::watch;
 
 use wf_core::proto::EntityId;
-use wf_core::screen::Grid;
+use wf_core::screen::{Grid, Line};
 use wf_screen::Screen;
 
 use crate::shell::Shell;
@@ -118,6 +118,14 @@ impl Session {
 
     pub fn grid(&self) -> Grid {
         self.screen.lock().expect("screen lock").grid()
+    }
+
+    /// Scrollback by line number, answered from the screen as it is now: the
+    /// epoch it is numbered in, the number of the first line, and the lines.
+    pub fn scrollback(&self, from: u64, count: usize) -> (u32, u64, Vec<Line>) {
+        let screen = self.screen.lock().expect("screen lock");
+        let (first, lines) = screen.scrollback(from, count);
+        (screen.history().epoch, first, lines)
     }
 
     /// Changes whenever the screen may have.

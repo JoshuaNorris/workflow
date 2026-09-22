@@ -24,6 +24,8 @@ pub struct ScreenWidget<'a, S> {
     /// Paint the cursor as a reversed cell. The host cursor is placed
     /// separately, by the view, and only when the pane has the keyboard.
     show_cursor: bool,
+    /// The line number of the top row drawn; the live grid's when `None`.
+    top: Option<u64>,
 }
 
 impl<'a, S: ScreenView> ScreenWidget<'a, S> {
@@ -31,6 +33,7 @@ impl<'a, S: ScreenView> ScreenWidget<'a, S> {
         ScreenWidget {
             screen,
             show_cursor: true,
+            top: None,
         }
     }
 
@@ -38,17 +41,30 @@ impl<'a, S: ScreenView> ScreenWidget<'a, S> {
         self.show_cursor = show;
         self
     }
+
+    /// Draw from line `top` down rather than from the live grid's top: the
+    /// pane scrolled back. The cursor belongs to the live grid, so it is drawn
+    /// only where that is what is showing.
+    pub fn top(mut self, top: u64) -> Self {
+        self.top = Some(top);
+        self
+    }
 }
 
 impl<S: ScreenView> Widget for ScreenWidget<'_, S> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let (_, rows) = self.screen.grid_size();
-        let top = self.screen.live_top();
-        let cursor = self.screen.cursor().filter(|_| self.show_cursor);
+        let live = self.screen.live_top();
+        let top = self.top.unwrap_or(live);
+        let cursor = self
+            .screen
+            .cursor()
+            .filter(|_| self.show_cursor && top == live);
 
         for y in 0..rows.min(area.height) {
+            // A line not held — history on its way — is left blank.
             let Some(row) = self.screen.row(top + y as u64) else {
-                break;
+                continue;
             };
             for (x, cell) in (0..area.width).zip(row) {
                 let at_cursor = cursor == Some((x, y));

@@ -108,6 +108,22 @@ impl From<Key> for KeyChord {
     }
 }
 
+/// A mouse event, in our vocabulary, at zero-based screen coordinates. Only
+/// what the app acts on is translated: the wheel, and a left click.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Mouse {
+    pub kind: MouseKind,
+    pub col: u16,
+    pub row: u16,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MouseKind {
+    WheelUp,
+    WheelDown,
+    Click,
+}
+
 /// What the app can be asked to do. Every binding resolves to one of these, and
 /// `update` dispatches on nothing else.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -121,6 +137,11 @@ pub enum Action {
     Toggle,
     /// Enter: into the pane on a session, a fold anywhere else.
     Open,
+    /// Page the pane back through its history, and forward again.
+    PageUp,
+    PageDown,
+    /// Esc: back to the live screen from a pane scrolled back, and out of the
+    /// app otherwise.
     Quit,
 }
 
@@ -134,6 +155,7 @@ impl Action {
             Action::CollapseAll | Action::ExpandAll => "fold all",
             Action::Toggle => "toggle",
             Action::Open => "type",
+            Action::PageUp | Action::PageDown => "scroll",
             Action::Quit => "quit",
         }
     }

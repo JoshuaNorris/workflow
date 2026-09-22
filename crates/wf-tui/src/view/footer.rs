@@ -32,11 +32,23 @@ fn hints(m: &Model) -> Vec<(&'static str, &'static str)> {
     } else {
         [("up/dn", "move"), ("lt/rt", "fold")]
     };
-    let mut hints = Vec::with_capacity(5);
+    let mut hints = Vec::with_capacity(6);
+    // Scrolled back, Esc goes back to the live screen — the way out of where
+    // the wheel put you, so it goes first and says so.
+    let scrolled = m.pane.as_ref().is_some_and(|p| p.is_scrolled());
+    if scrolled {
+        hints.push(("esc", "back to live"));
+    }
     if m.can_lock_pane() {
         hints.push(("enter", "type"));
     }
-    hints.extend([arrows[0], arrows[1], ("v/z", "fold all"), ("esc", "quit")]);
+    hints.extend([arrows[0], arrows[1], ("v/z", "fold all")]);
+    if !scrolled {
+        hints.push(("esc", "quit"));
+    }
+    if m.pane.is_some() {
+        hints.push(("pgup/dn", "scroll"));
+    }
     hints
 }
 
