@@ -16,6 +16,8 @@ name = "wf-tui"
 path = "src/main.rs"
 
 [dependencies]
+alacritty_terminal.workspace = true
+portable-pty.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
 

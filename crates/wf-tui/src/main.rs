@@ -11,8 +11,14 @@ use ratatui::crossterm::event::{self, Event};
 use tokio::sync::mpsc::{self, Sender};
 
 use wf_tui::input::chord;
+use wf_tui::model::Pane;
+use wf_tui::term::{LocalPty, LocalScreen, Shell};
 use wf_tui::theme::{Caps, Theme};
 use wf_tui::{run, sample, App, Model, Msg};
+
+/// What the shell is opened at. The first frame measures the real pane and
+/// resizes it straight away; this only has to be a size a shell can start in.
+const OPENING_SIZE: (u16, u16) = (80, 24);
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
@@ -20,16 +26,28 @@ async fn main() -> io::Result<()> {
     let mut terminal = ratatui::init();
 
     let (tx, mut rx) = mpsc::channel(128);
-    std::thread::spawn(move || read_terminal(tx));
+    let keys = tx.clone();
+    std::thread::spawn(move || read_terminal(keys));
 
-    let mut app = App::new(Model::new(
-        sample::tree(),
-        Theme::from_env(),
-        Caps::detect(),
-    ));
+    let model = Model::new(sample::tree(), Theme::from_env(), Caps::detect());
+    let (cols, rows) = OPENING_SIZE;
+    let shell = Shell::detect();
+    let mut app = match LocalPty::spawn(&shell, cols, rows, tx) {
+        Ok(pty) => {
+            let pane = Pane::new(shell.name(), LocalScreen::new(cols, rows));
+            App::new(model.with_pane(pane)).with_pane_io(Box::new(pty), OPENING_SIZE)
+        }
+        // No shell is not a reason to have no tree; the pane says it is empty.
+        Err(_) => App::new(model),
+    };
     let result = run(&mut app, &mut terminal, &mut rx).await;
 
     ratatui::restore();
+    // The channel first, then the shell: a reader thread blocked handing over
+    // output must see the channel close and let go of the PTY, or closing the
+    // pseudoconsole waits on it.
+    drop(rx);
+    drop(app);
     result
 }
 

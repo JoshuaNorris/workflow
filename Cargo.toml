@@ -15,3 +15,8 @@ ratatui = { version = "0.30", features = ["crossterm_0_29"] }
 # The loop needs `select!` and a timer and nothing else; the daemon layer brings
 # the rest of the runtime when it lands.
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+# The pane's screen and PTY. Both are M3.3 scaffolding in the TUI crate that
+# Layer 1 takes over, and both are the crates Layer 1 already chose — its
+# emulator (L1 D1) and its PTY (L1 D2) — so the scaffold is the real pair early.
+alacritty_terminal = "0.26"
+portable-pty = "0.9"

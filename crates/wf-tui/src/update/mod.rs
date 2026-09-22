@@ -5,6 +5,7 @@
 //! test with a list of keys, and why swapping the loop underneath it changes
 //! nothing here.
 
+mod pane;
 mod tree;
 
 use crate::input::route::{route, Route};
@@ -20,6 +21,8 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         // Nothing to change: the next frame measures the new size and
         // `apply_layout` feeds it back. The message exists to force that frame.
         Msg::Resize => {}
+        Msg::PaneOutput(bytes) => pane::output(m, &bytes, fx),
+        Msg::PaneExited(code) => pane::exited(m, code),
     }
 }
 

@@ -13,6 +13,7 @@
 //! * [`input`] — normalise a chord, route it, look it up.
 //! * [`update`] — the only `&mut Model` in the crate.
 //! * [`view`] — `&Model` only, and a `LayoutReport` back (Rule 1).
+//! * [`term`] — the pane's screen seam, its widget, and the local scaffold.
 //! * [`app`] — the loop that joins them, generic over the backend.
 
 pub mod app;
@@ -22,6 +23,7 @@ pub mod msg;
 pub mod overlay;
 pub mod pacer;
 pub mod sample;
+pub mod term;
 pub mod theme;
 pub mod update;
 pub mod view;

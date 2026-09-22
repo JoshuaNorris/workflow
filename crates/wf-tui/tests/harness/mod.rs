@@ -8,6 +8,7 @@
 #![allow(dead_code)] // each test binary uses a different slice of this
 
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Cell;
 use ratatui::style::Color;
 use ratatui::Terminal;
 
@@ -20,6 +21,8 @@ pub struct App {
     /// the app asks the outside world for something, so a test that wants to
     /// know whether Esc quit asks this rather than a flag on the model.
     pub effects: Vec<Effect>,
+    /// What the last frame measured, after the loop's second draw if it took one.
+    pub report: LayoutReport,
     terminal: Terminal<TestBackend>,
 }
 
@@ -36,6 +39,7 @@ impl App {
         let mut app = App {
             model,
             effects: Vec::new(),
+            report: LayoutReport::default(),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
         };
         app.draw();
@@ -55,6 +59,24 @@ impl App {
                 .draw(|frame| view(frame, model, &mut report))
                 .unwrap();
         }
+        self.report = report;
+    }
+
+    /// Change the terminal's size, and draw at it.
+    pub fn resize(&mut self, width: u16, height: u16) -> &mut Self {
+        self.terminal.backend_mut().resize(width, height);
+        self.terminal
+            .resize(ratatui::layout::Rect::new(0, 0, width, height))
+            .unwrap();
+        self.draw();
+        self
+    }
+
+    /// Bytes from the pane's child, as if its PTY had just produced them.
+    pub fn output(&mut self, bytes: &str) -> &mut Self {
+        self.send(Msg::PaneOutput(bytes.as_bytes().to_vec()));
+        self.draw();
+        self
     }
 
     /// Feed keys and redraw. Takes anything a chord can be made from, so a test
@@ -93,6 +115,31 @@ impl App {
                     .to_string()
             })
             .collect()
+    }
+
+    /// One cell of the last frame, in screen coordinates.
+    pub fn cell(&self, x: u16, y: u16) -> Cell {
+        self.terminal.backend().buffer()[(x, y)].clone()
+    }
+
+    /// Screen coordinates of the first cell of `needle`, which must be ASCII.
+    pub fn find(&self, needle: &str) -> (u16, u16) {
+        let buffer = self.terminal.backend().buffer();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                let run: String = (x..buffer.area.width)
+                    .map(|i| buffer[(i, y)].symbol())
+                    .collect();
+                if run.starts_with(needle) {
+                    return (x, y);
+                }
+            }
+        }
+        panic!(
+            "{needle:?} is not on screen:
+{}",
+            self.dump()
+        )
     }
 
     pub fn line_containing(&self, needle: &str) -> String {
