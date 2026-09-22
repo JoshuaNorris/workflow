@@ -16,6 +16,8 @@ pub fn update(m: &mut Model, action: Action) {
         Action::SelectPrev => m.tree.select_prev(),
         Action::Collapse => m.tree.collapse_or_parent(),
         Action::Expand => m.tree.expand_or_child(),
+        Action::CollapseAll => m.tree.collapse_all(),
+        Action::ExpandAll => m.tree.expand_all(),
         Action::Toggle => m.tree.toggle(),
         Action::Quit => m.quit = true,
     }

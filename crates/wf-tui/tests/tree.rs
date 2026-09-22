@@ -188,9 +188,9 @@ fn the_arrows_walk_the_visible_rows() {
 }
 
 #[test]
-fn only_the_arrows_move_the_selection() {
-    // The keymap is deliberately four arrows, a toggle and a quit. Everything
-    // else stays unbound until there is a reason to spend it.
+fn the_vim_letters_are_still_unbound() {
+    // `v` and `z` are spent deliberately; the letters the arrows already cover
+    // are not.
     let mut app = App::new(90, 24);
     let before = app.selected_label();
     for letter in ['j', 'k', 'h', 'l', 'g', 'G'] {
@@ -198,9 +198,60 @@ fn only_the_arrows_move_the_selection() {
         assert_eq!(
             app.selected_label(),
             before,
-            "{letter} should do nothing — the bare letters are all still free"
+            "{letter} should do nothing — the arrows already cover it"
         );
     }
+}
+
+#[test]
+fn v_folds_everything_and_z_unfolds_it() {
+    let mut app = App::new(90, 24);
+    let everything = app.model.tree.rows().len();
+
+    app.feed(&[Key::Char('v')]);
+    let projects: Vec<String> = app
+        .model
+        .tree
+        .rows()
+        .iter()
+        .map(|r| r.label.clone())
+        .collect();
+    assert_eq!(
+        projects,
+        vec!["workflow", "titan-time", "nebula (reference)"],
+        "only the projects should be left:\n{}",
+        app.dump()
+    );
+
+    app.feed(&[Key::Char('z')]);
+    assert_eq!(app.model.tree.rows().len(), everything);
+    assert!(app.shows("m3.1 the tree"));
+}
+
+#[test]
+fn folding_everything_lands_the_cursor_on_the_project_it_was_under() {
+    let mut app = App::new(90, 24);
+    app.feed(&[Key::Down, Key::Down]); // m3.1 the tree, two levels down
+    assert_eq!(app.selected_label(), "m3.1 the tree");
+
+    app.feed(&[Key::Char('v')]);
+    assert_eq!(
+        app.selected_label(),
+        "workflow",
+        "the cursor should surface, not reset to the first row"
+    );
+}
+
+#[test]
+fn folding_everything_keeps_the_rolled_up_dots() {
+    let mut app = App::new(90, 24);
+    app.feed(&[Key::Char('v')]);
+    assert_eq!(
+        app.dot_color("workflow"),
+        Theme::DARK.color(Role::Err),
+        "a fully folded tree still has to say what wants you:\n{}",
+        app.dump()
+    );
 }
 
 #[test]
@@ -416,7 +467,12 @@ fn the_footer_drops_whole_hints_rather_than_clipping_one() {
 
     // Whatever survived must have survived whole: a key with no word after it
     // is a severed hint.
-    for (keys, what) in [("up/dn", "move"), ("lt/rt", "fold"), ("q", "quit")] {
+    for (keys, what) in [
+        ("up/dn", "move"),
+        ("lt/rt", "fold"),
+        ("v/z", "fold all"),
+        ("q", "quit"),
+    ] {
         if footer.contains(keys) {
             assert!(
                 footer.contains(&format!("{keys} {what}")),

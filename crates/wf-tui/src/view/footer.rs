@@ -15,13 +15,13 @@ use crate::theme::Role;
 
 /// Every binding there is, which is the point of keeping the map this small:
 /// the footer *is* the help until M3.7 gives it an overlay.
-fn hints(m: &Model) -> [(&'static str, &'static str); 3] {
+fn hints(m: &Model) -> [(&'static str, &'static str); 4] {
     let arrows = if m.caps.unicode {
         [("↑↓", "move"), ("←→", "fold")]
     } else {
         [("up/dn", "move"), ("lt/rt", "fold")]
     };
-    [arrows[0], arrows[1], ("q", "quit")]
+    [arrows[0], arrows[1], ("v/z", "fold all"), ("q", "quit")]
 }
 
 pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {

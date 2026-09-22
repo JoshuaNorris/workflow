@@ -203,6 +203,27 @@ impl Tree {
         }
     }
 
+    /// `v`: fold every parent in the tree, leaving the projects.
+    ///
+    /// Selection is handled by `rebuild`, which surfaces a hidden cursor to the
+    /// ancestor that hid it — so this lands you on the project you were under
+    /// rather than at row 0.
+    pub fn collapse_all(&mut self) {
+        self.collapsed = self
+            .nodes
+            .iter()
+            .filter(|n| !n.children.is_empty())
+            .map(|n| n.id)
+            .collect();
+        self.rebuild();
+    }
+
+    /// `z`: unfold everything.
+    pub fn expand_all(&mut self) {
+        self.collapsed.clear();
+        self.rebuild();
+    }
+
     /// Enter: a plain toggle.
     pub fn toggle(&mut self) {
         let id = self.selected;

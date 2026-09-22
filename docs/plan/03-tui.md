@@ -506,19 +506,27 @@ Two decisions made while building, both cheap to revisit:
 - **The ragged tree is load-bearing**, per Josh's answer 4: `project → session` renders beside
   `project → worktree → session`, rollup crosses both, and `tests/tree.rs` pins it.
 
-**The keymap is six bindings, on Josh's call (2026-09-22): four arrows, `Enter`/`Space`, `q`.**
-The first cut also had `j/k/h/l`, `g/G`, `Home`/`End` and `PageUp`/`PageDown`; all were dropped to
-keep the starting map as small as it can be. Two reasons this is the right direction rather than a
-loss. Bare letters are the scarce resource the moment Q5 is answered either way — an always-live
-pane needs them for the agent, a modal one wants them for verbs — and the map is now small enough
-that the footer *is* the help screen, which is worth something until M3.7 builds a real one.
+**The keymap is eight bindings, on Josh's call (2026-09-22): four arrows, `v`/`z`, `Enter`/`Space`,
+`q`.** The first cut also had `j/k/h/l`, `g/G`, `Home`/`End` and `PageUp`/`PageDown`; all were
+dropped to keep the starting map as small as it can be, then `v` (fold all) and `z` (unfold all)
+were added back deliberately. The rule that fell out is worth keeping: **a bare letter has to earn
+its place by doing something no arrow can.** Bare letters are the scarce resource the moment Q5 is
+answered either way — an always-live pane needs them for the agent, a modal one wants them for
+verbs — so `j/k/h/l` duplicating the arrows was not worth the spend, while fold-all has no arrow to
+hang off and is. The map is still small enough that the footer *is* the help screen, which is worth
+something until M3.7 builds a real one.
 
 `Model` keeps `tree_height` (the scroll clamp needs it) but `Tree` lost `select_first`,
 `select_last` and `select_page` along with the keys that called them: about fifteen lines, and
 they come back with M3.2's action table if they are wanted. The scrolling tests now walk to the
 ends with repeated arrows, which exercises the clamp on every step rather than in one leap —
 a better test than the one it replaced. One test pins the whole decision: the six bare letters
-that used to be bound now do nothing.
+that used to be bound still do nothing.
+
+`v` and `z` fold and unfold the whole tree. Folding everything is the gesture the rolled-up dot
+was designed for — three project rows, each still saying what is underneath — so it is also the
+cheapest demo of the signature idea. The cursor surfaces to the project it was under rather than
+resetting, which `rebuild` already handled for a single fold and needed no new code.
 
 Deferred by design: left on a folded node steps out to the parent rather than opening a jump list
 (M3.7), and label truncation counts chars rather than display width — it becomes one call into the

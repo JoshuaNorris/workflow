@@ -24,20 +24,24 @@ pub enum Action {
     SelectPrev,
     Collapse,
     Expand,
+    CollapseAll,
+    ExpandAll,
     Toggle,
     Quit,
 }
 
 pub fn action_for(key: Key) -> Option<Action> {
     let action = match key {
-        // Arrows only for movement and folding. The vim letters are deliberately
-        // unbound: bare letters are the scarce resource once typing into an agent
-        // is in play (Q5), and spending four of them on keys the arrows already
-        // cover is the trade nebula made and regretted.
+        // Arrows for movement and folding; the vim letters stay unbound, because
+        // bare letters are the scarce resource once typing into an agent is in
+        // play (Q5) and the arrows already cover those four. `v` and `z` earn
+        // theirs — fold-all and unfold-all have no arrow to hang off.
         Key::Down => Action::SelectNext,
         Key::Up => Action::SelectPrev,
         Key::Left => Action::Collapse,
         Key::Right => Action::Expand,
+        Key::Char('v') => Action::CollapseAll,
+        Key::Char('z') => Action::ExpandAll,
         Key::Enter | Key::Char(' ') => Action::Toggle,
         Key::Char('q') | Key::Esc => Action::Quit,
         _ => return None,
