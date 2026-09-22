@@ -548,8 +548,9 @@ M3.1 refactored into the real shape: a `tokio::select!` loop over a `Msg` channe
 five-stage routing chain, and the token-bucket pacer. Headless harness in `tests/harness/`, and
 both structural rules enforced.
 **Works:** nothing new is visible, which was the point — same tree, same seven bindings, same
-footer. `cargo test` drives the whole UI headlessly in 49 tests across five files, including the
-real `run` loop through `TestBackend`; `cargo lint` and `cargo fmt --check` green.
+footer. `cargo test` drives the whole UI headlessly in 49 tests — five files in `tests/` plus the
+pacer's own — including the real `run` loop through `TestBackend`; `cargo lint` and
+`cargo fmt --check` green.
 
 What landed, and what later milestones lean on:
 
