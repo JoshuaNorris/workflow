@@ -30,4 +30,12 @@ them:
 | crossterm 0.29 | `NO PASTE`: 28 key events, including 2 Enters. ConPTY stripped the markers and fed typing. |
 | termina 0.4 | `REAL PASTE`: one paste event, all three lines intact. |
 
-A standalone conhost window is not a ConPTY host, so it has to be tried by hand.
+A standalone conhost window is not a ConPTY host, so Josh tried it by hand the same day:
+
+| Library | Result |
+|---|---|
+| crossterm 0.29 | `NO PASTE`: typing, and every pasted newline arrived as Ctrl+Enter. |
+| termina 0.4 | `REAL PASTE`: one paste event, all three lines intact. |
+
+**Outcome:** the app moved to termina at M3.4. The probe stays so the result can be re-checked on
+a new terminal, or when termina or its ratatui backend moves a version.

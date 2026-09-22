@@ -31,6 +31,10 @@ contested I say so.
 `ratatui-termion` is literally `cfg(not(windows))`-gated, disqualified. (d) `cursive` — retained
 tree, heavier, weaker Windows story.
 
+**DECIDED AT M3.4: termina** — see that entry for the probe's evidence and what the switch was.
+Everything below is the original reasoning, kept because it is why the adapter rule existed and
+why the switch cost two files.
+
 **RECOMMENDATION: ratatui 0.30 + crossterm 0.29 to start, behind a thin backend adapter, with an
 explicit re-evaluation of `termina` at M3.4.**
 
@@ -674,8 +678,8 @@ Not done, with reasons:
 M3.1's deferred label truncation landed alongside: tree labels are cut by display width with
 `unicode-width`, so a CJK label keeps its ellipsis instead of losing it off the pane edge.
 
-**M3.4 — Input routing, the pane lock, and the Windows paste problem.** ✔ **BUILT 2026-09-22;
-the backend decision waits on Josh** *(depends: M3.3)*
+**M3.4 — Input routing, the pane lock, and the Windows paste problem.** ✔ **DONE 2026-09-22 —
+decision gate closed: termina** *(depends: M3.3)*
 The full routing chain, the lock/unlock model with its footer indicator, the hardwired hatch,
 `is_key_press()` filtering with a regression test. Then the Windows paste work (X4): the coalescer,
 and a timeboxed spike on `termina` to see whether it gives us real bracketed paste instead.
@@ -704,12 +708,10 @@ What landed, and what later milestones lean on:
   is gone. The encoder is `term/keys.rs`, scaffolding for Layer 1's `encode_key` (D5) with the
   same shape: legacy xterm only, reading the child's modes (`LocalScreen::input_modes` — DECCKM
   and mode 2004) on every key, because a child flips them at will.
-- **A paste is `Msg::Paste(String)`, one message however many lines.** On unix bracketed paste is
-  switched on and crossterm's own event is used. On Windows it is not switched on (X4's #962), and
-  `input/paste.rs` coalesces instead: a run of **three** text keys, each within 5ms of the last,
-  is a paste. The plan said "longer than ~3"; three is the smallest paste that does harm — two
-  characters and a newline submits after the first line — and no hand lands three keys in 10ms.
-  The coalescer is pure and clock-free; the reader thread `poll`s until the open run's deadline.
+- **A paste is `Msg::Paste(String)`, one message however many lines.** It first shipped with a
+  timing coalescer on Windows (`input/paste.rs`: three text keys, each within 5ms of the last),
+  because crossterm there cannot see paste markers. That coalescer is gone now — see the decision
+  below. termina switches bracketed paste on everywhere, and its own paste event is the message.
 - **The paste markers go on only when the child asked** (mode 2004), newlines become `\r`, and a
   pasted end marker is stripped. The plan wrapped every burst, which would have printed `[200~` in
   front of any plain shell.
@@ -717,27 +719,51 @@ What landed, and what later milestones lean on:
   in the clipboard would open the pane or quit the app. M3.7's jump filter is the first overlay
   that will want text.
 
-**The backend decision (D1), on evidence so far.** `spikes/paste-probe` is two tiny binaries, one
-per library, in a crate with its own workspace so termina never enters the app's graph. Driven
-under a ConPTY host that pastes the way Windows Terminal and VS Code's terminal do:
+**The backend decision (D1): termina, on Josh's call.** `spikes/paste-probe` is two tiny binaries,
+one per library, in a crate with its own workspace. Each reports whether a multi-line paste
+arrived as one paste or as typing:
 
 | | crossterm 0.29 | termina 0.4 |
 |---|---|---|
-| A three-line paste | 28 key events, 2 of them Enter — ConPTY strips the markers and feeds typing | **One paste event**, lines intact |
+| Windows Terminal / VS Code's terminal (driven under a ConPTY host that pastes the way they do) | 28 key events, 2 of them Enter — ConPTY strips the markers and feeds typing | **One paste event**, lines intact |
+| conhost (Josh, by hand) | typing, and every pasted newline arrived as **Ctrl+Enter** — X4's #962, because the probe switches paste marking on | **One paste event**, lines intact |
 
-So termina fixes the thing X4 predicted in both ConPTY hosts, and crossterm structurally cannot.
-Against it: `ratatui-termina` 0.1.0 pins termina **0.3**, a version behind (0.3.3 has the paste
-event too, so the spike's result holds for it); termina's VT mode wants the kitty protocol for
-extended keys, which Windows Terminal stable (1.24) does not have — harmless to us, because X2
-already keeps the keymap legacy-only; and the swap touches exactly `main.rs` and `input/chord.rs`,
-which is what D1's adapter rule bought. **The coalescer is shipped and works**, so there is no
-urgency. The decision is Josh's, after running the probe in conhost and answering Q8.
+Three terminals out of three for termina, none for crossterm. Josh chose the switch over keeping
+the coalescer, because pasting a prompt into an agent is a core gesture and a guess from key
+timing fails exactly where it hurts: a paste that arrives in chunks — Remote Desktop, ssh, a busy
+machine — is split, and the agent submits half a prompt.
+
+What the switch was:
+
+- **Two files, as D1's adapter rule promised.** `main.rs` opens termina's `PlatformTerminal`,
+  enters raw mode, switches on the alternate screen and bracketed paste, and hands termina a panic
+  hook that switches them off before the console's modes are restored. The reader thread reads
+  termina's cloneable `EventReader`. `input/chord.rs` translates termina's key events; the
+  normalisations are unchanged. Nothing else in `src/` knew.
+- **ratatui takes termina through its own `termina` feature**, default features off, so crossterm
+  has left the dependency graph rather than sitting beside termina. D1 warned against two
+  crossterm versions in one graph (raw mode toggled on one, events read from the other), and two
+  different libraries on one console is the same bug.
+- **termina 0.3.3, not 0.4**: `ratatui-termina` 0.1.0 pins 0.3. It has the same paste event, and
+  the end-to-end run below used it. Moving to 0.4 waits for the backend to follow.
+- **The coalescer is deleted**, and with it the Ctrl+Enter weakness Josh's conhost run exposed —
+  a crossterm quirk with no termina equivalent. With the terminal marking pastes, a second opinion
+  from key timing could only ever be wrong.
+- **The kitty keyboard protocol is not requested.** termina can; nothing in the keymap needs it
+  (X2), and Windows Terminal stable does not speak it. It is there when Shift+Enter wants a
+  meaning of its own.
+- **The structure test now holds `termina` to the two files**, as a whole word so every file that
+  says `terminal` does not trip it.
+
+Verified the same way as the first cut, under a ConPTY driving the real binary: lock, type into
+`cmd.exe`, then a paste delivered in **two chunks 200ms apart** — which the coalescer would have
+split — reached a mode-2004 child in the pane as one bracketed paste; Ctrl+Q unlocked, the tree
+moved, Esc quit. `cargo test` is 104 tests.
 
 Not done, with reasons:
 
-- **Hand-testing in the three terminals.** It needs a person with a clipboard.
-- **Q8** (how much paste matters day to day) is still open, and is the other half of the backend
-  decision.
+- **Hand-testing the app itself in the three terminals.** The probe was run by hand in conhost;
+  `cargo start` has not been. It needs a person with a clipboard.
 
 **M3.5 — Wire to Layer 2.** *(2 days; depends: M3.4; Layer 2's snapshot + subscribe + attach
 milestone; Layer 1's screen model)*
@@ -940,7 +966,8 @@ submits after the first line. Three responses, in order:
    ~5ms between them in runs longer than ~3, flush as one chunk, and wrap it in
    `ESC[200~ … ESC[201~` ourselves before handing it to the child. Heuristic and imperfect — a very
    fast typist can trip it — but it is the difference between paste working and not.
-3. **Evaluate `termina` at M3.4** (D1). *(Done: the coalescer shipped and termina was measured — see M3.4.)* Its VT mode gives real bracketed paste on Windows 10
+3. **Evaluate `termina` at M3.4** (D1). *(Done, and adopted: termina delivered a real paste in all
+   three terminals, crossterm in none, and the coalescer from response 2 was deleted — see M3.4.)* Its VT mode gives real bracketed paste on Windows 10
    17763+, which crossterm structurally cannot.
 
 **X5 — Ctrl+C.** In raw mode crossterm disables processed input, so Ctrl+C arrives as a key event
@@ -1140,5 +1167,5 @@ refusing independently of which features we build:
    Code is a daily gesture, the crossterm Windows bracketed-paste gap (X4) is a first-class problem
    and may justify switching the backend to `termina` early rather than shipping a heuristic
    coalescer. If you mostly type, the coalescer is fine and we stay on the mature crate.
-   *M3.4 shipped the coalescer and measured termina — see that entry. This answer, plus the
-   probe run in conhost, is what decides D1.*
+   **Answered: it matters** — Josh chose termina at M3.4 on the probe's evidence, and the
+   coalescer was deleted.
