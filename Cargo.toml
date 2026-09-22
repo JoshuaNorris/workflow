@@ -12,3 +12,6 @@ publish = false
 
 [workspace.dependencies]
 ratatui = { version = "0.30", features = ["crossterm_0_29"] }
+# The loop needs `select!` and a timer and nothing else; the daemon layer brings
+# the rest of the runtime when it lands.
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }

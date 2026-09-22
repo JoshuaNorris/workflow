@@ -1,4 +1,4 @@
-//! Entry point: the terminal, the panic hook, and the event loop.
+//! Entry point: the terminal, the panic hook, and the source of messages.
 //!
 //! One of exactly two files allowed to name `crossterm` (D1); the other is
 //! `input/chord.rs`, which translates its key events. Everything below those two
@@ -8,16 +8,27 @@
 use std::io;
 
 use ratatui::crossterm::event::{self, Event};
-use ratatui::DefaultTerminal;
+use tokio::sync::mpsc::{self, Sender};
 
 use wf_tui::input::chord;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{sample, update, view, Effect, LayoutReport, Model, Msg};
+use wf_tui::{run, sample, App, Model, Msg};
 
-fn main() -> io::Result<()> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> io::Result<()> {
     install_panic_hook();
-    let terminal = ratatui::init();
-    let result = run(terminal);
+    let mut terminal = ratatui::init();
+
+    let (tx, mut rx) = mpsc::channel(128);
+    std::thread::spawn(move || read_terminal(tx));
+
+    let mut app = App::new(Model::new(
+        sample::tree(),
+        Theme::from_env(),
+        Caps::detect(),
+    ));
+    let result = run(&mut app, &mut terminal, &mut rx).await;
+
     ratatui::restore();
     result
 }
@@ -34,24 +45,17 @@ fn install_panic_hook() {
     }));
 }
 
-fn run(mut terminal: DefaultTerminal) -> io::Result<()> {
-    let mut model = Model::new(sample::tree(), Theme::from_env(), Caps::detect());
-    let mut effects = Vec::new();
-
+/// Blocking terminal reads, on a thread of their own.
+///
+/// crossterm's async `EventStream` would remove the thread, but it is a second
+/// way to read the same handle and it wants a feature flag on a crate we
+/// deliberately reach only through ratatui. A dedicated OS thread that blocks on
+/// `read()` and hands finished messages to the runtime is simpler, has the same
+/// shape from the loop's side, and ends when the process does.
+fn read_terminal(tx: Sender<Msg>) {
     loop {
-        let mut report = LayoutReport::default();
-        terminal.draw(|frame| view(frame, &model, &mut report))?;
-
-        // Rule 1's other half: the view measured, the model applies. If that
-        // moved the viewport, the frame just drawn is stale — redraw before
-        // blocking on input rather than showing it until the next keypress.
-        if model.apply_layout(&report) {
-            continue;
-        }
-
-        // Blocking: one source, and nothing animates yet. The next commit turns
-        // this into a select over several.
-        let msg = match event::read()? {
+        let Ok(event) = event::read() else { return };
+        let msg = match event {
             Event::Key(key) => match chord::from_event(key) {
                 Some(chord) => Msg::Key(chord),
                 None => continue,
@@ -59,15 +63,9 @@ fn run(mut terminal: DefaultTerminal) -> io::Result<()> {
             Event::Resize(_, _) => Msg::Resize,
             _ => continue,
         };
-
-        effects.clear();
-        update(&mut model, msg, &mut effects);
-        for effect in &effects {
-            match effect {
-                Effect::Quit => return Ok(()),
-                // M3.4 encodes these and sends them to the agent.
-                Effect::PaneKey(_) => {}
-            }
+        // The receiver is gone: the app has quit and this thread is finished.
+        if tx.blocking_send(msg).is_err() {
+            return;
         }
     }
 }

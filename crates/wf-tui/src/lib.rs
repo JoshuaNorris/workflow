@@ -13,19 +13,20 @@
 //! * [`input`] — normalise a chord, route it, look it up.
 //! * [`update`] — the only `&mut Model` in the crate.
 //! * [`view`] — `&Model` only, and a `LayoutReport` back (Rule 1).
-//!
-//! The loop that joins them is still `main.rs`'s; it moves out and becomes
-//! selectable over more than one source in the next commit.
+//! * [`app`] — the loop that joins them, generic over the backend.
 
+pub mod app;
 pub mod input;
 pub mod model;
 pub mod msg;
 pub mod overlay;
+pub mod pacer;
 pub mod sample;
 pub mod theme;
 pub mod update;
 pub mod view;
 
+pub use app::{run, App};
 pub use input::{Action, Key, KeyChord, Keymap, Mods};
 pub use model::Model;
 pub use msg::{Effect, Msg};
