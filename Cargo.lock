@@ -1878,6 +1878,7 @@ dependencies = [
  "portable-pty",
  "ratatui",
  "tokio",
+ "unicode-width",
 ]
 
 [[package]]

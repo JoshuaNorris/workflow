@@ -20,6 +20,7 @@ alacritty_terminal.workspace = true
 portable-pty.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
+unicode-width.workspace = true
 
 [dev-dependencies]
 # `run` is driven end to end in tests/app.rs; that needs a runtime to drive it.

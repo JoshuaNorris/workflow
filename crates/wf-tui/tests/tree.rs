@@ -391,3 +391,32 @@ fn a_terminal_too_narrow_for_two_panes_gives_the_tree_all_of_it() {
     assert!(app.shows("workflow"));
     assert!(!app.shows("agent"), "no room for the pane:\n{}", app.dump());
 }
+
+#[test]
+fn a_wide_label_is_cut_by_columns_not_by_characters() {
+    // Twenty CJK characters are forty columns. Counting chars would keep
+    // twice as many as fit and push the row past the pane's border.
+    let mut b = TreeBuilder::new();
+    b.project(&"漢".repeat(20));
+    let model = Model::new(b.build(), Theme::DARK, Caps::ASCII);
+    let app = App::with_model(model, 60, 10);
+
+    let inner = app.report.tree_viewport.expect("the tree was drawn");
+    let row = app.line_containing("漢");
+    let label: String = row.chars().filter(|&c| c == '漢').collect();
+    let gutter = 4; // twisty, dot, space; no indent at the top level
+    assert!(
+        label.chars().count() * 2 + gutter < inner.width as usize,
+        "{} columns of label in a {}-column pane:
+{}",
+        label.chars().count() * 2,
+        inner.width,
+        app.dump()
+    );
+    assert!(
+        row.contains('~'),
+        "and it says it was cut:
+{}",
+        app.dump()
+    );
+}

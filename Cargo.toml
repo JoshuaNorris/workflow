@@ -20,3 +20,6 @@ tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 # emulator (L1 D1) and its PTY (L1 D2) — so the scaffold is the real pair early.
 alacritty_terminal = "0.26"
 portable-pty = "0.9"
+# Display width for our own chrome. Pane content never goes through this: the
+# emulator's per-cell width is authoritative there (L3 D3).
+unicode-width = "0.2"

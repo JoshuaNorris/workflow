@@ -16,6 +16,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::model::status;
 use crate::model::tree::{NodeKind, Row};
@@ -106,19 +107,30 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
 
 /// Cut a label that will not fit, and say so.
 ///
-/// Counting chars is wrong for CJK and emoji; the width machinery that fixes it
-/// arrives with the pane at M3.3 (`ForcedWidth`) and this becomes one call into
-/// it. A hard clip at the pane edge is the thing worth not shipping — an
-/// ellipsis says "there is more", a severed word says nothing.
+/// Measured in display columns, not chars, so a CJK label is cut where it
+/// actually runs out of room rather than twice as far along. This is our
+/// chrome, so `unicode-width` is the right ruler here; pane content is the one
+/// place it must never be used (D3). A hard clip at the pane edge is the thing
+/// worth not shipping — an ellipsis says "there is more", a severed word says
+/// nothing.
 fn truncate(label: &str, room: usize, m: &Model) -> String {
-    if label.chars().count() <= room {
+    if label.width() <= room {
         return label.to_string();
     }
     let ellipsis = m.caps.pick('…', '~');
     if room <= 1 {
         return ellipsis.to_string().repeat(room);
     }
-    let kept: String = label.chars().take(room - 1).collect();
+    let mut kept = String::new();
+    let mut used = 0;
+    for ch in label.chars() {
+        let w = ch.width().unwrap_or(0);
+        if used + w > room - 1 {
+            break;
+        }
+        used += w;
+        kept.push(ch);
+    }
     format!("{kept}{ellipsis}")
 }
 
