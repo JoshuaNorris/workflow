@@ -15,31 +15,62 @@ Read this first. The layer docs are the detail:
 
 ---
 
-## ► TASK 1 — install the Rust toolchain
+## ~~► TASK 1 — install the Rust toolchain~~ — **DONE 2026-09-21**
 
-**Nothing else can start until this is done.** It is `M*.0` in three of the four layer plans,
-and all four agents independently confirmed the machine is missing it.
+Was: nothing else can start until this is done — `M*.0` in three of the four layer plans.
 
-Current state of this machine, verified 2026-09-21:
+Installed and verified end to end on 2026-09-21:
 
 | | |
 |---|---|
-| `cargo` / `rustc` | **absent** — nothing on PATH, no `~/.cargo` |
-| MSVC compiler | **absent** — `C:\Program Files\Microsoft Visual Studio\2022` exists but is empty |
-| Zig | absent (only mattered for libghostty, which we rejected) |
-| git | 2.53.0 — present |
-| WSL2 Ubuntu | installed but stopped — not used, we chose native Windows |
+| VS Build Tools 2022 | 17.14.41, `Microsoft.VisualStudio.Workload.VCTools` + `--includeRecommended` |
+| MSVC toolset | 14.44.35207 — `link.exe` present under `bin\Hostx64\x64` |
+| Windows SDK | 10.0.26100.0 |
+| rustup / cargo / rustc | cargo 1.98.1, rustc 1.98.1 (48a229cea 2026-09-01) — past ratatui 0.30's 1.88 MSRV |
+| Default host target | `x86_64-pc-windows-msvc`, the only installed target |
+| Link check | `cargo new` → `cargo run --release` → `Hello, world!`, exit 0 |
+| git | 2.53.0 — was already present |
 
-What to install, in order:
+Install was `winget install Microsoft.VisualStudio.2022.BuildTools` with
+`--override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`,
+then `rustup-init.exe -y --default-toolchain stable --profile default --no-modify-path`.
 
-1. **Visual Studio Build Tools 2022**, "Desktop development with C++" workload. Rust's default
-   Windows target is `x86_64-pc-windows-msvc`, which needs the MSVC linker. This is the larger
-   download and the one that is actually missing — rustup alone is not enough.
-2. **rustup**, then a toolchain of **Rust 1.88 or newer** (ratatui 0.30's MSRV).
-3. Verify: `cargo --version`, `rustc --version`, and a `cargo new` that actually links.
+`--no-modify-path` was deliberate — rustup-init probes for the MSVC toolchain and can drop into
+an interactive prompt, which hangs a non-interactive shell. **`%USERPROFILE%\.cargo\bin` was
+therefore appended to the user `Path` by hand**, written as `ExpandString` to match the
+`%USERPROFILE%\go\bin` entry already there. Shells open at that moment did not see it.
 
-Then **M3.0** — half a day, no dependencies, and the first milestone that puts something on
-screen. Do it before the deeper foundation work, for morale and to prove the toolchain end to end.
+> ### Correction — MSVC does not live where this doc said to look
+>
+> The pre-install table claimed "MSVC **absent** — `C:\Program Files\Microsoft Visual Studio\2022`
+> exists but is empty." The directory is real and it is empty, but **that is not where Build Tools
+> 2022 installs.** It went to:
+>
+> ```
+> C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools
+> ```
+>
+> The 2022 installer is still x86-rooted, so the `Program Files` path stays empty forever and
+> testing it will report "no compiler" on a machine that has one.
+>
+> **Detect the toolchain with `vswhere`, never with a path test:**
+>
+> ```
+> C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe ^
+>   -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 ^
+>   -property installationPath
+> ```
+>
+> `vswhere.exe` itself is always at that fixed `Program Files (x86)\...\Installer\` path — that is
+> the one path Microsoft documents as stable. Note it appears as soon as the bootstrapper
+> registers the instance, i.e. **`vswhere` returns an `installationPath` while the install is
+> still running and the directory is still empty** — presence of the path is not proof the
+> compiler is there. Check for `link.exe` under `VC\Tools\MSVC\*\bin\Hostx64\x64\` if that
+> distinction matters. This applies to CI as much as to this machine.
+
+Next: **M3.0** — half a day, no dependencies, and the first milestone that puts something on
+screen. Do it before the deeper foundation work, for morale and to prove the toolchain through a
+real dependency tree rather than a hello-world.
 
 ---
 
@@ -250,11 +281,11 @@ and the difference is visible all the way up:
 
 ## Critical path
 
-Starts once **Task 1** (above) is done. The useful property of these plans is that **Layer 2 and
+Task 1 is done, so this is now live. The useful property of these plans is that **Layer 2 and
 Layer 3 can run for a while with no Layer 1 at all**:
 
 ```
-M0  toolchain: rustup + MSVC Build Tools, workspace skeleton, CI matrix
+M0  toolchain ✔ done · workspace skeleton and CI matrix still to do
      │
      ├── M2.1 transport + handshake + auto-spawn ──── M2.2 store ── M2.3 deltas ── M2.4 git
      │         (no Layer 1 dependency)
@@ -285,6 +316,7 @@ Two things to do early because they are cheap and de-risk a lot:
 
 | Trap | Consequence | Source |
 |---|---|---|
+| Build Tools 2022 installs to `Program Files (x86)`, not `Program Files` — and `vswhere` reports an `installationPath` mid-install, before the compiler exists | A path test says "no MSVC" on a machine that has it. Use `vswhere -requires ...VC.Tools.x86.x64`; for install-finished, check `link.exe`. See Task 1 | Task 1 |
 | `Event::Paste` never fires on Windows (crossterm reads `INPUT_RECORD`s, never ANSI input) | **Multi-line paste into an agent submits after line one.** Product-relevant. Exit: `termina` + `ratatui-termina`, gated at M3.4 | L3 |
 | `KeyEventKind::Release` emitted unconditionally on Windows | Every key fires twice unfiltered | L3 |
 | Windows Terminal never sets `COLORTERM` (MS issue open since 2021; fix PR closed unmerged 2026-09-02) | Any COLORTERM truecolor check reports "no" on our primary target | L3 |
