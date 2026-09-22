@@ -765,11 +765,87 @@ Not done, with reasons:
 - **Hand-testing the app itself in the three terminals.** The probe was run by hand in conhost;
   `cargo start` has not been. It needs a person with a clipboard.
 
-**M3.5 — Wire to Layer 2.** *(2 days; depends: M3.4; Layer 2's snapshot + subscribe + attach
-milestone; Layer 1's screen model)*
+**M3.5 — Wire to Layer 2.** ✔ **DONE 2026-09-22 — with a thin daemon pulled forward** *(depends:
+M3.4; Layer 2's snapshot + subscribe + attach milestone; Layer 1's screen model)*
 The tree comes from the protocol snapshot and updates on deltas. The pane renders a real daemon
 session. Resize propagates all the way down. Connection-lost and reconnecting are visible states
 rather than a frozen screen. **Works:** the actual product, thin.
+
+**Works, as built:** `cargo daemon` in one terminal, `cargo start` in another. The tree is the
+daemon's — one project, the directory the daemon was started in, with one shell in it — and the
+pane shows that shell. Enter locks, typing reaches it, Ctrl+Q and Esc leave the app, and the shell
+carries on: `cargo start` again finds it with its screen intact. Stop the daemon and the tree title
+says `offline`, every session's dot turns disconnected, the pane keeps its last screen with `daemon
+lost · reconnecting` on its border, and the keyboard comes back to the tree; start one and the app
+finds it by itself. Confirmed by driving the real binaries under a ConPTY through exactly that
+sequence: no daemon (the pane says `daemon: not running` and how to start one), daemon up, lock,
+`echo drive-%OS%` into `cmd.exe`, quit, a second app on the same daemon showing `drive-Windows_NT`,
+kill the daemon, start a new one, reconnected. `cargo test` is 135 tests across the workspace, 113
+of them in `wf-tui`; `tests/link.rs` runs the same story against a real daemon in-process.
+
+**The big divergence: none of what this milestone plugs into existed, so the thinnest real version
+of it was built here, on Josh's call at Gate 1.** Layer 2 had no code at all, and Layer 1's screen
+lived in the TUI as M3.3's scaffold. The alternative — stop and build Layer 2's milestones first —
+was slower to anything usable. What was pulled forward, each cut to what this path needs:
+
+| From | What landed | Left for that milestone |
+|---|---|---|
+| L2 M2.0 | Crates `wf-core` (wire, codec, transport) and `wf-daemon` | The CI matrix (still M0's) |
+| L2 M2.1 | Named pipe / unix socket, the listener as the single-instance lock, the handshake | Auto-spawn, stale-build restart, `Shutdown` |
+| L2 M2.3 | `Subscribe` → one `Snapshot` → `Upserted` / `Removed`, under one lock so nothing is missed or doubled | — |
+| L2 M2.5 | Sessions: spawn, `Attach` / `Detach` / `Input` / `Resize`, one screen task per attach | Restart, rebinding, spawn gate, reaping |
+| L2 M2.6 | **The pipe's access list: this user only** — the overview asked for it at M2.1, not M2.6 | Squat protection (below) |
+| L1 M1.3 | Crate `wf-screen`: M3.3's `alacritty_terminal` screen, moved, producing a `Grid` | Scrollback travel, the dumper |
+
+Decisions made while building:
+
+- **The emulator is in the daemon and the wire carries screens, not bytes** — the overview had
+  already settled this (L1 D3); this entry was written before it. The daemon feeds the screen as
+  output arrives and writes its answers straight back into the PTY, so ConPTY's startup cursor query
+  is answered with nobody attached. A client is sent a `Frame`: the rows that changed since the last
+  frame *that client* was sent, plus cursor and modes. One task per attach, woken by a `watch` and
+  spaced by an 8ms gap, so a burst of output is one frame. `Grid::diff` and `Grid::apply` sit side
+  by side in `wf-core` and are tested against each other.
+- **A cell travels as a six-element tuple, colours packed into a `u32`.** Named-field MessagePack
+  (L2 D2) would put field names on the wire per character. Everything else is named.
+- **The wire's version is a hash of the files that define it**, taken by `wf-core`'s build script.
+  Both binaries link the crate, so they agree exactly when the wire does, with nothing to remember to
+  bump (L2 D2's point). A mismatch is `Incompatible`, and the pane says "built from different code".
+- **The pane follows the selection.** On a session, that session; on a project or worktree, the pane
+  keeps what it shows if it lives underneath, else shows the first session there — so the app opens
+  on a project already showing its shell. M3.4 recorded that every session opened the same pane; each
+  now opens its own.
+- **`RemoteScreen` reports the size the pane wants, not the size the daemon last sent.** They differ
+  for a round trip after every resize; reporting the sent one would have the loop re-send the resize
+  forever. Rows are cut or padded meanwhile.
+- **The tree is derived from a flat `World` of entities and rebuilt on every change**, and
+  `Tree::replace` carries the selection and folds across by entity id — nodes now have stable keys.
+  A selection whose node vanished moves to its nearest surviving ancestor.
+- **Offline, every session reads `disconnected`.** Last-known status from a daemon that has stopped
+  answering is not worth showing, and the rollup then says so at the project too.
+- **Keys are still spelled here, not in Layer 1** (D5 put `encode_key` next to the emulator). The
+  modes travel in every frame that changes them, so encoding on this side costs nothing, and the
+  wire carries bytes rather than our own key vocabulary.
+- **Requests made while disconnected are dropped, not queued.** Keys typed at nothing go nowhere; the
+  snapshot after reconnecting re-attaches the pane at its current size.
+- **No `opt-level` override for dependencies in dev** — M3.3 left this to revisit here. An attach is
+  one screen now, not a 1MB replay, so the reason nebula needed it is gone.
+- **`sample.rs` stays, for the tests.** A test about folding should not need a daemon.
+- **`tests/structure.rs`'s line limit now covers every crate**, not just this one.
+
+Not done, with reasons:
+
+- **Auto-start.** Two terminals until L2 M2.1; the pane tells you the command.
+- **Adding projects, worktrees, more than one session.** The daemon holds what it starts with, so a
+  shell that exits stays exited until the daemon restarts.
+- **Squatting on Windows.** Pipe names are machine-wide; another account could create ours first,
+  and the client does not yet check the server's identity. M2.6.
+- **Scrollback over the wire.** Live grid only; M3.6 needs Layer 1's absolute line numbers first.
+- **Process-tree containment.** Killing the daemon ends its shells (ConPTY does that), but a shell's
+  own children are Layer 1's Job Object, M1.2.
+- **A large paste holds up the daemon's connection loop** while the PTY accepts it: `Input` writes
+  synchronously. Fine for a shell; worth moving off the loop before Claude Code gets 100KB prompts.
+- **Hand-testing in Windows Terminal, VS Code and conhost** — still owed from M3.4.
 
 **M3.6 — Scrollback, viewport, mouse.** *(1–2 days; depends: M3.5 + Layer 1's scrollback seam)*
 Absolute-coordinate scrolling, the three-way wheel policy, PageUp/Down, a scroll indicator,

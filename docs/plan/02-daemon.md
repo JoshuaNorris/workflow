@@ -512,6 +512,8 @@ cross-platform claims that aren't tested on both are fiction.
 *Works at the end:* `cargo test` green on Windows and Linux in CI.
 
 **M2.1 — Transport + handshake + auto-spawn** *(medium; no Layer 1 dep)*
+*Partly built at M3.5 (transport, pipe access list, single instance, handshake); auto-spawn,
+stale restart and `Shutdown` remain. See M3.5 in 03-tui.md.*
 `transport.rs` (D1), framing + codec (D2), single-instance via the listener
 (D4), detached spawn, fingerprint handshake, `Shutdown`.
 *Works at the end:* on Windows, `wf ls` with no daemon running spawns one
@@ -527,6 +529,7 @@ Entities: `Project`, `Worktree`, `Session` — **three**, not nebula's six.
 it again. The state file is human-readable and hand-editable.
 
 **M2.3 — Subscribe & delta stream** *(small; depends on M2.2)*
+*Built at M3.5, over an in-memory world rather than M2.2's store. See M3.5 in 03-tui.md.*
 `Subscribe` → one `Snapshot` then `EntityUpserted` / `EntityRemoved` forever, on
 a `tokio::sync::broadcast` with a single per-connection writer task (nebula's
 `server.rs` shape — a lone writer so PTY forwards and RPC replies never
@@ -543,6 +546,8 @@ retires the row unless sessions still live there.
 
 **M2.5 — Session registry & PTY plane** *(large; **depends on Layer 1 M1.x** —
 needs a spawnable `PtyHandle` with a ring)*
+*Thinly built at M3.5: sessions, `Attach` / `Detach` / `Input` / `Resize`, sending screens rather
+than a ring replay (L1 D3). Restart, rebinding and the spawn gate remain. See M3.5 in 03-tui.md.*
 `sessions: HashMap<SessionId, Arc<PtyHandle>>`, the spawn gate, `Attach` /
 `Detach` / `Input` / `Resize`, ring replay with `from_seq`, the forward task,
 `session_installs` rebinding, spawn-failure rollback.

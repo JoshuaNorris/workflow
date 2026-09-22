@@ -298,7 +298,9 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
                                                             │
                         M2.5 registry + PTY plane ──────────┘
-                        M3.5 pane on a real session ────────┘
+                        M3.5 pane on a real session ✔ done ─┘
+                          (thin M2.0/2.1/2.3/2.5 and M1.3 pulled forward to get there;
+                           03-tui.md's M3.5 says what is left of each)
                                   │
                         M4.0 launch ── M4.1 hook channel ── M4.2 status machine ◄── the money demo
 ```
