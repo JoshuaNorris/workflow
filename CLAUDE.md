@@ -1,5 +1,29 @@
 # Workflow
 
+## Starting a milestone: Gate 1, then build
+
+Work here starts with me naming a milestone — "Start M3.1", "let's do M3.4". That enters at
+**Gate 1**: **invoke the `gate-1` skill** and follow it. Plain language, zero technical detail,
+what is different for someone using the thing and why — then stop and wait for me to approve.
+
+Two gates, not six. On approval, build it the way this project already works: quiet mode
+throughout, a commit per coherent change with the plan doc updated to match, `cargo test`,
+`cargo lint` and `cargo fmt --check` green before you say it is done, and the two-list report at
+the end.
+
+**The plan docs are a blueprint we do not intend to stick to.** `docs/plan/` was written by
+agents in parallel before any code existed, and it says so about itself. A milestone entry is
+the starting position, not the specification — M3.1 shipped with a different rank table, a
+smaller keymap and two files of M3.2's harness pulled forward, all of which were improvements on
+what the doc said.
+
+So Gate 1 describes **what you actually intend to build now**, and names in one plain sentence
+anywhere that differs from the milestone as written, with the reason. Do not paraphrase the plan
+back at me — I can read it. Tell me your reading of it.
+
+When the work lands, update the milestone entry to record what was actually built and why it
+diverged, the way M3.0 and M3.1 are written. The plan is a log as much as a plan.
+
 ## Quiet mode is on by default
 
 Every session in this project runs in quiet mode. Invoke the `quiet-mode` skill at the
@@ -31,5 +55,9 @@ pushing, publishing) which is confirmed first as usual.
 
 Quiet mode does not mean terse answers to questions. If I *ask* something rather than assign
 work, answer it properly — the two-list format is for completed work.
+
+**What it does not silence:** a Gate 1 summary is a deliverable, not commentary. It goes out in
+full, in its own shape, at its own moment — never folded into the two-list report, never cut
+short because quiet mode is running.
 
 I can drop it for a session by saying so ("you can be normal again", "verbose is fine").
