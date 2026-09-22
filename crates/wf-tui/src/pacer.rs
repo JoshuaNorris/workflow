@@ -6,10 +6,9 @@
 //! handful of frames may follow each other immediately, and the refill rate
 //! holds the long-run average at 60fps under a PTY streaming as fast as it can.
 //!
-//! Nothing streams until M3.3, so today this only ever hands out a token
-//! immediately. It is here now because the loop's shape depends on it — "wait
-//! for a message *or* for the next frame to be allowed" is a different loop from
-//! "wait for a message".
+//! The pane's shell is what makes it earn its place: output arrives with nobody
+//! at the keyboard, faster than frames are worth drawing, so the loop waits for
+//! a message *or* for the next frame to be allowed.
 
 use std::time::{Duration, Instant};
 

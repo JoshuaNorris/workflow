@@ -292,11 +292,12 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      │         (no Layer 1 dependency)
      │
      ├── M3.0 something on screen ✔ done ── M3.1 tree ✔ done ── M3.2 app skeleton ✔ done
+     │         └── M3.3 pane widget ✔ done (local scaffold: alacritty_terminal + portable-pty)
      │
      └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
                                                             │
                         M2.5 registry + PTY plane ──────────┘
-                        M3.3 pane widget ───────────────────┘
+                        M3.5 pane on a real session ────────┘
                                   │
                         M4.0 launch ── M4.1 hook channel ── M4.2 status machine ◄── the money demo
 ```

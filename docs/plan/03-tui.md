@@ -243,8 +243,10 @@ shape (let the cell write itself, so the widget imposes no colour/attribute mode
 text (restyle with `REVERSED`, preserve the character underneath).
 
 **Do this:** define `ScreenView` in Layer 3 (see Seams), write `ScreenWidget<'a, S: ScreenView>`,
-and **build it first against a vt100 adapter** so M3.3 can land before Layer 1 exists — vt100 as
-scaffolding behind a trait we own, deleted when Layer 1 arrives.
+and **build it first against a local adapter** so M3.3 can land before Layer 1 exists — scaffolding
+behind a trait we own, deleted when Layer 1 arrives. *(This said vt100. M3.3 used
+`alacritty_terminal` instead, because Layer 1's D1 — written in parallel — found published vt100
+cannot implement this seam at all; see the M3.3 entry.)*
 
 **Also worth knowing about vt100 as scaffolding:** nebula had to **vendor a patched fork**
 (`vendor/vt100`) because upstream discards rows scrolled out of a top-anchored DECSTBM region on
@@ -602,13 +604,74 @@ The pacer is the one piece that is pure groundwork: nothing streams until M3.3, 
 hands out a token immediately. It is here because *"wait for a message, or for the next frame to
 be allowed"* is a different loop from *"wait for a message"*, and that is the shape being built.
 
-**M3.3 — The embedded pane widget.** *(2 days; depends: M3.2; Layer 1's screen-model *shape* agreed,
-not necessarily built)*
-Define `ScreenView`. Write `ScreenWidget`. Prove it against a **local** PTY (`portable-pty` + vt100
-as temporary scaffolding behind the trait) so you can watch `pwsh` run in the pane. Cursor
-placement, wide-character handling via `ForcedWidth`, resize-from-measured-rect with the ConPTY
-debounce. **Works:** *"a shell runs in the right-hand pane, the tree still navigates on the left,
-and dragging the window edge resizes the shell correctly."*
+**M3.3 — The embedded pane widget.** ✔ **DONE 2026-09-22** *(depends: M3.2)*
+Define `ScreenView`. Write `ScreenWidget`. Prove it against a **local** PTY so you can watch a shell
+run in the pane. Cursor placement, wide-character handling via `ForcedWidth`, resize from the
+measured rect with the ConPTY debounce.
+**Works:** a shell runs in the right-hand pane, the tree still navigates on the left, and resizing
+the window resizes the shell. Confirmed by running the real binary under a PTY and reading its
+screen back: Windows PowerShell's banner and prompt in the pane beside the sample tree, and the
+layout re-flowed after a resize. `cargo test` is 75 tests, 26 of them new — including
+`tests/pty.rs`, which spawns a real child under a timeout. Not yet eyeballed by Josh in Windows
+Terminal, VS Code's terminal or conhost.
+
+What landed, and what later milestones lean on:
+
+- **`ScreenView` is the seam, owned here, in `term/screen.rs`**: grid size, lines held, cursor,
+  rows by line number, and `resize` as the only mutation. `ScreenWidget` is generic over it and
+  never learns which emulator is behind it.
+- **Every glyph cell is written with `ForcedWidth`**, narrow ones included — not only wide ones —
+  so ratatui never gets a vote on an ambiguous-width character (X7). The continuation cell is `""`
+  and the diff skips it, which is why `tests/pane.rs` asserts wide-character layout on the rendered
+  buffer and not on the backend: the backend never sees that cell at all, and that is the point.
+- **The emulator's answers go back in the same turn.** `update` feeds the bytes, drains whatever the
+  emulator wants written (cursor reports, device attributes), and emits `Effect::PaneWrite`. That
+  is what un-freezes ConPTY at startup (L1 D0), and `tests/pty.rs` would time out without it.
+- **Resize is two halves, and only one is debounced.** `apply_layout` resizes the screen from the
+  measured rect at once; the child hears 100ms after the size stops changing on Windows, and at
+  once on unix. Only a *change* restarts the wait — the first cut restarted it on every frame,
+  which meant a shell streaming output could delay its own resize forever.
+- **`PaneIo` is the loop's view of a PTY** (`write`, `resize`), so `tests/app.rs` drives the real
+  loop against a recorder, including that the debounced resize fires with nobody at the keyboard.
+
+Decisions made while building:
+
+- **`alacritty_terminal`, not vt100, as the scaffold's emulator.** D3 said vt100. Layer 1's D1,
+  written in parallel, found that published vt100 has no API to read a scrollback row, so it cannot
+  implement `row(line)` without forking — and it recommends alacritty. Scaffolding with the
+  emulator Layer 1 is going to use means what was learned here (the CPR handshake, the spacer
+  flags, the colour mapping) carries over even though `term/local.rs` does not. `portable-pty`
+  likewise, as Layer 1's D2 chose.
+- **`CellRef` carries `ch: char` plus `combining: &[char]`, not `text: &str`.** No emulator we would
+  consider stores a cell as a string; asking for `&str` would force it to build one per cell to
+  lend us. The widget assembles a cluster only when there are combining marks, which is rare.
+- **Rows are a GAT iterator, not a `RowRef` slice.** `type Row<'a>: Iterator<Item = CellRef<'a>>`
+  allocates nothing and leaves Layer 1's storage free, which is the property D3 wanted from
+  row-wise access in the first place.
+- **The pane cursor is painted; the host cursor is placed only while the pane is locked.** A
+  blinking caret in the pane while the arrows move the tree says the wrong thing about where
+  typing lands. Nothing locks the pane until M3.4, so today the cursor is always the reversed cell.
+- **An exited shell keeps its last screen**, says "exited with code N" on its bottom border, stops
+  painting a cursor, and releases the lock.
+- **The shell is chosen, not configured:** `WORKFLOW_SHELL`, else `pwsh.exe` if it is on `PATH`,
+  else `powershell.exe`; `$SHELL` on unix. This machine has no PowerShell 7, so it runs Windows
+  PowerShell.
+
+Not done, with reasons:
+
+- **Line numbers are not yet absolute.** The seam's coordinate is "lines currently held", with the
+  live grid as the last `rows` of them. alacritty does not count lines evicted from the front of
+  its history, so once scrollback is full the numbering shifts. Nothing reads history until M3.6;
+  that milestone needs an eviction count from Layer 1, or a different anchor.
+- **`alt_screen()` and `mouse_mode()` are not in the trait yet.** Both belong to M3.6's wheel
+  policy and nothing asks today; `LocalScreen` has `alt_screen()` as an inherent method for when
+  something does.
+- **No `opt-level` override for dependencies in dev.** Nebula needed one because its client replays
+  up to 1MB on every attach; the scaffold only ever parses live output. Revisit at M3.5.
+- **Typing into the shell** is M3.4, as planned — the pane is watchable, not yet interactive.
+
+M3.1's deferred label truncation landed alongside: tree labels are cut by display width with
+`unicode-width`, so a CJK label keeps its ellipsis instead of losing it off the pane edge.
 
 **M3.4 — Input routing, the pane lock, and the Windows paste problem.** *(2 days; depends: M3.3)*
 The full routing chain, the lock/unlock model with its footer indicator, the hardwired hatch,
@@ -662,24 +725,30 @@ paths in the tree, a 200-row tree, a pane streaming 10MB.
 
 ```rust
 pub trait ScreenView {
+    type Row<'a>: Iterator<Item = CellRef<'a>> where Self: 'a;
     fn grid_size(&self) -> (u16, u16);              // cols, rows of the live grid
-    fn history_len(&self) -> u64;                   // total lines ever, for scroll bounds
+    fn history_len(&self) -> u64;                   // lines held; the live grid is the last `rows`
     fn cursor(&self) -> Option<(u16, u16)>;         // grid coords; None when hidden
-    fn row(&self, line: u64) -> Option<RowRef<'_>>; // ABSOLUTE history coordinate
-    fn alt_screen(&self) -> bool;
-    fn mouse_mode(&self) -> MouseMode;              // None | X10 | Normal | Button | Any (+ SGR)
+    fn row(&self, line: u64) -> Option<Self::Row<'_>>;
     fn resize(&mut self, cols: u16, rows: u16);
+    // Owed by M3.6, for the wheel policy:
+    // fn alt_screen(&self) -> bool;
+    // fn mouse_mode(&self) -> MouseMode;           // None | X10 | Normal | Button | Any (+ SGR)
 }
 
 pub struct CellRef<'a> {
-    pub text:  &'a str,   // one grapheme cluster, possibly multi-codepoint
-    pub fg: Color, pub bg: Color,
-    pub attrs: Attrs,     // bold/dim/italic/underline/reverse/strike/blink
-    pub width: u8,        // 1, 2, or 0 for a continuation cell — AUTHORITATIVE
+    pub ch: char,                 // the base character…
+    pub combining: &'a [char],    // …and any combining marks: one grapheme cluster
+    pub fg: Color, pub bg: Color, // our own Color, not ratatui's
+    pub attrs: Attrs,             // bold/dim/italic/underline/reverse/strike/hidden
+    pub width: u8,                // 1, 2, or 0 for a continuation cell — AUTHORITATIVE
 }
 ```
-Row-wise (`row()` returning a slice-like `RowRef`) rather than `cell(x, y)`: the widget walks rows,
-and a virtual call per cell over 80×40 every frame is measurable.
+Row-wise (`row()` returning an iterator) rather than `cell(x, y)`: the widget walks rows, and a
+virtual call per cell over 80×40 every frame is measurable. **As built at M3.3** — see that entry
+for why `text: &str` became `ch` + `combining`, why the row is a GAT, and why `line` is not yet the
+absolute, monotonic coordinate D6 asks for (it is "lines held", which shifts once history is full;
+M3.6 needs Layer 1 to count evictions).
 
 **Layer 1 owns:** byte parsing, line wrapping, scrollback storage and eviction, the authoritative
 per-cell width, the child's negotiated keyboard flags, key→byte encoding (recommended, D5), and
