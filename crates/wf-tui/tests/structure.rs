@@ -16,8 +16,9 @@ const LIMIT: usize = 500;
 
 /// The adapter rule (D1): the terminal library is named where events enter and
 /// where they are translated, and nowhere else. Keeping it to these two is what
-/// makes a later `termina` evaluation a spike rather than a rewrite.
-const CROSSTERM_ALLOWED: &[&str] = &["main.rs", "input/chord.rs"];
+/// made the move from crossterm to termina at M3.4 a two-file change.
+const TERMINAL_LIBRARY: &str = "termina";
+const TERMINAL_ALLOWED: &[&str] = &["main.rs", "input/chord.rs"];
 
 fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -97,23 +98,40 @@ fn no_file_is_over_the_limit() {
 }
 
 #[test]
-fn crossterm_is_named_in_two_files_only() {
+fn the_terminal_library_is_named_in_two_files_only() {
     // Comments are stripped first: this rule is about what the code depends on,
     // not about whether a doc comment may say the word.
     let offenders: Vec<String> = sources()
         .iter()
-        .filter(|(name, _)| !CROSSTERM_ALLOWED.contains(&name.as_str()))
+        .filter(|(name, _)| !TERMINAL_ALLOWED.contains(&name.as_str()))
         .filter(|(_, body)| {
             body.lines()
                 .map(|l| l.split("//").next().unwrap_or(""))
-                .any(|code| code.contains("crossterm"))
+                .any(|code| names_word(code, TERMINAL_LIBRARY))
         })
         .map(|(name, _)| name.clone())
         .collect();
     assert!(
         offenders.is_empty(),
-        "crossterm belongs to {CROSSTERM_ALLOWED:?} alone (D1); found it in {offenders:?}"
+        "{TERMINAL_LIBRARY} belongs to {TERMINAL_ALLOWED:?} alone (D1); found it in {offenders:?}"
     );
+}
+
+/// `word` as a whole identifier, so `termina` is found and `terminal` — which
+/// every file that draws says — is not.
+fn names_word(code: &str, word: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(word).any(|(at, _)| {
+        let before = code[..at].chars().next_back();
+        let after = code[at + word.len()..].chars().next();
+        !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+    })
+}
+
+#[test]
+fn the_word_check_does_not_trip_on_terminal() {
+    assert!(names_word("use ratatui::termina::Event;", "termina"));
+    assert!(!names_word("terminal: &mut Terminal<B>", "termina"));
 }
 
 #[test]
@@ -121,10 +139,10 @@ fn the_files_the_rules_name_are_still_there() {
     // A rule that silently stops applying because a file was renamed is worse
     // than no rule.
     let names: Vec<String> = sources().into_iter().map(|(name, _)| name).collect();
-    for allowed in CROSSTERM_ALLOWED {
+    for allowed in TERMINAL_ALLOWED {
         assert!(
             names.contains(&allowed.to_string()),
-            "{allowed} is gone; the crossterm rule needs updating"
+            "{allowed} is gone; the terminal-library rule needs updating"
         );
     }
 }

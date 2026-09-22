@@ -6,9 +6,9 @@
 //! child has asked for. Until Layer 1 exists it lives here and reads the modes
 //! from `LocalScreen`, and when Layer 1 arrives it goes with it.
 //!
-//! Legacy xterm encoding only — no kitty keyboard protocol. crossterm cannot
-//! deliver the chords that would need it on Windows (X2), and legacy is what
-//! ConPTY translates back into console key events for programs that read them.
+//! Legacy xterm encoding only — no kitty keyboard protocol. The keymap never
+//! needs the chords it adds (X2), and legacy is what ConPTY translates back
+//! into console key events for programs that read them.
 
 use crate::input::{Key, KeyChord, Mods};
 

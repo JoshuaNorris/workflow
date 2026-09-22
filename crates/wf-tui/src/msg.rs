@@ -11,8 +11,8 @@ use crate::input::KeyChord;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Msg {
     Key(KeyChord),
-    /// Text the terminal says was pasted, or that the paste coalescer decided
-    /// was (X4). One message, however many lines.
+    /// Text the terminal marked as pasted (X4). One message, however many
+    /// lines.
     Paste(String),
     /// The terminal changed size. Carries no size: the next frame measures it,
     /// which is the only measurement Rule 1 trusts.

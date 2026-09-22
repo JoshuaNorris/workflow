@@ -13,15 +13,13 @@
 
 pub mod chord;
 pub mod keymap;
-pub mod paste;
 pub mod route;
 
 pub use keymap::Keymap;
-pub use paste::{Coalescer, Input};
 pub use route::Route;
 
-/// A key with no modifier information. The vocabulary is ours, not crossterm's
-/// — that is what confines crossterm to two files (D1) and what lets the tests
+/// A key with no modifier information. The vocabulary is ours, not termina's
+/// — that is what confines the terminal library to two files (D1) and what lets the tests
 /// drive the app with no terminal at all.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {

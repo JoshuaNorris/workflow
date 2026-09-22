@@ -3,7 +3,7 @@
 //! The crate is a library with a thin binary on top so the whole app can be
 //! driven headlessly from `tests/` (Rule 4) — push `Msg`s in, read the
 //! `TestBackend` buffer and the `Effect`s back. `main.rs` holds the terminal and
-//! the event source and nothing else, which is also what keeps `crossterm`
+//! the event source and nothing else, which is also what keeps `termina`
 //! confined to two files (D1), a rule `tests/structure.rs` enforces along with
 //! the 500-line limit (D2, Rule 3).
 //!

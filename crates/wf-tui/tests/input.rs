@@ -8,7 +8,7 @@ mod harness;
 
 use harness::App;
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::termina::event::{KeyCode, KeyEvent, KeyEventKind, Modifiers};
 
 use wf_tui::input::chord::from_event;
 use wf_tui::input::route::HATCH;
@@ -16,7 +16,7 @@ use wf_tui::model::Pane;
 use wf_tui::term::LocalScreen;
 use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods};
 
-fn press(code: KeyCode, mods: KeyModifiers) -> Option<KeyChord> {
+fn press(code: KeyCode, mods: Modifiers) -> Option<KeyChord> {
     from_event(KeyEvent::new(code, mods))
 }
 
@@ -24,9 +24,9 @@ fn press(code: KeyCode, mods: KeyModifiers) -> Option<KeyChord> {
 
 #[test]
 fn a_release_is_not_a_press() {
-    // Windows emits Release for every key. Unfiltered, every binding fires
-    // twice and the tree jumps two rows per arrow.
-    let mut event = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+    // A terminal speaking the kitty protocol reports releases too. Unfiltered,
+    // every binding fires twice and the tree jumps two rows per arrow.
+    let mut event = KeyEvent::new(KeyCode::Down, Modifiers::NONE);
     event.kind = KeyEventKind::Release;
     assert_eq!(from_event(event), None);
     event.kind = KeyEventKind::Press;
@@ -39,11 +39,11 @@ fn the_shift_bit_does_not_split_a_letter() {
     // not. The character already carries the case, so one chord comes out
     // either way — otherwise half the terminals would miss the binding.
     assert_eq!(
-        press(KeyCode::Char('V'), KeyModifiers::SHIFT),
+        press(KeyCode::Char('V'), Modifiers::SHIFT),
         Some(KeyChord::char('V'))
     );
     assert_eq!(
-        press(KeyCode::Char('V'), KeyModifiers::NONE),
+        press(KeyCode::Char('V'), Modifiers::NONE),
         Some(KeyChord::char('V'))
     );
 }
@@ -52,7 +52,7 @@ fn the_shift_bit_does_not_split_a_letter() {
 fn shift_survives_on_a_key_with_no_case() {
     // BackTab is Shift+Tab wearing a different name.
     assert_eq!(
-        press(KeyCode::BackTab, KeyModifiers::NONE),
+        press(KeyCode::BackTab, Modifiers::NONE),
         Some(KeyChord::new(Key::Tab, Mods::SHIFT))
     );
 }
@@ -60,14 +60,20 @@ fn shift_survives_on_a_key_with_no_case() {
 #[test]
 fn raw_mode_spellings_become_the_key_they_mean() {
     assert_eq!(
-        press(KeyCode::Char('\r'), KeyModifiers::NONE),
+        press(KeyCode::Char('\r'), Modifiers::NONE),
         Some(KeyChord::plain(Key::Enter))
     );
     // A bare control byte is a Ctrl chord that lost its flag on the way in.
-    assert_eq!(
-        press(KeyCode::Char('\u{11}'), KeyModifiers::NONE),
-        Some(HATCH)
-    );
+    assert_eq!(press(KeyCode::Char('\u{11}'), Modifiers::NONE), Some(HATCH));
+}
+
+#[test]
+fn the_hatch_arrives_whichever_way_the_terminal_spells_it() {
+    // termina decodes 0x11 as `q` with Ctrl held; a terminal may also hand
+    // over the bare byte. Either way it has to be the hatch, or a locked pane
+    // traps the keyboard.
+    assert_eq!(press(KeyCode::Char('q'), Modifiers::CONTROL), Some(HATCH));
+    assert_eq!(press(KeyCode::Char('\u{11}'), Modifiers::NONE), Some(HATCH));
 }
 
 #[test]
@@ -75,11 +81,11 @@ fn tab_and_enter_are_not_ctrl_letters() {
     // 0x09 and 0x0d are control bytes too; turning them into Ctrl+I and Ctrl+M
     // would take Tab and Enter away from everything downstream.
     assert_eq!(
-        press(KeyCode::Char('\t'), KeyModifiers::NONE),
+        press(KeyCode::Char('\t'), Modifiers::NONE),
         Some(KeyChord::plain(Key::Tab))
     );
     assert_eq!(
-        press(KeyCode::Char('\r'), KeyModifiers::NONE),
+        press(KeyCode::Char('\r'), Modifiers::NONE),
         Some(KeyChord::plain(Key::Enter))
     );
 }
@@ -109,7 +115,7 @@ fn a_locked_pane_gets_the_keys_before_the_tree_does() {
     assert_eq!(
         app.effects,
         vec![
-            Effect::PaneWrite(b"[B".to_vec()),
+            Effect::PaneWrite(b"\x1b[B".to_vec()),
             Effect::PaneWrite(b"v".to_vec()),
         ]
     );

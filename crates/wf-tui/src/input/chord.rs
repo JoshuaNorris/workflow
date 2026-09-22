@@ -1,6 +1,6 @@
 //! Stage 1: whatever the terminal sent, normalised once (D5).
 //!
-//! This is one of exactly two files allowed to name `crossterm` (D1), and
+//! This is one of exactly two files allowed to name `termina` (D1), and
 //! `tests/structure.rs` enforces it. Everything downstream sees a [`KeyChord`],
 //! which is why the same `update` runs under a real terminal and under
 //! `TestBackend`.
@@ -8,9 +8,10 @@
 //! The normalisations are not hypothetical. Each one is a real disagreement
 //! between terminals that would otherwise leak into the keymap:
 //!
-//! * Windows emits `Release` for every key (X1), so an unfiltered app fires
-//!   every binding twice. `Repeat` is never emitted there — auto-repeat arrives
-//!   as repeated `Press` — so `== Press` is both correct and simpler.
+//! * A terminal speaking the kitty keyboard protocol reports `Release` and
+//!   `Repeat` as well as `Press`. Unfiltered, every binding fires twice — the
+//!   bug X1 recorded for crossterm on Windows. Only presses are keys here, and
+//!   auto-repeat still arrives, as repeated presses, everywhere that matters.
 //! * `Shift+j` may arrive as `Char('J')` with the shift bit set or clear. The
 //!   character already carries the case, so the bit is dropped: one chord, not
 //!   two, and a keymap that cannot silently half-match.
@@ -18,7 +19,7 @@
 //! * In raw mode Enter may arrive as `Char('\r')`, and a `Ctrl`+letter may
 //!   arrive as the C0 control byte itself rather than as a letter plus a flag.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::termina::event::{KeyCode, KeyEvent, KeyEventKind, Modifiers};
 
 use super::{Key, KeyChord, Mods};
 
@@ -29,9 +30,9 @@ pub fn from_event(event: KeyEvent) -> Option<KeyChord> {
         return None;
     }
     let mut mods = Mods {
-        ctrl: event.modifiers.contains(KeyModifiers::CONTROL),
-        alt: event.modifiers.contains(KeyModifiers::ALT),
-        shift: event.modifiers.contains(KeyModifiers::SHIFT),
+        ctrl: event.modifiers.contains(Modifiers::CONTROL),
+        alt: event.modifiers.contains(Modifiers::ALT),
+        shift: event.modifiers.contains(Modifiers::SHIFT),
     };
 
     let key = match event.code {
@@ -45,7 +46,7 @@ pub fn from_event(event: KeyEvent) -> Option<KeyChord> {
         KeyCode::PageUp => Key::PageUp,
         KeyCode::PageDown => Key::PageDown,
         KeyCode::Enter => Key::Enter,
-        KeyCode::Esc => Key::Esc,
+        KeyCode::Escape => Key::Esc,
         KeyCode::Tab => Key::Tab,
         KeyCode::BackTab => {
             mods.shift = true;
@@ -54,7 +55,7 @@ pub fn from_event(event: KeyEvent) -> Option<KeyChord> {
         KeyCode::Backspace => Key::Backspace,
         KeyCode::Delete => Key::Delete,
         KeyCode::Insert => Key::Insert,
-        KeyCode::F(n) => Key::F(n),
+        KeyCode::Function(n) => Key::F(n),
         _ => return None,
     };
     Some(KeyChord { key, mods })

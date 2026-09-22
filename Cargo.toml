@@ -11,7 +11,17 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-ratatui = { version = "0.30", features = ["crossterm_0_29"] }
+# termina, not crossterm (L3 D1, decided at M3.4 on the paste probe's evidence):
+# it reads VT input on Windows, so a paste arrives as a paste. Taken through
+# ratatui's own feature, which pins the one termina its backend was built for,
+# and with the default features off so crossterm leaves the graph entirely.
+ratatui = { version = "0.30", default-features = false, features = [
+    "termina",
+    "all-widgets",
+    "layout-cache",
+    "macros",
+    "underline-color",
+] }
 # The loop needs `select!` and a timer and nothing else; the daemon layer brings
 # the rest of the runtime when it lands.
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }

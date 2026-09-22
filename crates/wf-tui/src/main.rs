@@ -1,17 +1,20 @@
 //! Entry point: the terminal, the panic hook, and the source of messages.
 //!
-//! One of exactly two files allowed to name `crossterm` (D1); the other is
+//! One of exactly two files allowed to name `termina` (D1); the other is
 //! `input/chord.rs`, which translates its key events. Everything below those two
 //! is plain data, which is why the same app runs in `tests/` with no terminal at
-//! all — and why a later `termina` evaluation is a spike rather than a rewrite.
+//! all — and why moving here from crossterm at M3.4 touched these two files and
+//! nothing else.
 
-use std::io;
-use std::time::Instant;
+use std::io::{self, Write};
 
-use ratatui::crossterm::event::{self, Event};
+use ratatui::backend::TerminaBackend;
+use ratatui::termina::escape::csi::{Csi, DecPrivateMode, DecPrivateModeCode, Mode};
+use ratatui::termina::{Event, EventReader, PlatformTerminal, Terminal as _};
+use ratatui::Terminal;
 use tokio::sync::mpsc::{self, Sender};
 
-use wf_tui::input::{chord, Coalescer, Input};
+use wf_tui::input::chord;
 use wf_tui::model::Pane;
 use wf_tui::term::{LocalPty, LocalScreen, Shell};
 use wf_tui::theme::{Caps, Theme};
@@ -21,15 +24,24 @@ use wf_tui::{run, sample, App, Model, Msg};
 /// resizes it straight away; this only has to be a size a shell can start in.
 const OPENING_SIZE: (u16, u16) = (80, 24);
 
+/// The modes the app switches on, in the order it does. Leaving undoes them in
+/// reverse, on the way out and from the panic hook alike.
+///
+/// Bracketed paste is the reason this library was chosen (X4): termina reads VT
+/// input on Windows too, so a terminal that marks a paste has its markers seen
+/// and the paste arrives as one `Event::Paste` — no guessing from key timing.
+const MODES: [DecPrivateModeCode; 2] = [
+    DecPrivateModeCode::ClearAndEnableAlternateScreen,
+    DecPrivateModeCode::BracketedPaste,
+];
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    install_panic_hook();
-    let mut terminal = ratatui::init();
-    set_bracketed_paste(true);
+    let (mut terminal, events) = enter()?;
 
     let (tx, mut rx) = mpsc::channel(128);
     let keys = tx.clone();
-    std::thread::spawn(move || read_terminal(keys));
+    std::thread::spawn(move || read_terminal(events, keys));
 
     let model = Model::new(sample::tree(), Theme::from_env(), Caps::detect());
     let (cols, rows) = OPENING_SIZE;
@@ -44,8 +56,9 @@ async fn main() -> io::Result<()> {
     };
     let result = run(&mut app, &mut terminal, &mut rx).await;
 
-    set_bracketed_paste(false);
-    ratatui::restore();
+    let _ = leave(terminal.backend_mut());
+    // Dropping the terminal hands the console its original modes back.
+    drop(terminal);
     // The channel first, then the shell: a reader thread blocked handing over
     // output must see the channel close and let go of the PTY, or closing the
     // pseudoconsole waits on it.
@@ -54,98 +67,72 @@ async fn main() -> io::Result<()> {
     result
 }
 
-/// Restore the terminal before the default hook prints the panic message.
+/// Raw mode, the alternate screen, bracketed paste, and a panic hook that
+/// undoes all three before the panic message prints.
 ///
-/// Without this, a panic in raw mode leaves the shell unusable — and during
-/// development you will hit it repeatedly.
-fn install_panic_hook() {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        set_bracketed_paste(false);
-        ratatui::restore();
-        previous(info);
-    }));
+/// Without the hook, a panic in raw mode leaves the shell unusable — and during
+/// development you will hit it repeatedly. termina runs it with a fresh handle
+/// to the console and restores the console's own modes after it.
+fn enter() -> io::Result<(Terminal<TerminaBackend<PlatformTerminal>>, EventReader)> {
+    let mut output = PlatformTerminal::new()?;
+    output.enter_raw_mode()?;
+    output.set_panic_hook(|handle| {
+        let _ = leave(handle);
+    });
+    for mode in MODES {
+        write!(output, "{}", set(mode, true))?;
+    }
+    output.flush()?;
+
+    let events = output.event_reader();
+    let terminal = Terminal::new(TerminaBackend::new(output))?;
+    Ok((terminal, events))
 }
 
-/// Ask the terminal to mark pastes, everywhere but Windows.
-///
-/// On Windows crossterm never parses the markers, so asking only buys the
-/// newline corruption of crossterm #962 and no paste events (X4); the
-/// coalescer in the reader stands in there. Elsewhere a terminal that honours
-/// it delivers a real `Event::Paste`, and the coalescer never sees the keys.
-fn set_bracketed_paste(on: bool) {
-    if cfg!(windows) {
-        return;
+/// Switch off what `enter` switched on, and show the cursor the frames hid.
+fn leave(out: &mut impl Write) -> io::Result<()> {
+    for mode in MODES.iter().rev() {
+        write!(out, "{}", set(*mode, false))?;
     }
-    use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
-    use ratatui::crossterm::execute;
-    let _ = if on {
-        execute!(io::stdout(), EnableBracketedPaste)
+    write!(out, "{}", set(DecPrivateModeCode::ShowCursor, true))?;
+    out.flush()
+}
+
+fn set(mode: DecPrivateModeCode, on: bool) -> Csi {
+    let mode = DecPrivateMode::Code(mode);
+    Csi::Mode(if on {
+        Mode::SetDecPrivateMode(mode)
     } else {
-        execute!(io::stdout(), DisableBracketedPaste)
-    };
+        Mode::ResetDecPrivateMode(mode)
+    })
 }
 
 /// Blocking terminal reads, on a thread of their own.
 ///
-/// crossterm's async `EventStream` would remove the thread, but it is a second
-/// way to read the same handle and it wants a feature flag on a crate we
-/// deliberately reach only through ratatui. A dedicated OS thread that blocks on
-/// `read()` and hands finished messages to the runtime is simpler, has the same
-/// shape from the loop's side, and ends when the process does.
+/// termina's reader is a cloneable handle onto the console's input, made to be
+/// read from wherever is convenient. A dedicated OS thread that blocks on it and
+/// hands finished messages to the runtime keeps the loop a plain `select!` over
+/// one channel, and ends when the process does.
 ///
-/// Keys go through the paste coalescer on their way out (X4). It holds a run of
-/// text keys until the run is decided, so while one is open the thread waits
-/// only until the run's deadline rather than for the next event.
-fn read_terminal(tx: Sender<Msg>) {
-    let mut paste = Coalescer::new();
+/// The filter keeps back what is not input — replies to queries the app never
+/// makes — so they neither wake the loop nor get mistaken for keys.
+fn read_terminal(events: EventReader, tx: Sender<Msg>) {
     loop {
-        if let Some(due) = paste.deadline() {
-            let wait = due.saturating_duration_since(Instant::now());
-            match event::poll(wait) {
-                Ok(true) => {}
-                Ok(false) => {
-                    if !send(&tx, paste.flush()) {
-                        return;
-                    }
-                    continue;
-                }
-                Err(_) => return,
-            }
-        }
-        let Ok(event) = event::read() else { return };
-        let decided = match event {
+        let Ok(event) = events.read(|e| !e.is_escape()) else {
+            return;
+        };
+        let msg = match event {
             Event::Key(key) => match chord::from_event(key) {
-                Some(chord) => paste.push(chord, Instant::now()),
+                Some(chord) => Msg::Key(chord),
                 None => continue,
             },
-            Event::Paste(text) => {
-                let mut out = paste.flush();
-                out.push(Input::Paste(text));
-                out
-            }
-            Event::Resize(_, _) => {
-                if !send(&tx, paste.flush()) || tx.blocking_send(Msg::Resize).is_err() {
-                    return;
-                }
-                continue;
-            }
+            Event::Paste(text) => Msg::Paste(text),
+            Event::WindowResized(_) => Msg::Resize,
             _ => continue,
         };
-        if !send(&tx, decided) {
+        // The receiver is gone: the app has quit and this thread is finished.
+        if tx.blocking_send(msg).is_err() {
             return;
         }
     }
-}
-
-/// False once the receiver is gone: the app has quit and the reader is
-/// finished.
-fn send(tx: &Sender<Msg>, inputs: Vec<Input>) -> bool {
-    inputs.into_iter().all(|input| {
-        let msg = match input {
-            Input::Key(chord) => Msg::Key(chord),
-            Input::Paste(text) => Msg::Paste(text),
-        };
-        tx.blocking_send(msg).is_ok()
-    })
 }
