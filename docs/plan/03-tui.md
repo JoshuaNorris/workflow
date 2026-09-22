@@ -847,11 +847,87 @@ Not done, with reasons:
   synchronously. Fine for a shell; worth moving off the loop before Claude Code gets 100KB prompts.
 - **Hand-testing in Windows Terminal, VS Code and conhost** — still owed from M3.4.
 
-**M3.6 — Scrollback, viewport, mouse.** *(1–2 days; depends: M3.5 + Layer 1's scrollback seam)*
+**M3.6 — Scrollback, viewport, mouse.** ✔ **DONE 2026-09-22 — with the line count pulled forward
+from Layer 1** *(depends: M3.5 + Layer 1's scrollback seam)*
 Absolute-coordinate scrolling, the three-way wheel policy, PageUp/Down, a scroll indicator,
 exit-scroll-on-type, wheel over the tree, click-to-select. **Works:** you can scroll back through an
 agent's output with the wheel and it does the right thing under vim, under Claude Code and under a
 plain shell.
+
+**Works, as built:** the wheel over the pane scrolls a shell back through its history, and the
+pane's top border says how far (`↑ 9 lines back`). Output arriving meanwhile does not move the view.
+Page Up and Page Down page it while the tree has the keyboard. Esc, scrolled back, goes back to the
+live screen instead of quitting, and the footer says `esc back to live` first. Typing into a locked
+pane goes back to live before the key is sent. Under a program that asked for mouse reports the
+wheel is reported to it; on the alternate screen without one it becomes arrow keys; a pane that
+switches to the alternate screen leaves history. Over the tree the wheel scrolls the list and a
+click selects the row. Confirmed by driving the real binaries under a ConPTY, on an instance of
+their own: 60 rows printed into `cmd.exe`, SGR wheel reports sent at the pane, then Page Up, Esc
+(the app kept running), lock + wheel + typing (back to live, `echo typed` answered), a click on
+the project row, Esc to quit. The host terminal had mouse reporting on while the app ran and off
+after it left. `cargo test` is 166 tests across the workspace, 31 of them new; `tests/scroll.rs`
+runs the whole story against the daemon's own emulator.
+
+**The divergence: the history lives in the daemon, so it is fetched.** The plan was written with
+the emulator in the TUI; since M3.5 it is not. A frame carries where the numbering stands
+(`History { oldest, top, epoch }`), never history itself. A pane that is scrolled back asks for the
+lines in view that it does not have, plus 200 above them, with a new `Request::History`, and keeps
+what comes back by line number. Following the live screen costs nothing extra on the wire. What was
+pulled forward:
+
+| From | What landed | Left for that milestone |
+|---|---|---|
+| L1 M1.3 | Absolute line numbers in `wf-screen`, counted across eviction and `ESC[3J`; `scrollback(from, count)` | The dumper; the DECSTBM gap (below) |
+| L2 (protocol) | `Request::History` / `Event::History`; mouse mode and numbering in every frame | — |
+
+Decisions made while building:
+
+- **How lines are counted.** alacritty numbers history upward from the live grid and does not say
+  when it drops a line off the far end. So the screen is given 1,024 lines more room than the
+  10,000 it keeps, input is fed 1,024 bytes at a time, and after each chunk history is trimmed
+  back to 10,000; what the trim drops, and what a child's `ESC[3J` clears, is counted. The count
+  is the number of the oldest line. It is exact unless one chunk scrolls more than 1,024 lines,
+  which takes a flood of scroll-up sequences, not text.
+- **A resize starts a new epoch.** Reflow rewraps the lines already numbered, so a client drops
+  what it kept rather than showing a line under a number that now means something else.
+- **The alternate screen has no history, and does not disturb the count.** Numbers stand still
+  while it is up and pick up where they were when it comes down.
+- **The scroll offset is a line number on `Pane`,** exactly D6's option (b). The widget takes a
+  `top`; the screen never learns it is being scrolled. The cursor is drawn only when the live
+  screen is what is showing.
+- **The trait grew what D6 owed:** `oldest()`, `live_top()` (now required, not derived), and
+  `alt_screen()` / `mouse_mode()`. `history_len()` is gone, because "lines held" was the thing
+  that shifted.
+- **Esc leaves history before it leaves the app.** The wheel puts people in history without their
+  deciding to; an app that quits on the key they reach for to get out of it is a trap.
+- **Page Up and Page Down are the tree's keys only.** Once the pane has the keyboard every key is
+  the child's (M3.4), so there the wheel is the way back through history. A page is the pane's
+  height less one line.
+- **The wheel is three lines a notch**, three arrows or three reports. It follows the policy
+  whether or not the pane has the keyboard, because scrolling is not typing. A child that has
+  exited, or is behind a lost daemon, is sent nothing, but its last screen still scrolls.
+- **The wheel over the tree moves the list, and carries the selection with it** when it would
+  leave the view, rather than the next clamp dragging the list back to the selection.
+- **Mouse on by default (Q3), `WORKFLOW_MOUSE=off` to switch it off.** There is no settings file
+  yet; this is the same shape as `WORKFLOW_SHELL`. Modes 1000 and 1006 only: presses and the wheel,
+  in SGR. No motion reports, since nothing follows the pointer. Leaving switches them off whether
+  or not they were on, from the panic hook too.
+- **Hit-testing uses the last frame's layout,** kept whole on `Model` by `apply_layout`, so a
+  click means what was on screen when it was made (Rule 1 still holds).
+
+Not done, with reasons:
+
+- **Hand-testing in Windows Terminal, VS Code and conhost.** The run above sent SGR reports
+  itself. Whether each terminal delivers the wheel as SGR under termina's VT input, and how
+  conhost behaves, needs a person with a mouse. Still owed from M3.4 as well.
+- **Clicks inside the pane are not passed to the child.** Only the wheel is. Claude Code's
+  click-to-place-the-cursor will not work through the pane. That is a small change to
+  `update/mouse.rs` once it is wanted.
+- **Selecting text in the pane.** With the mouse captured, the terminal's own selection needs
+  Shift in Windows Terminal (X6). A selection of our own, over history, is not planned.
+- **The DECSTBM gap** (Seams, below). alacritty, like vt100, does not put lines scrolled out of a
+  region with a top margin into history. Codex's inline viewport will show little scrollback until
+  Layer 1 deals with it.
 
 **M3.7 — Overlays: the frame, plus help and jump.** *(1–2 days; depends: M3.2; can run parallel to
 M3.5)*
@@ -886,13 +962,13 @@ paths in the tree, a 200-row tree, a pane streaming 10MB.
 pub trait ScreenView {
     type Row<'a>: Iterator<Item = CellRef<'a>> where Self: 'a;
     fn grid_size(&self) -> (u16, u16);              // cols, rows of the live grid
-    fn history_len(&self) -> u64;                   // lines held; the live grid is the last `rows`
+    fn oldest(&self) -> u64;                        // line number of the oldest line held
+    fn live_top(&self) -> u64;                      // line number of the live grid's top row
     fn cursor(&self) -> Option<(u16, u16)>;         // grid coords; None when hidden
-    fn row(&self, line: u64) -> Option<Self::Row<'_>>;
+    fn row(&self, line: u64) -> Option<Self::Row<'_>>; // None: gone, or history not yet here
     fn resize(&mut self, cols: u16, rows: u16);
-    // Owed by M3.6, for the wheel policy:
-    // fn alt_screen(&self) -> bool;
-    // fn mouse_mode(&self) -> MouseMode;           // None | X10 | Normal | Button | Any (+ SGR)
+    fn alt_screen(&self) -> bool;                   // for the wheel policy
+    fn mouse_mode(&self) -> MouseMode;              // Off | Click | Drag | Motion, + encoding
 }
 
 pub struct CellRef<'a> {
@@ -905,9 +981,9 @@ pub struct CellRef<'a> {
 ```
 Row-wise (`row()` returning an iterator) rather than `cell(x, y)`: the widget walks rows, and a
 virtual call per cell over 80×40 every frame is measurable. **As built at M3.3** — see that entry
-for why `text: &str` became `ch` + `combining`, why the row is a GAT, and why `line` is not yet the
-absolute, monotonic coordinate D6 asks for (it is "lines held", which shifts once history is full;
-M3.6 needs Layer 1 to count evictions).
+for why `text: &str` became `ch` + `combining` and why the row is a GAT. **Line numbers are
+absolute and monotonic as of M3.6**, as D6 asked; that entry says how they are counted and why
+history is fetched rather than sent.
 
 **Layer 1 owns:** byte parsing, line wrapping, scrollback storage and eviction, the authoritative
 per-cell width, the child's negotiated keyboard flags, key→byte encoding (recommended, D5), and
@@ -1217,10 +1293,12 @@ refusing independently of which features we build:
    and with several attached clients. **Changes the Layer 2 protocol. Needed before M3.5**, and it is
    really a joint call with the Layer 1 and Layer 2 owners.
 
-3. **Is the mouse a requirement or a nicety?** If a nicety, skipping capture removes a whole risk
+3. ~~**Is the mouse a requirement or a nicety?** If a nicety, skipping capture removes a whole risk
    class on Windows — including "I can no longer select text in my terminal", which is the complaint
    you would hit first. If a requirement, wheel-scrolling the pane is the part worth having, and it
-   lands in M3.6.
+   lands in M3.6.~~ **Answered: wanted, on by default**, as Josh approved in M3.6's Gate 1, with
+   `WORKFLOW_MOUSE=off` for anyone who would rather keep the terminal's own selection. Nothing
+   needs the mouse; every mouse action has a key.
 
 4. **Is the VS Code integrated terminal a target, or only Windows Terminal?** This session is running
    in VS Code (`TERM_PROGRAM=vscode`, no `WT_SESSION`). It is xterm.js: no kitty protocol, different

@@ -328,7 +328,8 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
 
 - **M1.3 — `Screen` trait + `alacritty_terminal` implementation.**
   *Started at M3.5 as crate `wf-screen`: bytes in, a `Grid` out, queries answered. See M3.5 in
-  03-tui.md.*
+  03-tui.md. M3.6 added line-capped scrollback with absolute line numbers, counted across
+  eviction, and reads of it by number; see M3.6 there. The dumper is still to do.*
   Feed bytes → grid + line-capped scrollback, cursor, modes, alt-screen, title. Plus our own
   `dump()` (grid → VT bytes), which `alacritty_terminal` does not provide.
   Demonstrable: `ptycat --render` draws the emulated screen instead of passing bytes through.

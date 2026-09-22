@@ -301,6 +301,7 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
                         M3.5 pane on a real session ✔ done ─┘
                           (thin M2.0/2.1/2.3/2.5 and M1.3 pulled forward to get there;
                            03-tui.md's M3.5 says what is left of each)
+                          └── M3.6 scrollback + mouse ✔ done (M1.3's line numbers pulled forward)
                                   │
                         M4.0 launch ── M4.1 hook channel ── M4.2 status machine ◄── the money demo
 ```

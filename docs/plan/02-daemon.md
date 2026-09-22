@@ -547,7 +547,9 @@ retires the row unless sessions still live there.
 **M2.5 — Session registry & PTY plane** *(large; **depends on Layer 1 M1.x** —
 needs a spawnable `PtyHandle` with a ring)*
 *Thinly built at M3.5: sessions, `Attach` / `Detach` / `Input` / `Resize`, sending screens rather
-than a ring replay (L1 D3). Restart, rebinding and the spawn gate remain. See M3.5 in 03-tui.md.*
+than a ring replay (L1 D3). Restart, rebinding and the spawn gate remain. See M3.5 in 03-tui.md.
+Scrollback is not replayed either: since M3.6 a client asks for it by line number
+(`Request::History`), and only while scrolled back. See M3.6 there.*
 `sessions: HashMap<SessionId, Arc<PtyHandle>>`, the spawn gate, `Attach` /
 `Detach` / `Input` / `Resize`, ring replay with `from_seq`, the forward task,
 `session_installs` rebinding, spawn-failure rollback.
