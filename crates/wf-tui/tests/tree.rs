@@ -1,122 +1,14 @@
-//! The app driven headlessly: feed it keys, read the screen back.
-//!
-//! This is the harness M3.2 formalises, arriving a milestone early because the
-//! tree is the first thing with behaviour worth asserting. Nothing here touches
-//! a terminal, and nothing here reaches past the public surface `main.rs` uses.
+//! The tree: shape, navigation, rollup, scrolling — asserted against the screen
+//! the app actually drew.
 
-use ratatui::backend::TestBackend;
-use ratatui::style::Color;
-use ratatui::Terminal;
+mod harness;
+
+use harness::App;
 
 use wf_tui::model::status;
 use wf_tui::model::tree::{NodeKind, TreeBuilder};
 use wf_tui::theme::{Caps, Role, Theme};
-use wf_tui::{handle_key, sample, view, Key, LayoutReport, Model};
-
-struct App {
-    model: Model,
-    terminal: Terminal<TestBackend>,
-}
-
-impl App {
-    fn new(width: u16, height: u16) -> App {
-        App::with_model(
-            Model::new(sample::tree(), Theme::DARK, Caps::ASCII),
-            width,
-            height,
-        )
-    }
-
-    fn with_model(model: Model, width: u16, height: u16) -> App {
-        let mut app = App {
-            model,
-            terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
-        };
-        app.draw();
-        app
-    }
-
-    /// One frame, plus the layout application the real loop does after it.
-    fn draw(&mut self) {
-        let mut report = LayoutReport::default();
-        let model = &self.model;
-        self.terminal
-            .draw(|frame| view(frame, model, &mut report))
-            .unwrap();
-        if self.model.apply_layout(&report) {
-            let model = &self.model;
-            self.terminal
-                .draw(|frame| view(frame, model, &mut report))
-                .unwrap();
-        }
-    }
-
-    fn feed(&mut self, keys: &[Key]) -> &mut Self {
-        for &key in keys {
-            handle_key(&mut self.model, key);
-        }
-        self.draw();
-        self
-    }
-
-    /// The screen as lines of text, trailing spaces trimmed.
-    fn screen(&self) -> Vec<String> {
-        let buffer = self.terminal.backend().buffer();
-        (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect()
-    }
-
-    fn line_containing(&self, needle: &str) -> String {
-        self.screen()
-            .into_iter()
-            .find(|l| l.contains(needle))
-            .unwrap_or_else(|| panic!("no line contains {needle:?} in:\n{}", self.dump()))
-    }
-
-    fn shows(&self, needle: &str) -> bool {
-        self.screen().iter().any(|l| l.contains(needle))
-    }
-
-    /// Foreground colour of the first cell of the line containing `needle`,
-    /// skipping the border and indentation.
-    fn dot_color(&self, needle: &str) -> Color {
-        let buffer = self.terminal.backend().buffer();
-        let y = (0..buffer.area.height)
-            .find(|&y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-                    .contains(needle)
-            })
-            .unwrap_or_else(|| panic!("no line contains {needle:?} in:\n{}", self.dump()));
-        let label_x = (0..buffer.area.width)
-            .find(|&x| {
-                (x..buffer.area.width)
-                    .map(|i| buffer[(i, y)].symbol())
-                    .collect::<String>()
-                    .starts_with(needle)
-            })
-            .expect("label column");
-        // `<dot><space><label>` — the dot is two columns left of the label.
-        buffer[(label_x - 2, y)].fg
-    }
-
-    fn selected_label(&self) -> String {
-        let row = &self.model.tree.rows()[self.model.tree.selected_index()];
-        row.label.clone()
-    }
-
-    fn dump(&self) -> String {
-        self.screen().join("\n")
-    }
-}
+use wf_tui::{Key, Model};
 
 /// Enough Downs to reach the last row of any tree in these tests, and enough
 /// Ups to get back. Walking is the only way there now that the jump keys are
@@ -200,7 +92,7 @@ fn the_unbound_letters_do_nothing() {
             before,
             "{letter} should do nothing — it is not a binding"
         );
-        assert!(!app.model.quit, "{letter} should not quit");
+        assert!(!app.quit_requested(), "{letter} should not quit");
     }
 }
 
@@ -208,10 +100,10 @@ fn the_unbound_letters_do_nothing() {
 fn esc_is_the_only_way_out() {
     let mut app = App::new(90, 24);
     app.feed(&[Key::Char('q'), Key::Enter, Key::Down]);
-    assert!(!app.model.quit);
+    assert!(!app.quit_requested());
 
     app.feed(&[Key::Esc]);
-    assert!(app.model.quit);
+    assert!(app.quit_requested());
 }
 
 #[test]

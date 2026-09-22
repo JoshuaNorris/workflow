@@ -1,16 +1,10 @@
-//! `Action` in, mutation out.
-//!
-//! The one function in the crate allowed to hold `&mut Model`. It takes no
-//! `Frame`, no `Rect` and no terminal — which is why the whole UI can be driven
-//! from a test with a list of keys.
-//!
-//! M3.2 gives this an `&mut Vec<Effect>` and splits it per subject; there is
-//! nothing to emit yet, so it does not pretend to have one.
+//! The tree's actions.
 
 use crate::input::Action;
 use crate::model::Model;
+use crate::msg::Effect;
 
-pub fn update(m: &mut Model, action: Action) {
+pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
     match action {
         Action::SelectNext => m.tree.select_next(),
         Action::SelectPrev => m.tree.select_prev(),
@@ -19,7 +13,7 @@ pub fn update(m: &mut Model, action: Action) {
         Action::CollapseAll => m.tree.collapse_all(),
         Action::ExpandAll => m.tree.expand_all(),
         Action::Toggle => m.tree.toggle(),
-        Action::Quit => m.quit = true,
+        Action::Quit => fx.push(Effect::Quit),
     }
     // Selection moves are what push the viewport around, so follow it here as
     // well as after the frame: otherwise a move past the bottom edge shows one

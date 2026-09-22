@@ -1,0 +1,83 @@
+//! Stage 3: the action table (D5).
+//!
+//! A table rather than a `match`, because a table can be read backwards. The
+//! footer asks it "what keys do this?" instead of spelling them out, so the
+//! hints and the bindings cannot drift apart, and Q6 — rebindable keys — becomes
+//! a different `Keymap` rather than a different `update`.
+//!
+//! **The map is seven bindings, on Josh's call (2026-09-22).** The rule that
+//! fell out of cutting it down is worth keeping: a bare letter has to earn its
+//! place by doing something no arrow can. `v` and `z` do; `j/k/h/l` did not.
+
+use super::{Action, Key, KeyChord};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Binding {
+    pub chord: KeyChord,
+    pub action: Action,
+}
+
+const fn bind(chord: KeyChord, action: Action) -> Binding {
+    Binding { chord, action }
+}
+
+/// The default map. Order matters only for the footer, which shows the first
+/// chord bound to each action.
+const DEFAULT: &[Binding] = &[
+    bind(KeyChord::plain(Key::Down), Action::SelectNext),
+    bind(KeyChord::plain(Key::Up), Action::SelectPrev),
+    bind(KeyChord::plain(Key::Left), Action::Collapse),
+    bind(KeyChord::plain(Key::Right), Action::Expand),
+    bind(KeyChord::char('v'), Action::CollapseAll),
+    bind(KeyChord::char('z'), Action::ExpandAll),
+    bind(KeyChord::plain(Key::Enter), Action::Toggle),
+    bind(KeyChord::char(' '), Action::Toggle),
+    // Esc is the only way out. `q` is a letter like any other, and letters are
+    // reserved (Q5) — a fold-all key that quits by mistype is worse than one
+    // more Esc.
+    bind(KeyChord::plain(Key::Esc), Action::Quit),
+];
+
+#[derive(Clone, Debug)]
+pub struct Keymap {
+    bindings: Vec<Binding>,
+}
+
+impl Default for Keymap {
+    fn default() -> Keymap {
+        Keymap {
+            bindings: DEFAULT.to_vec(),
+        }
+    }
+}
+
+impl Keymap {
+    /// An empty map, for a test that wants to prove routing rather than
+    /// bindings.
+    pub fn empty() -> Keymap {
+        Keymap {
+            bindings: Vec::new(),
+        }
+    }
+
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    pub fn lookup(&self, chord: KeyChord) -> Option<Action> {
+        self.bindings
+            .iter()
+            .find(|b| b.chord == chord)
+            .map(|b| b.action)
+    }
+
+    /// Every chord bound to an action, in map order. This is what makes the
+    /// footer and M3.7's help screen the same source of truth.
+    pub fn chords_for(&self, action: Action) -> Vec<KeyChord> {
+        self.bindings
+            .iter()
+            .filter(|b| b.action == action)
+            .map(|b| b.chord)
+            .collect()
+    }
+}

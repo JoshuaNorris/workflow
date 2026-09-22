@@ -1,0 +1,90 @@
+//! Stage 1: whatever the terminal sent, normalised once (D5).
+//!
+//! This is one of exactly two files allowed to name `crossterm` (D1), and
+//! `tests/structure.rs` enforces it. Everything downstream sees a [`KeyChord`],
+//! which is why the same `update` runs under a real terminal and under
+//! `TestBackend`.
+//!
+//! The normalisations are not hypothetical. Each one is a real disagreement
+//! between terminals that would otherwise leak into the keymap:
+//!
+//! * Windows emits `Release` for every key (X1), so an unfiltered app fires
+//!   every binding twice. `Repeat` is never emitted there — auto-repeat arrives
+//!   as repeated `Press` — so `== Press` is both correct and simpler.
+//! * `Shift+j` may arrive as `Char('J')` with the shift bit set or clear. The
+//!   character already carries the case, so the bit is dropped: one chord, not
+//!   two, and a keymap that cannot silently half-match.
+//! * `BackTab` is `Shift+Tab` wearing a different name.
+//! * In raw mode Enter may arrive as `Char('\r')`, and a `Ctrl`+letter may
+//!   arrive as the C0 control byte itself rather than as a letter plus a flag.
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+use super::{Key, KeyChord, Mods};
+
+/// `None` for a key we have no vocabulary for, and for every event that is not
+/// a press.
+pub fn from_event(event: KeyEvent) -> Option<KeyChord> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+    let mut mods = Mods {
+        ctrl: event.modifiers.contains(KeyModifiers::CONTROL),
+        alt: event.modifiers.contains(KeyModifiers::ALT),
+        shift: event.modifiers.contains(KeyModifiers::SHIFT),
+    };
+
+    let key = match event.code {
+        KeyCode::Char(c) => return Some(normalise_char(c, mods)),
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Esc => Key::Esc,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::BackTab => {
+            mods.shift = true;
+            Key::Tab
+        }
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Delete => Key::Delete,
+        KeyCode::Insert => Key::Insert,
+        KeyCode::F(n) => Key::F(n),
+        _ => return None,
+    };
+    Some(KeyChord { key, mods })
+}
+
+/// The character cases, kept out of the match above because there are four of
+/// them and they are the ones that actually differ between terminals.
+fn normalise_char(c: char, mods: Mods) -> KeyChord {
+    // A bare control byte is a Ctrl chord that lost its flag on the way in.
+    // 0x09 and 0x0d are excluded: those are Tab and Enter, which have keys of
+    // their own and must not become Ctrl+I and Ctrl+M.
+    if (c as u32) < 0x20 && c != '\t' && c != '\r' && c != '\n' && c != '\u{1b}' {
+        let letter = (b'a' + (c as u8) - 1) as char;
+        return KeyChord::new(Key::Char(letter), Mods { ctrl: true, ..mods });
+    }
+    let key = match c {
+        '\r' | '\n' => Key::Enter,
+        '\t' => Key::Tab,
+        '\u{1b}' => Key::Esc,
+        // The character carries the case; the shift bit would only split one
+        // binding into two that can never both be typed.
+        _ => {
+            return KeyChord::new(
+                Key::Char(c),
+                Mods {
+                    shift: false,
+                    ..mods
+                },
+            )
+        }
+    };
+    KeyChord::new(key, mods)
+}

@@ -1,27 +1,34 @@
 //! Workflow's terminal UI.
 //!
 //! The crate is a library with a thin binary on top so the whole app can be
-//! driven headlessly from `tests/` (Rule 4) — feed it `Key`s, read the
-//! `TestBackend` buffer back. `main.rs` holds the terminal and the event source
-//! and nothing else, which is also what keeps `crossterm` confined to one file
-//! (D1).
+//! driven headlessly from `tests/` (Rule 4) — push `Msg`s in, read the
+//! `TestBackend` buffer and the `Effect`s back. `main.rs` holds the terminal and
+//! the event source and nothing else, which is also what keeps `crossterm`
+//! confined to two files (D1), a rule `tests/structure.rs` enforces along with
+//! the 500-line limit (D2, Rule 3).
+//!
+//! The shape, in one line each:
+//!
+//! * [`msg`] — `Msg` in, `Effect` out. Both plain data.
+//! * [`input`] — normalise a chord, route it, look it up.
+//! * [`update`] — the only `&mut Model` in the crate.
+//! * [`view`] — `&Model` only, and a `LayoutReport` back (Rule 1).
+//!
+//! The loop that joins them is still `main.rs`'s; it moves out and becomes
+//! selectable over more than one source in the next commit.
 
 pub mod input;
 pub mod model;
+pub mod msg;
+pub mod overlay;
 pub mod sample;
 pub mod theme;
 pub mod update;
 pub mod view;
 
-pub use input::{Action, Key};
+pub use input::{Action, Key, KeyChord, Keymap, Mods};
 pub use model::Model;
+pub use msg::{Effect, Msg};
+pub use overlay::{Overlay, OverlayOutcome};
 pub use update::update;
 pub use view::{view, LayoutReport};
-
-/// Route a key and apply it. One line today; M3.2 turns the middle of it into
-/// the routing chain (pane lock, overlay stack, then the tree).
-pub fn handle_key(m: &mut Model, key: Key) {
-    if let Some(action) = input::action_for(key) {
-        update(m, action);
-    }
-}

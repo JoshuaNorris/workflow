@@ -1,17 +1,18 @@
 //! Entry point: the terminal, the panic hook, and the event loop.
 //!
-//! `crossterm` is named here and nowhere else in the crate (D1) — the adapter
-//! rule that keeps a later `termina` evaluation a spike rather than a rewrite.
-//! Everything below the key translation is plain data, which is why the same app
-//! runs in `tests/` with no terminal at all.
+//! One of exactly two files allowed to name `crossterm` (D1); the other is
+//! `input/chord.rs`, which translates its key events. Everything below those two
+//! is plain data, which is why the same app runs in `tests/` with no terminal at
+//! all — and why a later `termina` evaluation is a spike rather than a rewrite.
 
 use std::io;
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{self, Event};
 use ratatui::DefaultTerminal;
 
+use wf_tui::input::chord;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{handle_key, sample, view, Key, LayoutReport, Model};
+use wf_tui::{sample, update, view, Effect, LayoutReport, Model, Msg};
 
 fn main() -> io::Result<()> {
     install_panic_hook();
@@ -35,6 +36,7 @@ fn install_panic_hook() {
 
 fn run(mut terminal: DefaultTerminal) -> io::Result<()> {
     let mut model = Model::new(sample::tree(), Theme::from_env(), Caps::detect());
+    let mut effects = Vec::new();
 
     loop {
         let mut report = LayoutReport::default();
@@ -47,47 +49,25 @@ fn run(mut terminal: DefaultTerminal) -> io::Result<()> {
             continue;
         }
 
-        // Blocking: nothing animates yet, so there is no reason to wake up. A
-        // resize arrives as an event of its own and falls through to the draw.
-        match event::read()? {
-            Event::Key(key) => {
-                if let Some(key) = translate(key) {
-                    handle_key(&mut model, key);
-                }
+        // Blocking: one source, and nothing animates yet. The next commit turns
+        // this into a select over several.
+        let msg = match event::read()? {
+            Event::Key(key) => match chord::from_event(key) {
+                Some(chord) => Msg::Key(chord),
+                None => continue,
+            },
+            Event::Resize(_, _) => Msg::Resize,
+            _ => continue,
+        };
+
+        effects.clear();
+        update(&mut model, msg, &mut effects);
+        for effect in &effects {
+            match effect {
+                Effect::Quit => return Ok(()),
+                // M3.4 encodes these and sends them to the agent.
+                Effect::PaneKey(_) => {}
             }
-            Event::Resize(_, _) => {}
-            _ => {}
-        }
-
-        if model.quit {
-            return Ok(());
         }
     }
-}
-
-/// crossterm's `KeyEvent` to ours. The only place the two vocabularies meet.
-fn translate(key: KeyEvent) -> Option<Key> {
-    // Windows emits Release for every key; without this filter every keypress
-    // fires twice (X1).
-    if key.kind != KeyEventKind::Press {
-        return None;
-    }
-    // A chord is not a bare key. Without this, Ctrl+V would arrive as `v` and
-    // fold the tree. Nothing is bound to a modifier yet, so they all stop here —
-    // including Ctrl+C, which in raw mode is an ordinary key event rather than a
-    // signal, and which Esc now replaces as the only way out.
-    if key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT) {
-        return None;
-    }
-    let translated = match key.code {
-        KeyCode::Char(c) => Key::Char(c),
-        KeyCode::Up => Key::Up,
-        KeyCode::Down => Key::Down,
-        KeyCode::Left => Key::Left,
-        KeyCode::Right => Key::Right,
-        KeyCode::Enter => Key::Enter,
-        KeyCode::Esc => Key::Esc,
-        _ => return None,
-    };
-    Some(translated)
 }

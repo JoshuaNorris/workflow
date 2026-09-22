@@ -39,6 +39,17 @@ pub fn view(frame: &mut Frame, m: &Model, out: &mut LayoutReport) {
     out.tree_viewport = Some(tree::draw(frame, m, tree_area));
     out.pane_viewport = draw_pane_placeholder(frame, m, pane_area);
     footer::draw(frame, m, footer);
+    draw_overlays(frame, m, area);
+}
+
+/// Bottom of the stack first, so the topmost overlay is the one you see and the
+/// one the router hands keys to. Empty until M3.7 — the loop is here now so the
+/// stack is drawn wherever it is asked, rather than growing a second place that
+/// also has to know about overlays.
+fn draw_overlays(frame: &mut Frame, m: &Model, screen: Rect) {
+    for overlay in &m.overlays {
+        overlay.draw(frame, overlay.size_hint(screen), &m.theme);
+    }
 }
 
 /// The tree gets about a third, within reason — and on a terminal too narrow to
