@@ -72,12 +72,12 @@ fn translate(key: KeyEvent) -> Option<Key> {
     if key.kind != KeyEventKind::Press {
         return None;
     }
-    // Ctrl+C always quits, whatever the keymap later becomes.
-    if key.modifiers.contains(KeyModifiers::CONTROL) {
-        return match key.code {
-            KeyCode::Char('c') => Some(Key::Char('q')),
-            _ => None,
-        };
+    // A chord is not a bare key. Without this, Ctrl+V would arrive as `v` and
+    // fold the tree. Nothing is bound to a modifier yet, so they all stop here —
+    // including Ctrl+C, which in raw mode is an ordinary key event rather than a
+    // signal, and which Esc now replaces as the only way out.
+    if key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT) {
+        return None;
     }
     let translated = match key.code {
         KeyCode::Char(c) => Key::Char(c),

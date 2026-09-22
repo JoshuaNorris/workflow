@@ -43,7 +43,10 @@ pub fn action_for(key: Key) -> Option<Action> {
         Key::Char('v') => Action::CollapseAll,
         Key::Char('z') => Action::ExpandAll,
         Key::Enter | Key::Char(' ') => Action::Toggle,
-        Key::Char('q') | Key::Esc => Action::Quit,
+        // Esc is the only way out. `q` is a letter like any other, and letters
+        // are reserved (Q5) — a fold-all key that quits by mistype is worse than
+        // one more Esc.
+        Key::Esc => Action::Quit,
         _ => return None,
     };
     Some(action)

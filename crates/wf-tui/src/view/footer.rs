@@ -21,7 +21,7 @@ fn hints(m: &Model) -> [(&'static str, &'static str); 4] {
     } else {
         [("up/dn", "move"), ("lt/rt", "fold")]
     };
-    [arrows[0], arrows[1], ("v/z", "fold all"), ("q", "quit")]
+    [arrows[0], arrows[1], ("v/z", "fold all"), ("esc", "quit")]
 }
 
 pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {

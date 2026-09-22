@@ -506,15 +506,24 @@ Two decisions made while building, both cheap to revisit:
 - **The ragged tree is load-bearing**, per Josh's answer 4: `project → session` renders beside
   `project → worktree → session`, rollup crosses both, and `tests/tree.rs` pins it.
 
-**The keymap is eight bindings, on Josh's call (2026-09-22): four arrows, `v`/`z`, `Enter`/`Space`,
-`q`.** The first cut also had `j/k/h/l`, `g/G`, `Home`/`End` and `PageUp`/`PageDown`; all were
-dropped to keep the starting map as small as it can be, then `v` (fold all) and `z` (unfold all)
-were added back deliberately. The rule that fell out is worth keeping: **a bare letter has to earn
-its place by doing something no arrow can.** Bare letters are the scarce resource the moment Q5 is
-answered either way — an always-live pane needs them for the agent, a modal one wants them for
-verbs — so `j/k/h/l` duplicating the arrows was not worth the spend, while fold-all has no arrow to
-hang off and is. The map is still small enough that the footer *is* the help screen, which is worth
-something until M3.7 builds a real one.
+**The keymap is seven bindings, on Josh's call (2026-09-22): four arrows, `v`/`z`, `Enter`/`Space`,
+`Esc`.** The first cut also had `j/k/h/l`, `g/G`, `Home`/`End`, `PageUp`/`PageDown` and `q`; all
+were dropped to keep the starting map as small as it can be, then `v` (fold all) and `z` (unfold
+all) were added back deliberately. The rule that fell out is worth keeping: **a bare letter has to
+earn its place by doing something no arrow can.** Bare letters are the scarce resource the moment
+Q5 is answered either way — an always-live pane needs them for the agent, a modal one wants them
+for verbs — so `j/k/h/l` duplicating the arrows was not worth the spend, while fold-all has no
+arrow to hang off and is. The map is still small enough that the footer *is* the help screen,
+which is worth something until M3.7 builds a real one.
+
+**`Esc` is the only way out, and `Ctrl+C` is not a way out at all.** `q` went the way of the other
+letters: a fold-all key that quits on a mistype is worse than one more `Esc`. `Ctrl+C` went with
+it, which is the part worth stating plainly — in raw mode it is an ordinary key event, not a
+signal, so an unbound `Ctrl+C` does nothing rather than falling back to the OS. Two consequences.
+The hardwired hatch M3.4 owes us (D5) is now load-bearing rather than belt-and-braces, because
+there is no second way out if the pane lock ever traps the keyboard. And `translate` now drops
+every `Ctrl`/`Alt` chord at the boundary, which it has to: without that, `Ctrl+V` would arrive as
+a bare `v` and fold the tree.
 
 `Model` keeps `tree_height` (the scroll clamp needs it) but `Tree` lost `select_first`,
 `select_last` and `select_page` along with the keys that called them: about fifteen lines, and

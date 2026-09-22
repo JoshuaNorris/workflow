@@ -188,19 +188,30 @@ fn the_arrows_walk_the_visible_rows() {
 }
 
 #[test]
-fn the_vim_letters_are_still_unbound() {
+fn the_unbound_letters_do_nothing() {
     // `v` and `z` are spent deliberately; the letters the arrows already cover
-    // are not.
+    // are not, and `q` is no longer quit.
     let mut app = App::new(90, 24);
     let before = app.selected_label();
-    for letter in ['j', 'k', 'h', 'l', 'g', 'G'] {
+    for letter in ['j', 'k', 'h', 'l', 'g', 'G', 'q'] {
         app.feed(&[Key::Char(letter)]);
         assert_eq!(
             app.selected_label(),
             before,
-            "{letter} should do nothing — the arrows already cover it"
+            "{letter} should do nothing — it is not a binding"
         );
+        assert!(!app.model.quit, "{letter} should not quit");
     }
+}
+
+#[test]
+fn esc_is_the_only_way_out() {
+    let mut app = App::new(90, 24);
+    app.feed(&[Key::Char('q'), Key::Enter, Key::Down]);
+    assert!(!app.model.quit);
+
+    app.feed(&[Key::Esc]);
+    assert!(app.model.quit);
 }
 
 #[test]
@@ -471,7 +482,7 @@ fn the_footer_drops_whole_hints_rather_than_clipping_one() {
         ("up/dn", "move"),
         ("lt/rt", "fold"),
         ("v/z", "fold all"),
-        ("q", "quit"),
+        ("esc", "quit"),
     ] {
         if footer.contains(keys) {
             assert!(
