@@ -1,0 +1,268 @@
+//! The daemon end to end, over the real socket: a client says hello, gets the
+//! tree, attaches to a real shell, types into it and sees the result — then
+//! goes away, and a second client finds the same shell with its screen intact.
+//!
+//! Each test runs its own daemon on its own instance name, so none of them
+//! meets the everyday daemon or each other.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+use wf_core::codec;
+use wf_core::proto::{Entity, EntityId, Event, Request};
+use wf_core::screen::Grid;
+use wf_core::transport::{self, ClientStream};
+use wf_core::WIRE_FINGERPRINT;
+use wf_daemon::{run, Daemon, Shell};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A daemon on a fresh instance, holding one project and one `shell`.
+/// Dropping the returned sender stops it.
+fn start(test: &str, shell: Shell) -> (String, oneshot::Sender<()>) {
+    let name = transport::address(&format!("{test}-{}", std::process::id()));
+    let listener = transport::bind(&name).expect("bind");
+    let daemon: Arc<Daemon> = Daemon::new();
+    let cwd = std::env::current_dir().unwrap();
+    let project = daemon.add_project(&cwd);
+    daemon
+        .start_session(project, &shell, Path::new(&cwd))
+        .expect("spawn");
+    let (stop, stopped) = oneshot::channel::<()>();
+    tokio::spawn(run(listener, daemon, async {
+        let _ = stopped.await;
+    }));
+    (name, stop)
+}
+
+fn interactive() -> Shell {
+    if cfg!(windows) {
+        Shell {
+            program: "cmd.exe".into(),
+            args: vec!["/q".into()],
+        }
+    } else {
+        Shell {
+            program: "/bin/sh".into(),
+            args: Vec::new(),
+        }
+    }
+}
+
+struct Client {
+    stream: ClientStream,
+    grid: Grid,
+}
+
+impl Client {
+    async fn connect(name: &str) -> Client {
+        let mut stream = transport::connect(name).await.expect("connect");
+        codec::write(
+            &mut stream,
+            &Request::Hello {
+                fingerprint: WIRE_FINGERPRINT,
+            },
+        )
+        .await
+        .unwrap();
+        let mut client = Client {
+            stream,
+            grid: Grid::blank(1, 1),
+        };
+        assert!(matches!(client.next().await, Event::Welcome { .. }));
+        client
+    }
+
+    async fn send(&mut self, req: Request) {
+        codec::write(&mut self.stream, &req).await.unwrap();
+    }
+
+    async fn next(&mut self) -> Event {
+        let event = timeout(PATIENCE, codec::read::<_, Event>(&mut self.stream))
+            .await
+            .expect("an event in time")
+            .expect("a readable frame")
+            .expect("the daemon is still there");
+        if let Event::Screen(frame) = &event {
+            self.grid.apply(frame);
+        }
+        event
+    }
+
+    /// The first session in the snapshot.
+    async fn subscribe(&mut self) -> EntityId {
+        self.subscribe_with_status().await.0
+    }
+
+    /// The first session in the snapshot, and its status there.
+    async fn subscribe_with_status(&mut self) -> (EntityId, String) {
+        self.send(Request::Subscribe).await;
+        loop {
+            if let Event::Snapshot { entities } = self.next().await {
+                return entities
+                    .into_iter()
+                    .find_map(|e| match e {
+                        Entity::Session(s) => Some((s.id, s.status)),
+                        _ => None,
+                    })
+                    .expect("a session in the snapshot");
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        self.grid
+            .lines
+            .iter()
+            .map(|l| l.0.iter().map(|c| c.0).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Read until the screen shows `needle` at least `times` times.
+    async fn until_shown(&mut self, needle: &str, times: usize) {
+        timeout(PATIENCE, async {
+            while self.text().matches(needle).count() < times {
+                self.next().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{needle:?} never shown {times}x:\n{}", self.text()));
+    }
+}
+
+#[tokio::test]
+async fn a_client_types_into_a_real_shell_and_sees_the_answer() {
+    let (name, _stop) = start("typing", interactive());
+    let mut client = Client::connect(&name).await;
+    let session = client.subscribe().await;
+    client
+        .send(Request::Attach {
+            session,
+            cols: 120,
+            rows: 12,
+        })
+        .await;
+
+    client
+        .send(Request::Input {
+            session,
+            data: b"echo typed-marker\r".to_vec(),
+        })
+        .await;
+    // Once as typed, once as printed.
+    client.until_shown("typed-marker", 2).await;
+    assert_eq!((client.grid.cols, client.grid.rows), (120, 12));
+}
+
+#[tokio::test]
+async fn a_second_client_finds_the_same_shell_with_its_screen() {
+    let (name, _stop) = start("reattach", interactive());
+
+    let mut first = Client::connect(&name).await;
+    let session = first.subscribe().await;
+    first
+        .send(Request::Attach {
+            session,
+            cols: 120,
+            rows: 12,
+        })
+        .await;
+    first
+        .send(Request::Input {
+            session,
+            data: b"echo still-here\r".to_vec(),
+        })
+        .await;
+    first.until_shown("still-here", 2).await;
+    drop(first);
+
+    let mut second = Client::connect(&name).await;
+    assert_eq!(second.subscribe().await, session, "the same session");
+    second
+        .send(Request::Attach {
+            session,
+            cols: 120,
+            rows: 12,
+        })
+        .await;
+    second.until_shown("still-here", 2).await;
+}
+
+#[tokio::test]
+async fn an_exit_reaches_the_tree_and_the_attached_screen() {
+    let marker = "bye-from-the-shell";
+    let shell = if cfg!(windows) {
+        Shell {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), format!("echo {marker}")],
+        }
+    } else {
+        Shell {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), format!("echo {marker}")],
+        }
+    };
+    let (name, _stop) = start("exit", shell);
+    let mut client = Client::connect(&name).await;
+    // The child may be gone before the snapshot is taken, in which case the
+    // snapshot is where its status shows.
+    let (session, first_status) = client.subscribe_with_status().await;
+    client
+        .send(Request::Attach {
+            session,
+            cols: 120,
+            rows: 12,
+        })
+        .await;
+
+    let mut status = Some(first_status).filter(|s| s != "fresh");
+    let mut code = None;
+    timeout(PATIENCE, async {
+        while status.is_none() || code.is_none() {
+            match client.next().await {
+                Event::Upserted(Entity::Session(s)) if s.id == session => status = Some(s.status),
+                Event::Exited {
+                    session: s,
+                    code: c,
+                } if s == session => code = Some(c),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the exit is reported");
+    assert_eq!(status.as_deref(), Some("terminated"));
+    assert_eq!(code, Some(Some(0)));
+    client.until_shown(marker, 1).await;
+}
+
+#[tokio::test]
+async fn a_client_from_another_build_is_told_so_and_let_go() {
+    let (name, _stop) = start("mismatch", interactive());
+    let mut stream = transport::connect(&name).await.unwrap();
+    codec::write(
+        &mut stream,
+        &Request::Hello {
+            fingerprint: WIRE_FINGERPRINT ^ 1,
+        },
+    )
+    .await
+    .unwrap();
+    let event = codec::read::<_, Event>(&mut stream).await.unwrap();
+    assert_eq!(
+        event,
+        Some(Event::Incompatible {
+            daemon_fingerprint: WIRE_FINGERPRINT
+        })
+    );
+    let after = timeout(PATIENCE, codec::read::<_, Event>(&mut stream)).await;
+    assert!(
+        matches!(after, Ok(Ok(None)) | Ok(Err(_))),
+        "and the connection closes"
+    );
+}

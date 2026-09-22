@@ -1,0 +1,25 @@
+[package]
+name = "wf-daemon"
+version = "0.1.0"
+description = "Workflow's background process: it holds the sessions, and the UI connects to it"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wf_daemon"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wf-daemon"
+path = "src/main.rs"
+
+[dependencies]
+portable-pty.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "signal"] }
+wf-core.workspace = true
+wf-screen.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "signal", "test-util"] }

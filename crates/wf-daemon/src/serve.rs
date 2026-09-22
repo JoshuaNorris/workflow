@@ -1,0 +1,238 @@
+//! One client connection.
+//!
+//! Three tasks, each with one job, because the codec is not cancel-safe and a
+//! frame must never be half-written: a reader that turns the socket into
+//! requests, a lone writer that turns events into frames — screen frames and
+//! tree changes never interleave mid-frame (nebula's `server.rs` shape) — and
+//! this loop in between. A fourth, per attach, sends the screen as it changes.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::{JoinHandle, JoinSet};
+
+use wf_core::codec;
+use wf_core::proto::{EntityId, Event, Request};
+use wf_core::screen::Grid;
+use wf_core::WIRE_FINGERPRINT;
+
+use crate::daemon::Daemon;
+use crate::session::Session;
+
+/// The shortest gap between two screen frames to one client. A child printing
+/// flat out would otherwise be one frame per read; with the gap, everything
+/// that arrived meanwhile is one frame. About the client's own frame budget.
+pub const FRAME_GAP: Duration = Duration::from_millis(8);
+
+pub async fn serve<S>(stream: S, daemon: Arc<Daemon>)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (mut r, mut w) = tokio::io::split(stream);
+    // Owned here, so a connection cancelled from outside — the daemon
+    // stopping — takes its reader and writer with it, and the socket closes.
+    let mut tasks = JoinSet::new();
+
+    let (out, mut outbox) = mpsc::channel::<Event>(64);
+    tasks.spawn(async move {
+        while let Some(event) = outbox.recv().await {
+            if codec::write(&mut w, &event).await.is_err() {
+                return;
+            }
+        }
+    });
+
+    let (req_tx, mut requests) = mpsc::channel::<Request>(64);
+    let reader = tasks.spawn(async move {
+        while let Ok(Some(req)) = codec::read::<_, Request>(&mut r).await {
+            if req_tx.send(req).await.is_err() {
+                return;
+            }
+        }
+    });
+
+    if handshake(&mut requests, &out).await {
+        Connection {
+            daemon,
+            out: out.clone(),
+            deltas: None,
+            attached: None,
+        }
+        .run(&mut requests)
+        .await;
+    }
+
+    reader.abort();
+    drop(out);
+    // Let the writer finish what is queued — an `Incompatible` most of all,
+    // which is useless if the socket closes before it is sent.
+    let drained = async { while tasks.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(Duration::from_secs(1), drained).await;
+}
+
+/// The first request must be a `Hello` from a client built against the same
+/// wire. Anything else ends the connection.
+async fn handshake(requests: &mut mpsc::Receiver<Request>, out: &mpsc::Sender<Event>) -> bool {
+    match requests.recv().await {
+        Some(Request::Hello { fingerprint }) if fingerprint == WIRE_FINGERPRINT => {
+            let pid = std::process::id();
+            out.send(Event::Welcome { pid }).await.is_ok()
+        }
+        Some(Request::Hello { .. }) => {
+            let _ = out
+                .send(Event::Incompatible {
+                    daemon_fingerprint: WIRE_FINGERPRINT,
+                })
+                .await;
+            false
+        }
+        _ => false,
+    }
+}
+
+struct Connection {
+    daemon: Arc<Daemon>,
+    out: mpsc::Sender<Event>,
+    /// Tree changes, once the client has subscribed.
+    deltas: Option<broadcast::Receiver<Event>>,
+    /// The session this client is watching, and the task sending its screen.
+    attached: Option<(EntityId, JoinHandle<()>)>,
+}
+
+impl Drop for Connection {
+    /// Cancelled or finished, the screen task goes too: it holds a sender the
+    /// writer would otherwise wait on for ever.
+    fn drop(&mut self) {
+        self.detach(None);
+    }
+}
+
+impl Connection {
+    async fn run(mut self, requests: &mut mpsc::Receiver<Request>) {
+        loop {
+            tokio::select! {
+                req = requests.recv() => {
+                    let Some(req) = req else { break };
+                    if !self.handle(req).await {
+                        break;
+                    }
+                }
+                delta = next_delta(&mut self.deltas) => {
+                    let sent = match delta {
+                        Ok(event) => self.out.send(event).await.is_ok(),
+                        // Fell behind: start again from a snapshot rather than
+                        // guess at what was missed.
+                        Err(broadcast::error::RecvError::Lagged(_)) => self.subscribe().await,
+                        Err(broadcast::error::RecvError::Closed) => false,
+                    };
+                    if !sent {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// False when the client has gone.
+    async fn handle(&mut self, req: Request) -> bool {
+        match req {
+            Request::Hello { .. } => true,
+            Request::Subscribe => self.subscribe().await,
+            Request::Attach {
+                session,
+                cols,
+                rows,
+            } => {
+                self.detach(None);
+                let Some(found) = self.daemon.session(session) else {
+                    let message = format!("no session {}", session.0);
+                    return self.out.send(Event::Error { message }).await.is_ok();
+                };
+                found.resize(cols, rows);
+                let task = tokio::spawn(send_screen(found, self.out.clone()));
+                self.attached = Some((session, task));
+                true
+            }
+            Request::Detach { session } => {
+                self.detach(Some(session));
+                true
+            }
+            Request::Input { session, data } => {
+                if let Some(found) = self.daemon.session(session) {
+                    found.write(&data);
+                }
+                true
+            }
+            Request::Resize {
+                session,
+                cols,
+                rows,
+            } => {
+                if let Some(found) = self.daemon.session(session) {
+                    found.resize(cols, rows);
+                }
+                true
+            }
+        }
+    }
+
+    async fn subscribe(&mut self) -> bool {
+        let (entities, deltas) = self.daemon.subscribe();
+        self.deltas = Some(deltas);
+        self.out.send(Event::Snapshot { entities }).await.is_ok()
+    }
+
+    /// Stop sending a screen: this one, or whichever it is when `None`.
+    fn detach(&mut self, only: Option<EntityId>) {
+        if let Some((id, task)) = &self.attached {
+            if only.is_none_or(|want| want == *id) {
+                task.abort();
+                self.attached = None;
+            }
+        }
+    }
+}
+
+/// Waits forever when not subscribed, so the `select!` arm is simply idle.
+async fn next_delta(
+    deltas: &mut Option<broadcast::Receiver<Event>>,
+) -> Result<Event, broadcast::error::RecvError> {
+    match deltas {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The whole screen first, then only what changes. Tells the client if the
+/// child has already gone, since it will not hear it from the tree twice.
+async fn send_screen(session: Arc<Session>, out: mpsc::Sender<Event>) {
+    let mut changed = session.watch();
+    let mut prev: Option<Grid> = None;
+    let mut told_exit = false;
+    loop {
+        changed.borrow_and_update();
+        let grid = session.grid();
+        if let Some(frame) = grid.diff(prev.as_ref(), session.id) {
+            if out.send(Event::Screen(frame)).await.is_err() {
+                return;
+            }
+        }
+        prev = Some(grid);
+        if let (false, Some(code)) = (told_exit, session.exit()) {
+            told_exit = true;
+            let exited = Event::Exited {
+                session: session.id,
+                code,
+            };
+            if out.send(exited).await.is_err() {
+                return;
+            }
+        }
+        if changed.changed().await.is_err() {
+            return;
+        }
+        tokio::time::sleep(FRAME_GAP).await;
+    }
+}
