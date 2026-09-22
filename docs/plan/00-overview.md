@@ -15,6 +15,34 @@ Read this first. The layer docs are the detail:
 
 ---
 
+## ► TASK 1 — install the Rust toolchain
+
+**Nothing else can start until this is done.** It is `M*.0` in three of the four layer plans,
+and all four agents independently confirmed the machine is missing it.
+
+Current state of this machine, verified 2026-09-21:
+
+| | |
+|---|---|
+| `cargo` / `rustc` | **absent** — nothing on PATH, no `~/.cargo` |
+| MSVC compiler | **absent** — `C:\Program Files\Microsoft Visual Studio\2022` exists but is empty |
+| Zig | absent (only mattered for libghostty, which we rejected) |
+| git | 2.53.0 — present |
+| WSL2 Ubuntu | installed but stopped — not used, we chose native Windows |
+
+What to install, in order:
+
+1. **Visual Studio Build Tools 2022**, "Desktop development with C++" workload. Rust's default
+   Windows target is `x86_64-pc-windows-msvc`, which needs the MSVC linker. This is the larger
+   download and the one that is actually missing — rustup alone is not enough.
+2. **rustup**, then a toolchain of **Rust 1.88 or newer** (ratatui 0.30's MSRV).
+3. Verify: `cargo --version`, `rustc --version`, and a `cargo new` that actually links.
+
+Then **M3.0** — half a day, no dependencies, and the first milestone that puts something on
+screen. Do it before the deeper foundation work, for morale and to prove the toolchain end to end.
+
+---
+
 ## Premises from the brief that turned out to be wrong
 
 Both were mine, and both were corrected by agents reading primary sources. Recorded here so
@@ -222,12 +250,8 @@ and the difference is visible all the way up:
 
 ## Critical path
 
-`M*.0` in three separate plans is the same blocker: **there is no Rust toolchain on this machine.**
-No `cargo`, no `rustc`, no MSVC compiler (the `Visual Studio\2022` directory exists but is empty),
-no Zig. Git 2.53.0 is present; WSL2 Ubuntu is installed but stopped.
-
-Once that exists, the useful property of these plans is that **Layer 2 and Layer 3 can run for a
-while with no Layer 1 at all**:
+Starts once **Task 1** (above) is done. The useful property of these plans is that **Layer 2 and
+Layer 3 can run for a while with no Layer 1 at all**:
 
 ```
 M0  toolchain: rustup + MSVC Build Tools, workspace skeleton, CI matrix
