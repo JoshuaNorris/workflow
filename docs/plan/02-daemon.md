@@ -1,0 +1,1043 @@
+# Layer 2 — Daemon & State
+
+## What this layer is responsible for
+
+A single long-lived background process that owns every running session, the
+entity tree (projects → worktrees → sessions), and the only persistent state on
+disk. It accepts connections from short-lived clients (the TUI, one-shot CLI
+verbs, agent callbacks), hands each a snapshot plus a live delta stream, and
+relays PTY bytes both ways. It does not emulate a terminal, does not draw, and
+knows nothing about which agent CLI it is running.
+
+---
+
+## Key decisions
+
+### D1 — IPC transport
+
+The single biggest divergence from nebula. Nebula binds a unix socket in a
+`0700` runtime dir (`/tmp/nebula-<uid>/daemon.sock`) and treats directory mode
+as the entire auth boundary — `nebula-core/src/paths.rs` calls `geteuid()` via a
+raw `extern "C"` block. None of that exists on Windows.
+
+| Option | Windows | Unix | Security | Cost |
+|---|---|---|---|---|
+| A. Named pipe + UDS on tokio, cfg-split | `tokio::net::windows::named_pipe` | `tokio::net::UnixListener` | DACL via `unsafe` FFI / dir mode | two accept loops, ~150 lines |
+| B. `interprocess` 2.4.4 local sockets | wraps named pipes | wraps tokio's UDS | **safe SDDL path, best-in-class** | one API, one passive-maintenance dep |
+| C. Loopback TCP + token file | same code | same code | token only; port open to every local process | one code path, weakest boundary |
+| D. AF_UNIX on Windows 10+ | exists in Winsock, **not in tokio, never will be** | native | file mode | needs a hand-rolled async socket |
+
+**RECOMMENDATION: named pipe on Windows, unix domain socket on unix, behind one
+two-variant seam — built on tokio's own primitives (A), with `interprocess` (B)
+a live and respectable alternative. This one is close; see below.**
+
+```rust
+// transport.rs — the entire cross-platform surface
+pub async fn bind() -> Result<Listener>;              // also the single-instance lock
+pub async fn connect() -> Result<Stream>;             // Stream: AsyncRead + AsyncWrite + Unpin
+```
+
+Everything above this line — framing, protocol, registry — is platform-blind.
+
+Reasoning:
+
+- **It is the OS's own local-IPC primitive on each side.** Both give a
+  kernel-enforced boundary with no secret on disk, no port to scan, no
+  connect-before-the-token-is-written race.
+- **Loopback TCP (C) is genuinely weaker, and the token file is costlier than
+  it looks.** Any local process can `connect()` to `127.0.0.1:<port>` — the only
+  documented Windows loopback restriction is for UWP/AppContainer, not ordinary
+  Win32 processes. So the token *is* the boundary. Three problems:
+  - **Rust's std cannot set a Windows file ACL.** `OpenOptionsExt` has no
+    `lpSecurityAttributes`, and `fs::Permissions` on Windows is the read-only
+    attribute alone — the std docs themselves say the user can change that flag.
+    Making "0600" mean something on Windows is ~100–150 lines of `advapi32`
+    calls (Jupyter's `secure_write` is the reference implementation, and
+    jupyter-core still shipped CVE-2025-30167 on an adjacent path).
+  - **Peer PID can't rescue it.** On Windows it's a `GetExtendedTcpTable` scan;
+    on Linux `SO_PEERCRED` is AF_UNIX-only and the `/proc` route is gated by
+    `PTRACE_MODE_READ_FSCREDS` — it fails for precisely the peers you'd care
+    about; on macOS it's an O(processes × fds) `libproc` scan. Non-atomic
+    everywhere; usable as telemetry, not authorization.
+  - Even done perfectly, a `%LOCALAPPDATA%` token stops peer standard users but
+    not Administrators, not SYSTEM, and **not another process running as you** —
+    which is the threat that actually matters on a single-user desktop.
+
+  A named pipe with an explicit DACL needs no secret at all.
+- **`interprocess` (B) vs tokio (A) is genuinely close, and the case for
+  `interprocess` is stronger than it first looks.** It is the *only* maintained
+  crate that sets a named-pipe DACL **without `unsafe`**:
+  `os::windows::security_descriptor::SecurityDescriptor::deserialize(sddl)` →
+  `os::windows::local_socket::ListenerOptionsExt::security_descriptor()` →
+  `create_tokio()`. It also uniquely exposes `client_process_id()` and
+  `impersonate_client()`. Tokio's only creation-time route is
+  `unsafe create_with_security_attributes_raw()` plus your own
+  `ConvertStringSecurityDescriptorToSecurityDescriptorW` and `LocalFree`.
+
+  What tips it to tokio anyway:
+  - **The "one uniform API" benefit is mostly illusory.** `Stream`/`Listener`
+    are `#[cfg]`-gated enums with one variant per platform, and access control
+    is two *different* sealed extension traits. You branch for exactly the
+    things that matter.
+  - **It buys nothing on the unix half.** `interprocess` dropped its own UDS in
+    2.0.0 and wraps tokio's; and its `mode()` is unsupported on **macOS**
+    (the racy umask fallback was removed in 2.3.0), so we're restricting the
+    parent directory ourselves regardless.
+  - **Bus factor and the specific feature.** Single maintainer, a "passive"
+    maintenance badge, an 11-month gap through 2025, and open issue **#95 is a
+    failing test on the security-descriptor path itself** (Apr 2026) — the one
+    feature we'd be adopting it for.
+  - Tokio is already a dependency and is first-party maintained (1.53.1).
+
+  **The decision is deferrable**, which is the real reason not to agonize: the
+  DACL work lands at M2.6, not M2.1, and tokio's `create_with_security_attributes_raw`
+  accepts a `SECURITY_ATTRIBUTES` that `interprocess`'s
+  `AsSecurityDescriptorExt::write_to_security_attributes_ptr` can fill. So we can
+  even take `interprocess` as a *SDDL-construction helper only*, keeping tokio's
+  transport, if writing ~40 lines of FFI looks worse at the time. Decide at M2.6
+  with the code in front of you.
+- **AF_UNIX-on-Windows (D) is a dead end — verified, not assumed.** tokio issue
+  **#2201** has been open since Jan 2020 with a maintainer saying "We don't
+  currently have any plans to work on this feature"; mio PR **#1667** was closed
+  unmerged (Dec 2023); rust std PR **#147335** was closed unmerged (Nov 2025).
+  `uds_windows` 1.2.1 is maintained but **blocking-only, no tokio integration**,
+  and Azure's `tokio-uds-windows` was never published and is archived. Do not
+  plan around this.
+
+Three specifics that must land with this, or it is not actually done:
+
+1. **The pipe needs an explicit restrictive DACL — this is not optional.**
+   Verified against Microsoft's *Named Pipe Security and Access Rights*: with a
+   NULL security descriptor, the default ACLs "grant full control to the
+   LocalSystem account, administrators, and the creator owner. They also grant
+   **read access to members of the Everyone group and the anonymous account**."
+   Read access to Everyone means any local process can read the pipe — which on
+   our protocol is every byte of every agent's terminal output. Write denial for
+   a different standard user *follows* from the access-rights table but is
+   nowhere stated outright, so treat "they can read" as fact and "they cannot
+   drive your agents" as inference.
+
+   So: build a `SECURITY_ATTRIBUTES` from an SDDL string granting the creating
+   user's SID (better, the **logon SID** — MS explicitly recommends it "to
+   prevent remote users or users on a different terminal services session from
+   accessing a named pipe") and `SYSTEM`, and nothing else, and pass it to
+   `ServerOptions::create_with_security_attributes_raw()`. Also
+   `reject_remote_clients(true)`.
+
+   One trap in the same doc: `FILE_GENERIC_WRITE` on a pipe implies
+   `FILE_CREATE_PIPE_INSTANCE` (it shares a bit with `FILE_APPEND_DATA`), so
+   granting a client "write" also lets it create instances of our pipe name and
+   impersonate the daemon. MS's own advice is to grant individual rights rather
+   than `FILE_GENERIC_WRITE`. Do that.
+
+   Note Mandatory Integrity Control does **not** save us: the default
+   `NO_WRITE_UP` label blocks a low-integrity *write*, but reads are unaffected.
+
+   Budget half a day and a `windows-sys` dependency (feature
+   `Win32_Security_Authorization` for the SDDL converter; the descriptor it
+   returns is self-relative and must be `LocalFree`d). tokio depends on
+   `windows-sys` but does not re-export it, so this is our own dep.
+
+2. **The pipe name is machine-global.** `\\.\pipe\workflow` is one namespace for
+   the whole machine — two users cannot both have it, and a test run collides
+   with the real daemon. Name it
+   `\\.\pipe\workflow-<sha256(user_sid + instance_key)[..16]>`, where
+   `instance_key` comes from `WORKFLOW_INSTANCE` (empty by default) so tests and
+   parallel instances get their own. Unix gets the same discriminator as a
+   subdirectory name. (Pipe names are case-*in*sensitive; Windows mutex names
+   are case-sensitive — one more reason not to use a mutex for this.)
+
+   **And the unix side has its own version of this problem, which I'd missed:**
+   an *abstract-namespace* socket on Linux has no permissions at all
+   (`unix(7)`: "Socket permissions have no meaning for abstract sockets"), so
+   any process in the network namespace can connect. Use a **filesystem path**
+   under a 0700 per-user directory, nebula-style — never the abstract
+   namespace, and never bare `/tmp`.
+
+3. **Ordering habit, from a real CVE.** GHSA-7rrj-xr53-82p7 / CVE-2023-22466:
+   calling `ServerOptions::pipe_mode()` *after* `reject_remote_clients()`
+   silently reset the latter to false. Fixed long ago (we'd be on 1.53.1), but
+   **set `pipe_mode` first** is a free habit. Tokio already defaults
+   `reject_remote_clients` to true, which is stricter than Win32's own default.
+
+**Cost of being wrong:** low. The seam is two functions and a type alias. If
+named pipes turn out to fight us (see Cross-platform risks), falling back to
+loopback TCP + token is a day, and nothing above `transport.rs` changes. That
+cheapness is why the seam is drawn where it is.
+
+### D2 — Wire protocol & framing
+
+Nebula: `[u32 LE len][MessagePack]` via `rmp-serde`, one `ClientRequest` enum and
+one `ServerEvent` enum, `MAX_FRAME_LEN = 4 MiB`, and a `PROTOCOL_VERSION` const
+**currently at 40** that the daemon refuses mismatches on. The client then
+prints a 40-line essay explaining which side is stale
+(`nebula-tui/src/ipc.rs::version_skew_message`).
+
+That version counter at 40 is the honest signal here: this protocol changes
+constantly, and nebula never once did schema evolution — it version-gated and
+forced an exact match. That is the right call when client and daemon ship in the
+same binary, which ours will too.
+
+Keep the framing (`u32 LE` length prefix + cap). It is correct and boring.
+
+On the format:
+
+- **MessagePack (`rmp-serde` 1.3.1)** — compact, binary-clean via `serde_bytes`.
+  `to_vec` encodes structs as *positional arrays*; adding a field in the middle
+  silently misparses. `to_vec_named` encodes named maps and costs nothing on the
+  hot path (PTY `Output` frames are a `serde_bytes` blob plus three small
+  fields). **Enum variants are encoded by NAME, not index** — verified in
+  source (`serialize_unit_variant` calls `serialize_str(variant)`; the u32 index
+  is discarded), and note rmp-serde's *own docs state the opposite*, which
+  upstream issue #327 acknowledges as a documentation bug. That makes inserting
+  and reordering protocol variants safe, which for us is the whole ballgame.
+  Bonus: its deserializer accepts both map- and array-encoded structs, so the
+  encoding itself can be migrated without a flag day.
+- **JSON** — readable without tools, but has no byte-string type: `serde_json`
+  renders a `serde_bytes` payload as a JSON *array of integers*, so PTY output —
+  the highest-volume message in the system — inflates roughly 4×. Fine as a
+  debug mode, not viable as the only format.
+- **postcard** — smallest and fastest, and exactly wrong here. Its own spec says
+  users "are expected to have a mutual understanding of the encoded data" and
+  that "backwards/forwards compatibility between revisions of a postcard schema
+  are considered outside of the scope". Variants are a varint index; field names
+  aren't on the wire. Reorder a variant during a refactor and you get silent
+  data corruption, not an error.
+- **bincode — disqualified outright.** `RUSTSEC-2025-0141`: unmaintained as of
+  Jan 2026, **no patched version**, after the team halted work. Don't.
+- **CBOR (`ciborium`)** — encoding-wise equivalent to `rmp-serde`-named, but
+  **dormant**: no release since 0.2.2 in Jan 2024, and the last commits are
+  dependabot/CI only. It's also the slowest and largest of the binary options.
+  No reason to prefer it.
+
+**RECOMMENDATION: MessagePack via `rmp-serde` 1.3.1, named-field encoding
+(`to_vec_named` / `with_struct_map`), length-prefixed, with `WORKFLOW_WIRE=json`
+flipping both ends to `serde_json` for debugging.** Both are serde formats, so
+one message enum serves both and the switch is a `match` in two functions.
+`#[serde(default)]` on every added field, `#[serde(alias)]` for renames.
+
+One thing that does **not** work, worth knowing before someone tries it:
+`#[serde(other)]` — the catch-all `Unknown` variant — is only allowed on
+internally- or adjacently-tagged enums, and serde's default (what rmp-serde,
+CBOR and JSON all emit) is externally tagged. So an unknown request variant is
+a hard decode error, not a graceful skip. That is one more reason the version
+handshake below carries the weight rather than the codec.
+
+**And: make the protocol version a build fingerprint, not a hand-bumped const.**
+Nebula's `PROTOCOL_VERSION = 40` means someone remembered to bump it forty
+times, and the failure mode when they didn't is a silent misparse. We already
+need nebula's `buildstamp` idea (it hashes `current_exe` at startup) for
+"is the running daemon on my new build". Merge the two: the handshake exchanges
+the client's own binary fingerprint, and any mismatch means *rebuilt*. During
+development that is exactly the semantics you want — `cargo build` then
+`wf` → the client kills the stale daemon and respawns from its own exe, no
+prompt, no essay. Add a hand-managed version const later, if and when there are
+releases where a running daemon should survive a client upgrade.
+
+**Cost of being wrong:** near zero for the format (one `codec.rs`). The
+fingerprint-as-version decision has a real cost if we ever want a daemon to
+outlive a client upgrade — it forces a restart on every rebuild, which kills
+live sessions. That is *correct* while iterating and *wrong* once there are
+users. Revisit at first release, not before.
+
+### D3 — Persistence
+
+Two datasets with opposite shapes:
+
+- **Metadata** — projects, worktrees, session rows, names, status, resume ids,
+  sort order. Small (hundreds of rows), relational, queried, schema churns
+  constantly, one writer.
+- **Scrollback** — a per-session byte ring. Large, binary, append-only, never
+  queried, replayed whole.
+
+**Finding: nebula does not persist scrollback at all.** `pty/ring.rs` is a
+1 MiB in-memory `VecDeque` per session; on daemon restart every pane is blank
+and `store.sweep_disconnected()` marks live agents `disconnected`. So the "big
+binary blobs" problem is one nebula chose not to have.
+
+**RECOMMENDATION (scrollback): do the same — keep it in memory only, in Layer 1,
+and do not persist it in v1.** The daemon restarting is a rare, already-visible
+event (it takes the PTYs with it). If it later matters, persist each ring to its
+own capped file `sessions/<id>.scroll` — never into a database, which buys
+nothing for an append-only byte stream and costs page churn.
+
+**RECOMMENDATION (metadata): a single JSON document, rewritten atomically,
+behind a `Store` trait.** Not SQLite in v1.
+
+| | JSON doc | `rusqlite` 0.40.2 + bundled | `redb` 4.3.0 |
+|---|---|---|---|
+| Native build | none | compiles SQLite 3.53.2 via `cc` | none, pure Rust |
+| Migrations | `#[serde(default)]` + a `version` field | real, and real work | hand-rolled |
+| Debuggable | `cat` it, edit it | needs a client | opaque |
+| Scales to | ~10k rows comfortably | millions | millions |
+| Health (2026-09) | n/a | 167 open issues, MSVC+GNU in CI | **4 open issues**, commits today |
+
+`sled` and `fjall` are both out. sled has had **no stable release in five
+years**, 1.0 never shipped, and its own README says "if reliability is your
+primary constraint, use SQLite. sled is beta" and warns the on-disk format will
+still change. fjall states outright that "a single database may not be loaded in
+parallel from separate processes" and makes no Windows support claim at all.
+
+One argument I want to explicitly *not* make: rusqlite's C build is not a real
+obstacle. Its README calls `bundled` "a good option for cases where linking to
+SQLite is complicated, such as Windows", and if we take the `x86_64-pc-windows-
+msvc` Rust host (M2.0) we already have the MSVC toolchain the `cc` crate needs.
+It adds build time, not a new prerequisite. The case against SQLite here is
+entirely about schema churn, not portability.
+
+The argument is nebula's own store: **2,214 lines and 27 migrations** —
+including migration 5 and 6 adding a `pinned` column for a feature removed
+2026-08-28 and left in place "rather than costing a table rebuild", and
+migrations 8/10/15/21 creating, rescoping, renaming and then dropping a notes
+feature. That entire archaeology exists to manage a dataset that fits in a 50 KB
+file with one writer. Given an explicit brief that features will be *removed* as
+we go, paying SQLite's migration tax on a schema that is going to shrink is the
+wrong trade.
+
+Shape:
+
+```rust
+trait Store {
+    fn load(&self) -> Result<Tree>;
+    fn commit(&self, tree: &Tree) -> Result<()>;   // debounced, coalesced
+}
+```
+
+`Tree` is one serde struct holding `Vec<Project>`, `Vec<Worktree>`,
+`Vec<Session>` plus a `schema_version: u32`. The daemon holds it in memory (it
+already must), marks dirty on mutation, and flushes at most every ~250 ms and
+unconditionally on shutdown — so a burst of status flips is one write, not
+thirty. Write via tmp-file + `fs::rename` (which replaces on Windows too), with
+a short retry on `ACCESS_DENIED` for the antivirus/indexer case, and keep one
+`.bak` generation.
+
+**Cost of being wrong:** moderate but bounded and *signposted*. Trigger to move:
+session rows past a few thousand, or a second writer process, or flush latency
+showing up. **The upgrade target is `redb` 4.3.0, not SQLite** — it is the
+healthiest of the four (4 open issues, commits the day I checked), pure Rust
+with no build script, a stable-and-versioned file format, `windows-latest` in
+CI, and file locking through std's `File::try_lock` → `LockFileEx` on Windows /
+`flock` on unix. Reach for SQLite only if we actually want SQL. Either move is
+about a day behind the `Store` trait, and by then the schema will have stopped
+moving — the best time to adopt real migrations, not the worst.
+
+(A side benefit if we ever take redb: opening an already-open database returns
+`DatabaseError::DatabaseAlreadyOpen`, which is a second, independent
+single-instance signal.)
+
+### D4 — Daemon lifecycle
+
+- **Start**: auto-spawn on first client connect. Keep nebula's shape
+  (`tui/src/ipc.rs::connect_or_spawn`): try connect → spawn `current_exe()
+  daemon` detached → poll-connect with a deadline → handshake. Add the
+  fingerprint check from D2: a *live but stale* daemon gets a `Shutdown` and is
+  respawned rather than producing an error.
+- **Detached spawn**: unix `pre_exec(setsid)`; Windows `creation_flags`. Two
+  ~15-line cfg blocks, plus `Stdio::null()` on all three streams. Note nebula's
+  comment on *why* `setsid` and not just a new process group — the daemon shells
+  out to the user's interactive shell, which will grab the foreground process
+  group and SIGTTIN-stop the TUI mid-frame. That reasoning is unix-only but the
+  lesson generalizes: the daemon must own no console.
+
+  On the Windows flags, **the usual cargo-cult is wrong**. `DETACHED_PROCESS`
+  alone does both jobs: a process created with it is not attached to a console,
+  so there is no window, *and* `CTRL_CLOSE_EVENT` goes only to "all processes
+  attached to a console", so it survives the terminal closing. `CREATE_NO_WINDOW`
+  is documented as **ignored** when combined with `DETACHED_PROCESS` — don't add
+  it. Use:
+  `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`,
+  where the breakaway flag is passed **optimistically with a retry without it**:
+  it only works if the enclosing job set `JOB_OBJECT_LIMIT_BREAKAWAY_OK`, and it
+  is a no-op if we're in no job at all. It guards against a parent terminal that
+  put us in a kill-on-close job — plausible for Windows Terminal or VS Code, but
+  genuinely undocumented either way, so test it with `IsProcessInJob` rather
+  than assuming. `CommandExt::creation_flags` has been stable since Rust 1.16.
+  There is **no usable cross-platform detach crate** — `daemonize` and friends
+  are all unix-only; write the ~30 lines.
+- **Single instance**: **the listener is the lock**, and on Windows this is
+  strictly better than anything unix offers. `first_pipe_instance(true)` →
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`; a second create fails with
+  `ERROR_ACCESS_DENIED` (tokio surfaces `ErrorKind::PermissionDenied`). Crucially
+  it is **self-cleaning**: MS states a pipe instance "is always deleted when the
+  last handle to the instance … is closed", including when the owning process
+  ends. **No stale artifact, ever** — unlike a unix pathname socket, which
+  `unix(7)` says "must be deleted by the caller", forcing the
+  try-connect-then-unlink dance that is folklore rather than a documented
+  pattern.
+
+  Three mechanics: the flag goes on the *first* `create()` only; the accept loop
+  must always keep one idle instance open or the exclusion lapses momentarily
+  (the same discipline the accept loop already needs); and
+  `ERROR_ACCESS_DENIED` is **overloaded** — it also covers a mismatched pipe
+  type and genuine ACL denials — so treat it as "probably an incumbent", then
+  *connect* to confirm, which is the path we wanted anyway.
+
+  On unix, keep nebula's `flock`'d lockfile beside the socket (flock attaches to
+  the open file description and releases on process death). One function,
+  `acquire_singleton()`, two impls. **Do not reach for a lock crate**:
+  `single-instance` is stale (2021), `named-lock` forces a `Global\` prefix
+  which is wrong for a per-user daemon, and none of them gives you the
+  pipe-as-lock. Also skip the named-mutex approach — MS's own warning is that
+  "a malicious user can create this mutex before you do and prevent your
+  application from starting".
+- **Stop**: an explicit `Shutdown` request is the main path (a detached daemon
+  never sees Ctrl-C anyway). Also handle SIGTERM/SIGINT on unix and
+  `tokio::signal::windows::ctrl_close` / `ctrl_shutdown` on Windows, both just
+  cancelling the same `CancellationToken`.
+- **Paths**: `directories::ProjectDirs` as nebula does, with corrections — use
+  `data_local_dir()`, because `data_dir()` on Windows is `%APPDATA%`
+  (**Roaming**, i.e. a domain profile syncs our database and pipe state across
+  machines) while `data_local_dir()` is `%LOCALAPPDATA%`; and `state_dir()` /
+  `runtime_dir()` return `None` on both Windows **and** macOS, so logs need an
+  explicit fallback. On macOS note `config_dir() == data_dir()` — don't rely on
+  them differing.
+
+  Two caveats on the crate itself. Its **GitHub repo is archived**; development
+  moved to Codeberg, and 6.0.0 (Jan 2025) is ~20 months old — alive but more
+  "finished" than active. And it transplants an XDG-ism onto Windows: you get
+  `%LOCALAPPDATA%\<Org>\<App>\data`, where a native Windows app would use
+  `%LOCALAPPDATA%\<Org>\<App>` directly. If that bothers you, `etcetera` 0.11
+  gives the native layout and lets you pick the convention explicitly; `dirs`
+  7.0.0 (Sept 2026) is the healthier low-level option if we want to join our own
+  app folder. Any of the three is ~20 lines behind a `paths.rs`; I'd start with
+  `directories` and not think about it again.
+
+  Finally: nebula's `env::home_dir()` reads `$HOME` only and is simply broken on
+  Windows. Use `ProjectDirs` / `UserDirs` throughout and never read `$HOME`
+  directly. Keep `WORKFLOW_DATA_DIR` / `WORKFLOW_INSTANCE` overrides from day
+  one — they are what makes e2e tests possible.
+- **Boot sweep**: rows persisted as `alive` had their processes die with the
+  last daemon. Correct them on load. (Nebula's `sweep_disconnected`; cheap and
+  non-negotiable.)
+
+**Cost of being wrong:** low for everything except the listener-as-lock choice.
+If `first_pipe_instance` proves awkward against the continuous-instance accept
+loop, fall back to a lockfile on both platforms — a Windows lockfile is a file
+opened with no `FILE_SHARE_*` flags, which is exclusive and released by the OS
+on process death, so it is actually sounder than a unix pidfile. Half a day
+either way. **Verify this interaction empirically at M2.1**; it is the one
+lifecycle detail I am least sure of from documentation alone.
+
+### D5 — Git discovery
+
+Nebula shells out: `git.rs` is 1,230 lines and every single operation is
+`Command::new("git").arg("-C").arg(repo).args(args)`.
+
+**RECOMMENDATION: shell out to `git`, same as nebula.**
+
+- **`gix` 0.87.1 can list worktrees but cannot create them.** Confirmed four
+  ways: `crate-status.md` has worktrees → "create, move, remove, and repair"
+  **unchecked**; issue #2596 asking for it was closed with no comment; PR #2601
+  (`add_worktree`) was closed unmerged in June 2026; and PR #2977 "worktree
+  mutations", by the maintainer himself, is **open WIP with `[ ] create`
+  unticked** as of 2026-09-16. The maintainer's own guidance is that `Worktree`
+  "lacks mutation capabilities and doesn't support creating official worktrees
+  like `git worktree add`". (Trap for later: the `worktree-mutation` feature
+  flag does *not* mean this — it means mutating the files inside a worktree.)
+- **`git2` 0.21.0 *can* — I was wrong to imply otherwise.** It wraps
+  `git_worktree_add` as `Repository::worktree(name, path, opts)`, with
+  `find_worktree`, `prune`, `lock`/`unlock`. Full CRUD. So the case against
+  `git2` is not capability, it is cost: `libgit2-sys` compiles libgit2 through
+  `cc` (needs MSVC `cl.exe`) and `libz-sys` is an unconditional C dependency —
+  a C build, on all platforms, to get a verb we can have from a subprocess we
+  already require. Also note 0.21.0 **removed `ssh`/`https` from default
+  features**, which is the kind of churn we don't need.
+- Shelling out inherits the user's git config, credential helper, hooks,
+  `safe.directory`, and SSH agent for free. A library re-implements all of that
+  badly. Cargo itself ships `net.git-fetch-with-cli` for exactly this reason,
+  and gitoxide's maintainer says plainly that "using the `git` binary might
+  still be easiest for many tasks".
+- `git.exe` behaves identically on Windows (git 2.53 is already installed on
+  this machine). Paths come back with forward slashes from `git worktree list
+  --porcelain`, which is a normalization detail, not a portability problem.
+
+Cost on Windows is process-spawn latency (tens of ms, vs single-digit on unix).
+Keep nebula's mitigation, which is good: an mtime probe over `.git/HEAD`,
+`.git/worktrees/` and each linked checkout's `HEAD` gates the full
+`git worktree list` reconcile, so the 2-second poll usually costs one `stat`
+sweep and no process at all. Resolve `git` on `PATH` once at startup and fail
+loudly if absent.
+
+**Cost of being wrong:** low, and there is a clean hybrid waiting if the spawn
+cost ever bites. Git access sits behind ~15 async functions; the *read* paths
+(`list_worktrees`, `current_branch`, status, log) can move to `gix`
+one at a time, and `gix` on Windows is now effectively pure Rust — it uses
+`zlib-rs`, not `libz-sys`, and its `max-control` profile is documented as "no C
+toolchain is involved". So the end state could be gix for reads, `git worktree
+add` as a subprocess for creation, and no C dependency anywhere. Don't start
+there; it's just good to know the door is open. (`gix` is still pre-1.0 and
+says so.)
+
+### D6 — No second listener for agent callbacks
+
+Nebula runs **an axum HTTP server on `127.0.0.1:0` with a random 32-byte bearer
+token**, stamped onto every agent PTY as `NEBULA_API_URL` / `NEBULA_API_TOKEN`,
+purely so agent CLI hooks can POST status. That is a whole second IPC surface
+with its own transport, its own auth, and — on Windows — its own "any local
+process can reach the port" problem, solved with a token that is handed to every
+child process in its environment.
+
+**RECOMMENDATION: no HTTP server. Hooks shell out to our own CLI
+(`wf _report …`), which connects over the same pipe/socket as every other
+client and sends one frame.** Nebula already does exactly this for `nebula
+rename`, `nebula worktree`, `nebula spawn` and `nebula open` — it just didn't
+generalize it and kept axum for the status path.
+
+This deletes axum, the token, the port, `subtle`, and one whole class of
+cross-platform security question.
+
+**Cost of being wrong:** a process spawn per hook event (~20–40 ms on Windows vs
+~2 ms for an HTTP POST from an already-running node process). Claude fires
+several hooks per turn, so this is single-digit milliseconds of agent latency
+per turn — but it is the one number in this document I would actually measure at
+M2.6 rather than assume. If it hurts, the fallback is a persistent connection
+from a tiny helper, not resurrecting HTTP.
+
+---
+
+## Milestones
+
+Layer-1 dependency is noted per milestone. M2.1–M2.4 need **nothing** from
+Layer 1 — the daemon is useful and demonstrable before a single PTY exists.
+(`wf` below is a placeholder binary name.)
+
+**M2.0 — Toolchain & workspace** *(small; blocking everything)*
+Rust is **not installed on this machine** and there is no MSVC compiler
+(`C:\Program Files\Microsoft Visual Studio\2022` exists but is empty).
+Install rustup with the `x86_64-pc-windows-msvc` host plus VS Build Tools —
+that is what `windows-latest` CI runners use, and matching them is worth the
+install. Cargo workspace with `wf-core` (protocol, ids, paths), `wf-daemon`,
+`wf` (CLI). CI matrix `windows-latest` + `ubuntu-latest` from commit one —
+cross-platform claims that aren't tested on both are fiction.
+*Works at the end:* `cargo test` green on Windows and Linux in CI.
+
+**M2.1 — Transport + handshake + auto-spawn** *(medium; no Layer 1 dep)*
+`transport.rs` (D1), framing + codec (D2), single-instance via the listener
+(D4), detached spawn, fingerprint handshake, `Shutdown`.
+*Works at the end:* on Windows, `wf ls` with no daemon running spawns one
+detached over a named pipe and prints "0 sessions"; running it again reuses the
+live daemon; `cargo build` then `wf ls` transparently restarts the stale one;
+a second `wf daemon` refuses to start. Same on Linux over a unix socket, same
+code above `transport.rs`.
+
+**M2.2 — Store + entity tree** *(medium; depends on M2.1)*
+`Tree` / `Store` (D3), debounced atomic writes, boot sweep, `WORKFLOW_DATA_DIR`.
+Entities: `Project`, `Worktree`, `Session` — **three**, not nebula's six.
+*Works at the end:* `wf add <dir>` registers a project, `wf kill && wf ls` shows
+it again. The state file is human-readable and hand-editable.
+
+**M2.3 — Subscribe & delta stream** *(small; depends on M2.2)*
+`Subscribe` → one `Snapshot` then `EntityUpserted` / `EntityRemoved` forever, on
+a `tokio::sync::broadcast` with a single per-connection writer task (nebula's
+`server.rs` shape — a lone writer so PTY forwards and RPC replies never
+interleave mid-frame).
+*Works at the end:* two `wf watch` processes side by side; `wf add` in a third
+shows up in both within a frame.
+
+**M2.4 — Git discovery & worktree reconcile** *(medium; depends on M2.2)*
+Shell-out wrapper, `list_worktrees` parsing, the mtime-gated 2 s reconcile loop,
+worktree create/delete.
+*Works at the end:* `git worktree add` run by hand in a registered repo appears
+in `wf ls` within ~2 s without a restart, on Windows and Linux; removing it
+retires the row unless sessions still live there.
+
+**M2.5 — Session registry & PTY plane** *(large; **depends on Layer 1 M1.x** —
+needs a spawnable `PtyHandle` with a ring)*
+`sessions: HashMap<SessionId, Arc<PtyHandle>>`, the spawn gate, `Attach` /
+`Detach` / `Input` / `Resize`, ring replay with `from_seq`, the forward task,
+`session_installs` rebinding, spawn-failure rollback.
+*Works at the end:* a client attaches to a session, sees replayed scrollback
+then live output, types into it, detaches, reattaches gap-free; restarting the
+session behind an attached client rebinds the pane instead of freezing it.
+
+**M2.6 — Lifecycle hardening** *(medium; depends on M2.5)*
+Idle-session reaping keyed on attach counts, clean shutdown killing every PTY,
+graceful kill with a timeout before force, the Windows pipe DACL (D1 item 1) —
+**this is where the tokio-FFI vs `interprocess`-helper call gets made, with the
+code in front of you** — and the measurement of D6's spawn cost.
+*Works at the end:* leave it running overnight with no client — idle sessions
+are reaped, the daemon is still reachable, memory is flat. Another local account
+cannot connect to the pipe.
+
+**M2.7 — Agent seam** *(small; depends on M2.5, **hands off to Layer 4**)*
+`SpawnSpec` supplied by a `Harness` trait, `wf _report` one-shot ingress, opaque
+`status` on the session row, env stamping on spawned PTYs.
+*Works at the end:* Layer 4 can register a harness and push a status change that
+reaches every subscribed client, with Layer 2 containing zero mentions of
+"claude".
+
+---
+
+## Seams
+
+### Consumed from Layer 1 (PTY)
+
+Layer 2's assumption, stated thin. If Layer 1 delivers this, Layer 2 compiles.
+
+```rust
+pub struct SpawnSpec {
+    pub program: OsString,
+    pub args: Vec<OsString>,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,   // added to inherited env
+    pub cols: u16,
+    pub rows: u16,
+}
+
+pub enum PtyEvent {
+    Output { seq: u64, data: Bytes },     // seq = byte offset of first byte
+    Exited { code: Option<i32> },
+}
+
+pub trait PtyBackend: Send + Sync {
+    fn spawn(&self, spec: SpawnSpec) -> Result<Arc<dyn PtyHandle>>;
+}
+
+pub trait PtyHandle: Send + Sync {
+    fn write(&self, data: &[u8]) -> Result<()>;
+    fn resize(&self, cols: u16, rows: u16) -> Result<()>;
+    fn kill(&self) -> Result<()>;                              // graceful, then force
+    fn pid(&self) -> Option<u32>;
+    fn subscribe(&self) -> broadcast::Receiver<PtyEvent>;
+    fn snapshot(&self, from: Option<u64>) -> (u64, Bytes);     // ring replay; base_seq + bytes
+}
+```
+
+**Deliberately NOT in this seam:** the screen model. Layer 2 forwards opaque
+bytes and never parses them — nebula does the same and it is right, because it
+lets the TUI own the vt100 parser and keeps the daemon cheap. The consequence to
+acknowledge: the daemon cannot answer "what is on screen". If Layer 4 needs that
+(window titles, OSC 9;4 progress), Layer 1 should expose those as **additional
+typed taps** on `PtyHandle` — e.g. a `TitleChanged` / `Progress` variant on
+`PtyEvent` — and Layer 2 will relay them. It must not become "Layer 2 parses
+escape codes".
+
+**One thing Layer 2 needs `kill()` to actually mean:** *the whole subtree*.
+Agent CLIs are node processes that fan out into workers, shells and MCP servers;
+killing only the direct child leaks them. Unix does this with a process group;
+Windows has no equivalent and needs a **Job Object** with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` around each spawned PTY. That is Layer 1's
+implementation, but Layer 2 is what leaks if it isn't there, so it belongs in
+the contract: `kill()` terminates the subtree, or it isn't done.
+
+Also not in the seam: process-tree walking, memory metrics, anything that needs
+`ps`. Nebula's `metrics.rs` shells out to `ps -axo` and is unix-only dead weight
+on day one.
+
+### Exposed upward to Layer 3 (TUI)
+
+One connection, two planes multiplexed on it. Snapshot-then-deltas, RPC by
+`req_id`.
+
+```rust
+enum ClientRequest {
+    Hello { build: Fingerprint },
+    Subscribe,
+
+    // control plane (RPC — answered by Ack/Error with matching req_id)
+    AddProject    { req_id: u64, path: PathBuf },
+    RemoveProject { req_id: u64, id: ProjectId },
+    CreateWorktree{ req_id: u64, project: ProjectId, branch: String, base: Option<String> },
+    DeleteWorktree{ req_id: u64, id: WorktreeId, force: bool },
+    CreateSession { req_id: u64, worktree: WorktreeId, name: String, harness: HarnessId },
+    RenameSession { req_id: u64, id: SessionId, name: String },
+    DeleteSession { req_id: u64, id: SessionId },
+    RestartSession{ req_id: u64, id: SessionId },
+
+    // pty plane
+    Attach  { session: SessionId, from_seq: Option<u64>, cols: u16, rows: u16 },
+    Detach  { session: SessionId },
+    Input   { session: SessionId, data: Vec<u8> },   // serde_bytes
+    Resize  { session: SessionId, cols: u16, rows: u16 },
+
+    Shutdown,
+}
+
+enum ServerEvent {
+    HelloOk { build: Fingerprint, daemon_pid: u32 },
+    Incompatible { daemon_build: Fingerprint },
+
+    Snapshot { projects: Vec<Project>, worktrees: Vec<Worktree>, sessions: Vec<Session> },
+    Ack   { req_id: u64, created: Option<EntityId> },
+    Error { req_id: Option<u64>, message: String },
+
+    EntityUpserted { entity: Entity },
+    EntityRemoved  { id: EntityId },
+
+    Scrollback    { session: SessionId, base_seq: u64, data: Vec<u8> },  // reset parser
+    Output        { session: SessionId, seq: u64, data: Vec<u8> },
+    SessionExited { session: SessionId, exit_code: Option<i32> },
+}
+```
+
+**Deliberately NOT in the seam:**
+
+- **UI state.** Nebula has `SaveUiState { json }` storing a TUI blob in the
+  daemon's database. The TUI owns its own file. The daemon does not.
+- **Anything layout, colour, key-binding or selection.**
+- **Workspaces.** One flat project list until Josh asks otherwise (see below).
+- **Per-connection scoping.** Nebula scopes each connection to a workspace and
+  has three paragraphs of comments explaining why that isn't broadcast. With no
+  workspaces there is nothing to scope, and every connection sees one world.
+
+### Exposed to Layer 4 (agent integration)
+
+Layer 2 knows nothing about Claude, Codex, hooks, or what "needs feedback"
+means. Two narrow holes:
+
+```rust
+// 1. Layer 4 decides what to run; Layer 2 runs it and owns the process.
+pub trait Harness: Send + Sync {
+    fn id(&self) -> HarnessId;
+    fn spawn_spec(&self, ctx: &SessionContext) -> Result<SpawnSpec>;
+    fn resume_spec(&self, ctx: &SessionContext, resume: &str) -> Result<SpawnSpec>;
+    fn env_for(&self, ctx: &SessionContext) -> Vec<(OsString, OsString)>;
+}
+
+// 2. Layer 4 pushes facts in; Layer 2 persists + broadcasts them.
+pub trait StatusSink {
+    fn report(&self, session: SessionId, update: StatusUpdate);
+}
+pub struct StatusUpdate {
+    pub status: Option<SessionStatus>,   // small closed enum, agent-agnostic
+    pub resume_token: Option<String>,    // opaque; Layer 2 stores, never reads
+    pub cwd: Option<PathBuf>,
+}
+```
+
+`SessionStatus` is the one shared vocabulary: `Fresh | Running | Waiting |
+Finished | Exited | Orphaned`. Layer 2 stores the current value, stamps
+`changed_at`, and broadcasts. It does **not** own a state machine.
+
+**Deliberately NOT in the seam:** nebula's `status.rs` is 1,673 production lines
+of state machine — subagent origin tracking, a `MAX_TRACKED_SUBAGENTS` cap, a
+30-minute `SUBAGENT_QUIET_GRACE`, a 5-second `LATE_PROMPT_NOTIFICATION_GRACE`
+tuned against "Claude Code 2.1.267". Every one of those constants is a fact
+about a specific vendor's CLI. None of it belongs in the daemon. It belongs in
+Layer 4, behind `StatusSink`, where it can be rewritten when Anthropic ships
+2.2 without touching the process supervisor.
+
+Ingress for Layer 4 is `wf _report` over the same transport (D6) — Layer 2
+provides the CLI verb and routes the frame to `StatusSink`; Layer 4 owns
+everything that produces it.
+
+---
+
+## Cross-platform risks
+
+**IPC — the big one.**
+
+- *Named pipe accept is not `accept()`.* The Win32 model is one server object
+  per connection. Tokio's own `NamedPipeServer` docs are explicit: "Construct
+  the next server to be connected before sending the one we already have of onto
+  a task… Otherwise the client might error with `io::ErrorKind::NotFound`."
+  Get the ordering wrong and you get an intermittent, load-dependent,
+  Windows-only connect failure. The client side also needs a bounded retry for
+  `ERROR_PIPE_BUSY`. This is the single most likely source of
+  flaky-on-Windows-only bugs. Write the accept loop once, carefully, and test it
+  with N concurrent connects in CI.
+- *Default DACL grants Everyone read.* Verified, see D1. Until an explicit SDDL
+  lands, every local process can read every agent's terminal output. Mandatory
+  Integrity Control does not cover this — its default label blocks low-integrity
+  *writes*, not reads. Needs `windows-sys` and an SDDL string; do not ship M2.6
+  without it.
+- *macOS cannot chmod a unix socket — the directory is the boundary.* This is
+  the unix half of the same problem and I'd missed it. `fchmod` on a UDS is
+  unsupported on macOS (it's a Linux/FreeBSD/OpenBSD feature; `interprocess`
+  removed its racy umask fallback in 2.3.0 rather than keep it). So on macOS the
+  **0700 parent directory is the entire access-control story** — exactly
+  nebula's model, and now for a documented reason rather than convention. Create
+  the directory before the socket, verify its mode on every start, and never put
+  the socket anywhere world-writable.
+- *Linux abstract-namespace sockets have no permissions at all.* Covered in D1.
+  Use a filesystem path under the 0700 dir.
+- *Machine-global namespace.* Covered in D1 — the name needs a per-user
+  discriminator or two accounts collide and tests fight the real daemon.
+- *No `SO_PEERCRED`.* Nebula asks the kernel for the listening process's PID to
+  write a better error message. Windows has `GetNamedPipeClientProcessId` for
+  the server direction, but the client-asks-about-server direction has no clean
+  equivalent. Don't build anything that depends on peer PID; the handshake
+  carries `daemon_pid` already.
+
+**Paths.**
+
+- `directories::ProjectDirs::state_dir()` and `runtime_dir()` are `None` on both
+  Windows and macOS — must have a fallback or logs land nowhere.
+- Use `data_local_dir()` (`%LOCALAPPDATA%`), not `data_dir()` (`%APPDATA%`,
+  roaming). Getting this wrong means a corporate roaming profile tries to sync
+  the daemon's state file between machines.
+- Never read `$HOME` (nebula's `env::home_dir` does; it's empty on Windows).
+- Case-insensitive but case-preserving filesystem: two `AddProject` calls for
+  `C:\Dev\Repo` and `C:\dev\repo` must not create two projects. Canonicalize
+  before comparing — and note `fs::canonicalize` on Windows returns `\\?\`
+  verbatim paths, which are ugly in the UI and break naive string joins. Strip
+  the prefix for display, keep it for comparison, and pick one convention at
+  M2.2 rather than discovering it at M2.4.
+- Path separators in git output: `git worktree list --porcelain` prints forward
+  slashes on Windows. Normalize on the way in.
+- `.gitattributes` already pins LF in this repo — good, keep it.
+
+**File locking & atomic writes.**
+
+- `fs::rename` does replace an existing file on Windows — std maps to
+  `MoveFileExW` with a `SetFileInformationByHandle`/`FileRenameInfoEx` path, and
+  the std docs state that on Windows 10 1607+ "the behavior is the same as
+  Unix". **But** it can fail with `ACCESS_DENIED` when another process has the
+  target open — antivirus and the search indexer both do this transiently.
+  Needs a short bounded retry. This is a real, intermittent, maddening Windows
+  failure and it is worth handling at M2.2 rather than as a bug report.
+- No `flock` on Windows. Covered by D4: the pipe's `first_pipe_instance` is the
+  lock there. If a pidfile is ever needed anyway, do it properly:
+  `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE)` then
+  `WaitForSingleObject(h, 0) == WAIT_TIMEOUT` for liveness — **never**
+  `GetExitCodeProcess`, because a process that genuinely exits with 259 is
+  indistinguishable from `STILL_ACTIVE` and MS explicitly warns about the
+  resulting infinite loop. Better still: a PID cannot be recycled while anyone
+  holds an open `HANDLE` to the process, so a supervisor that keeps the handle
+  needs no disambiguation at all.
+- Rust's std **cannot set a Windows file ACL** (`fs::Permissions` there is the
+  read-only attribute and nothing more). Anything we write that needs to be
+  "0600" on Windows costs ~100 lines of `advapi32`. Another reason the transport
+  carries no secret.
+
+**Process lifetime.**
+
+- `DETACHED_PROCESS`, or the daemon either dies with the terminal or flashes a
+  console window on every spawn. See D4 for why `CREATE_NO_WINDOW` alongside it
+  is cargo-cult (it's documented as ignored) and why
+  `CREATE_BREAKAWAY_FROM_JOB` needs a retry-without-it fallback.
+- Windows has no process groups in the POSIX sense. Killing "the agent CLI and
+  everything it spawned" — which matters, since node-based agent CLIs fan out
+  into workers and MCP servers — requires a **Job Object** with
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, not a signal. This is arguably Layer 1's
+  problem (it owns `kill()`), but Layer 2 is the one that will leak processes if
+  it isn't solved, so flag it at the seam now.
+- No SIGTERM: the "polite shutdown then force" pattern has no Windows analogue
+  for a console-less child. The real mechanism is the IPC `Shutdown` request for
+  the daemon, and the Job Object for children.
+
+**Toolchain.** No Rust and no MSVC compiler on this machine today (M2.0). Taking
+the `msvc` Rust host means installing VS Build Tools; taking the `gnu` host
+avoids that but is the less-tested target for Windows-specific crates. Pick
+`msvc` — it is what CI's `windows-latest` runners use, and matching CI to the
+dev box is worth more than the install.
+
+---
+
+## What nebula does here that we should consider NOT doing
+
+`nebula-daemon/src` is **20,142 lines** (tests included), and its protocol has
+**43 `ClientRequest` variants** and 15 `ServerEvent` variants. Roughly half of
+that is features, not mechanism.
+
+**Cut outright:**
+
+- **The prewarm pool.** `PrewarmAgent`, `PrewarmWorktreeSessions`,
+  `PrewarmEntry`, adoption-by-(worktree,kind), model/effort spec matching,
+  `PREWARM_MAX_AGE`, `PREWARM_RECYCLE_AGE`, `PREWARM_STAGGER`, a hook buffer
+  that replays events recorded before the row existed, a cancellable sweep
+  task. Several hundred lines and most of the concurrency hazards in the file,
+  all to hide agent-CLI boot latency. Cut it. If boot latency hurts later,
+  solve it once with a single spare, not a pool with a lifecycle.
+- **Workspaces.** A grouping layer above projects: 5 request types, a schema
+  migration, a table rebuild (migration 14), per-connection scoping, and the
+  subtlety that switching in one client must not move another. Earn it.
+- **Cloud sessions.** `cloud_session_id`, `SendCloudMessage`,
+  `MAX_CLOUD_PROMPT_BYTES`, `CloudScanner`, a pane that is an information panel
+  instead of a terminal. A vendor feature masquerading as a session type.
+- **PR/issue sessions.** `CreatePrAgent`, `pr_scope.rs` (519 lines), `pr_seen`
+  read-markers, fork-ref fetching. That is a GitHub client living in a process
+  supervisor.
+- **cwd-based re-homing.** `reparent_agent_by_cwd`, `last_cwd`, `pending_moves`,
+  `EnterWorktree`, `MoveAgent`, `complete_pending_move`, plus the rule that a
+  relocation waits for the turn to end and the old cwd must be seen and ignored
+  in the meantime. Genuinely clever. Also ~400 lines of state to make a row move
+  by itself, which is surprising when it misfires.
+- **The auto-title machinery.** `AutoRenameAgent`, `auto_title_pending`,
+  `session_title.rs` (501 lines) reading Claude's transcript files off disk to
+  sync `/rename`, plus an instruction injected into the model's context on every
+  prompt. Four channels to name a row.
+- **`GetMetrics` / `metrics.rs`.** Shells out to `ps -axo` and walks the process
+  tree. Unix-only; would need a full rewrite for Windows; shows a number.
+- **`SaveUiState`.** TUI state in the daemon's database.
+- **The axum hook server.** See D6.
+- **Links, run terminals, recent prompts, `FilesOpened`.** Each is a small,
+  reasonable feature. Collectively they are why `ClientRequest` has 43 variants
+  and `PROTOCOL_VERSION` is 40. The sketch in the Seams section has 15.
+
+**Keep — these earn their place:**
+
+- **`sessions: HashMap<_, Arc<PtySession>>` behind a `spawn_gate` mutex.** Two
+  racing attaches to a dead session will otherwise fork two CLIs and orphan one.
+  A real bug, cheaply prevented.
+- **`session_installs` broadcast → forward-task rebinding.** When a restart
+  swaps a new PTY under the same session ref, an attached client's forward task
+  would go silent forever and the pane would look frozen. Subtle, and the fix is
+  ~30 lines.
+- **Snapshot-then-deltas with a single per-connection writer task.** Correct
+  shape; the single writer is what stops RPC replies interleaving mid-frame with
+  PTY output.
+- **Boot sweep of `alive` rows.** Non-negotiable correctness.
+- **mtime-gated worktree reconcile.** Cheap, and external `git worktree add`
+  showing up without a restart is genuinely valuable.
+- **Idle-session reaping keyed on attach counts.** Bounds what walked-away-from
+  sessions cost. Keep, simplified — drop the "worktree in view" exemption.
+- **Rolling back the persisted row when a spawn fails.**
+  (`rollback_agent_on_spawn_error` — one function, prevents ghost rows.)
+- **Env-overridable loop periods with a floor.** `env_period_ms` exists so e2e
+  tests don't sleep for 15 seconds. Copy it verbatim; it is what makes the
+  Windows CI matrix affordable.
+
+---
+
+## Open questions for Josh
+
+1. **Scrollback across a daemon restart** — nebula's answer is "gone, panes are
+   blank, sessions go `disconnected`". Is that acceptable? A yes keeps D3 as
+   written; a no adds a per-session on-disk ring and a milestone.
+
+2. **How early does the Windows pipe DACL land?** Not a question of whether —
+   it's verified that a default-DACL pipe is readable by Everyone, which means
+   every byte of agent terminal output. The question is M2.1 (half a day of
+   `windows-sys` and SDDL before anything else works) or M2.6 (ship the plumbing
+   first, close the hole before it matters). My default is M2.6 with a `TODO` in
+   the transport module; say if a single-user dev box makes that obviously fine,
+   or if it should be done up front.
+
+3. **Remote sessions, ever?** Nebula has `nebula ssh` and `nebula tunnel`. If
+   "drive a daemon on another machine" is on the horizon at all, the transport
+   seam needs a third variant (TCP+TLS or stdio-over-ssh) and should be designed
+   for now rather than retrofitted. If it's a firm no, D1 gets simpler.
+
+4. **Does the worktree layer earn its place, or is it just "a session has a
+   directory"?** Nebula models projects → worktrees → sessions, and a lot of the
+   registry's complexity is keeping the worktree rows in sync with git. If
+   worktrees are really the point of the tool, keep it. If a session is just a
+   cwd plus a branch, the entity tree collapses to two levels and M2.4 halves.
+
+5. **Should the daemon outlive logoff / reboot?** A yes means a Windows service
+   or a Startup entry, which is its own milestone. Nebula's answer is no — it
+   dies with the session and auto-respawns on next use — and I've assumed that.
+
+---
+
+## Appendix — what was verified vs assumed
+
+Every claim below was read from a primary source on 2026-09-21 (docs.rs,
+learn.microsoft.com, the crates.io API, rustsec.org, or the crate's own source),
+not recalled. Crate dates come from the crates.io API, which disagreed with
+GitHub Releases pages more than once.
+
+**Transport**
+
+- tokio 1.53.1. `ServerOptions` has `first_pipe_instance`,
+  `reject_remote_clients` (defaulting to **true**, stricter than Win32) and
+  `unsafe create_with_security_attributes_raw`. There is **no**
+  `ServerOptions::security_attributes` and no server-side `security_qos_flags`;
+  `write_dac` / `write_owner` only request access rights on the returned handle,
+  they do not set a DACL at creation.
+- `NamedPipeServer` docs: construct the next instance before handing the current
+  one to a task, "otherwise the client might error with
+  `io::ErrorKind::NotFound`". Clients retry `ERROR_PIPE_BUSY` with sleep+retry —
+  tokio never mentions `WaitNamedPipe`.
+- CVE-2023-22466 / GHSA-7rrj-xr53-82p7: `pipe_mode()` after
+  `reject_remote_clients()` used to silently reset it. Long fixed; the ordering
+  habit is free.
+- MS *Named Pipe Security and Access Rights*: a NULL security descriptor grants
+  full control to LocalSystem, administrators and creator owner, and **read
+  access to Everyone and the anonymous account**. `FILE_GENERIC_WRITE` implies
+  `FILE_CREATE_PIPE_INSTANCE`. MS recommends the **logon SID** to exclude other
+  terminal-services sessions.
+- `FILE_FLAG_FIRST_PIPE_INSTANCE`: a second create fails with
+  `ERROR_ACCESS_DENIED`; instances are deleted when the last handle closes,
+  including on process death. Unix pathname sockets are **not** self-cleaning
+  (`unix(7)`).
+- `interprocess` 2.4.4 (2026-09-03), 14.7M downloads, 598 stars, **"passive"
+  maintenance badge**, single maintainer, 11-month gap through 2025. It **does**
+  expose a safe SDDL path (`SecurityDescriptor::deserialize` plus
+  `os::windows::local_socket::ListenerOptionsExt::security_descriptor`) and
+  `client_process_id` / `impersonate_client` — **this corrects an earlier draft
+  of this document, which claimed it could not set a Windows security
+  descriptor.** Open issue **#95 is a failing security-descriptor test**
+  (Apr 2026).
+- `interprocess`'s Unix `mode()` is unsupported on **macOS** (the umask fallback
+  was removed in 2.3.0); `GenericNamespaced` maps to Linux's abstract namespace,
+  where `unix(7)` says "socket permissions have no meaning".
+- AF_UNIX on Windows is a dead end for tokio: issue **#2201** open since 2020
+  with "we don't currently have any plans"; mio PR **#1667** closed unmerged;
+  std PR **#147335** closed unmerged. `uds_windows` 1.2.1 is blocking-only;
+  Azure's `tokio-uds-windows` was never published and its repo is archived.
+- Loopback TCP: the only documented Windows loopback restriction is for
+  UWP/AppContainer. Peer PID is a non-atomic scan on Windows
+  (`GetExtendedTcpTable`), blocked by `PTRACE_MODE_READ_FSCREDS` on Linux, and
+  an all-processes `libproc` walk on macOS. Rust's std cannot set a Windows file
+  ACL.
+- `tokio::signal::windows` provides `ctrl_c`, `ctrl_break`, `ctrl_close`,
+  `ctrl_logoff`, `ctrl_shutdown` under the `signal` feature.
+
+**Wire format**
+
+- `rmp_serde::to_vec` "uses compact representation, structs are serialized as
+  arrays"; `to_vec_named` serializes "as a map". **Enum variants are encoded by
+  name, not index** — read from rmp-serde's source; its own documentation says
+  the opposite, which upstream issue #327 acknowledges as a doc bug.
+- `bincode` is unmaintained — **RUSTSEC-2025-0141**, no patched version.
+  `ciborium` 0.2.2 has had no release since Jan 2024.
+- postcard's own spec puts forwards/backwards compatibility "outside of the
+  scope".
+- `#[serde(other)]` is "only allowed on a unit variant inside of an internally
+  tagged or adjacently tagged enum" — so no catch-all on default
+  externally-tagged enums.
+
+**Storage & paths**
+
+- `rusqlite` 0.40.2 bundles SQLite 3.53.2 via `cc` with pregenerated bindings
+  (no bindgen/Clang), MSVC + GNU in CI. **This weakened one of my own arguments
+  and is recorded rather than dropped:** the C build is not a real obstacle,
+  because the MSVC toolchain comes with the Rust host we're taking anyway. D3's
+  case against SQLite rests on migration churn alone.
+- `redb` 4.3.0 (2026-09-15), **4 open issues**, pure Rust, stable file format,
+  `windows-latest` in CI, locking via std `File::try_lock` → `LockFileEx`.
+- `sled`: no stable release since 2021, 1.0 never shipped; its own README still
+  says to use SQLite if reliability matters. `fjall`: "a single database may not
+  be loaded in parallel from separate processes", and no Windows support
+  statement anywhere.
+- `directories` 6.0.0 (Jan 2025), **GitHub repo archived**, moved to Codeberg.
+  `data_dir()` = `%APPDATA%` roaming, `data_local_dir()` = `%LOCALAPPDATA%`;
+  `state_dir()` / `runtime_dir()` are `None` on Windows **and** macOS; on macOS
+  `config_dir() == data_dir()`.
+- `std::fs::rename` on Windows 10 1607+ behaves as on Unix.
+
+**Process & git**
+
+- `DETACHED_PROCESS` alone gives both no-window and survive-terminal-close;
+  `CREATE_NO_WINDOW` is documented as **ignored** alongside it.
+  `CREATE_BREAKAWAY_FROM_JOB` is conditional on the enclosing job allowing it.
+  No usable cross-platform detach crate exists; `daemonize` is Unix-only.
+- MS warns against `GetExitCodeProcess` for liveness (the `STILL_ACTIVE` / 259
+  ambiguity). A held process `HANDLE` prevents PID reuse.
+- `gix` 0.87.1 lists worktrees but cannot create them — crate-status unchecked,
+  issue #2596 closed, PR #2601 closed unmerged, PR #2977 open WIP. `gix` on
+  Windows is effectively pure Rust (`zlib-rs`, no `libz-sys`).
+- `git2` 0.21.0 **does** have full worktree CRUD via `Repository::worktree()` —
+  **this corrects an earlier draft** that called libgit2's support thin. It
+  costs a `cc` build of libgit2 plus unconditional `libz-sys`.
+- This machine: git 2.53.0 present; **no Rust toolchain and no MSVC compiler
+  installed**.
+
+**Asserted but NOT verified — check before relying on:**
+
+- Whether a *different standard user* can open a **write** handle to a
+  default-DACL pipe. Everyone-gets-read is documented; write denial is inferred
+  from the access-rights table.
+- Whether Windows Terminal / VS Code actually place children in kill-on-close
+  Job objects — no primary source either way. Test with `IsProcessInJob`.
+- That a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` is the right
+  subtree-kill mechanism (Layer 1's problem, flagged at the seam).
+- Process-spawn cost per hook event on Windows (D6). To be measured at M2.6, not
+  argued.
+- Neither `gix` nor `git2` was actually compiled on Windows; toolchain claims
+  are read off `Cargo.toml` / `build.rs` / READMEs.
+- Microsoft documents no default ACLs for `C:\Users\<user>`. The "other standard
+  users cannot read `%LOCALAPPDATA%`" finding is one empirical `icacls` run on
+  this box and may differ on domain-joined or roaming-profile machines.

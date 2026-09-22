@@ -1,0 +1,495 @@
+# Layer 4 — Agent Integration
+
+## What this layer is responsible for
+
+Turning a terminal pane into a *supervised coding agent*: knowing how to launch and resume a
+harness CLI, knowing what that agent is doing right now (the status dot), cutting and reclaiming
+the git worktree it works in, and pushing a prompt into a live session. Everything above the
+bytes — Layers 1–3 move bytes, draw them, and store them; this layer gives them meaning.
+
+Findings below marked **[verified]** were tested live against Claude Code 2.1.278 on this Windows 11
+machine on 2026-09-21. Findings marked **[docs]** come from code.claude.com and were not re-tested.
+
+---
+
+## Key decisions
+
+### D1 — Status detection: hooks over HTTP, primary; no screen-scraping
+
+**Options**
+
+| | mechanism | verdict |
+|---|---|---|
+| (a) scrape the emulated screen | regex the vt grid for "esc to interrupt", prompt boxes, spinner frames | **reject as primary** |
+| (b) hooks → shell script → daemon | nebula's approach: `curl` one-liner in `settings.local.json` | reject |
+| (c) hooks → **HTTP hook type** → daemon | Claude Code POSTs the hook payload straight to our loopback port | **recommend** |
+
+**Recommendation: (c), with two narrow non-scraping fallbacks.**
+
+Claude Code supports a `"type": "http"` hook that POSTs the hook JSON directly to a URL, with
+custom headers. **[verified]** — a local listener received live POSTs for `UserPromptSubmit`,
+`PreToolUse`, `PostToolUse`, `Stop` and `SessionEnd`, each carrying the full payload body and our
+`Authorization: Bearer` header:
+
+```
+REQ /h?event=Stop AUTH=Bearer TESTTOKEN
+BODY={"session_id":"252c4a41-…","transcript_path":"C:\\Users\\Josh\\.claude-accounts\\…jsonl",
+      "cwd":"C:\\Users\\Josh\\Desktop\\Workflow","prompt_id":"eccb54b2-…",
+      "permission_mode":"acceptEdits","effort":{"level":"high"},"hook_event_name":"Stop",
+      "stop_hook_active":false,"last_assistant_message":"ok","background_tasks":[],"session_crons":[]}
+```
+
+This is the single most important finding in this layer. It deletes, at a stroke, everything that
+makes nebula's hook layer painful: **no hook script on disk, no shell, no `curl` dependency, no
+Windows quoting, no `.ps1`/`.sh` fork, no env-var guard, no "is this hook from a foreign session"
+problem** (each session gets its own URL with its own token and agent id). Nebula's
+`hooks/installer.rs` is 1,024 lines; ours should be under 100.
+
+One confirmed limitation: **`SessionStart` does not support HTTP hooks** **[verified]** —
+`Skipping HTTP hook … — HTTP hooks are not supported for SessionStart`. Every other event we
+configured registered without complaint. We do not need `SessionStart` (see D3), so this costs us
+nothing today. If a future event we need is command-only, that one event falls back to exec-form
+(see D4).
+
+**Fallbacks, both structured, neither a regex over the screen:**
+
+1. **PTY exit** (from Layer 1): process died → `Gone`, nonzero while working → `Failed`.
+2. **OSC 9;4 progress** (from Layer 1): Claude Code emits terminal progress state. This is the
+   *only* signal that survives a user pressing Esc to cancel a turn — no hook fires there at all
+   (nebula learned this the hard way; see its `status.rs` header). I am asking Layer 1 to parse
+   OSC 9;4 into a typed `Progress { busy: bool }` event. That is a 20-line parser, not scraping.
+
+**Cost of being wrong:** low and recoverable. If HTTP hooks are removed or regress, the same
+payloads are available via exec-form command hooks pointed at a tiny `workflow-hook` binary we
+already ship — same daemon endpoint, same JSON, ~1 day of work to switch. The status *machine*
+does not change. That is why the transport is a seam and not a design.
+
+**Why not scraping:** it is version-brittle (Claude Code's UI changes every few weeks), it forces
+Layer 4 to depend on Layer 1's grid contents rather than on events, it cannot tell "waiting for a
+permission answer" from "showing the last permission answer", and it would have to be re-learned
+per harness. Nebula, which had every reason to scrape, chose hooks for everything and used the
+screen only for OSC 9;4. Follow them there.
+
+### D2 — Status model: five states, and honesty about the hard one
+
+```
+Fresh  →  Working  →  Done
+              ↓  ↑
+           Waiting          (+ Failed, Gone as terminal-ish states)
+```
+
+| event | transition |
+|---|---|
+| `UserPromptSubmit` | → Working |
+| `PermissionRequest` | → Waiting |
+| `PreToolUse` matcher `AskUserQuestion` | → Waiting |
+| `Notification` type `permission_prompt` / `idle_prompt` / `agent_needs_input` | → Waiting (see caveat) |
+| `PostToolUse` | → Working (an approval fires *no* hook of its own; the gated tool simply runs, and its `PostToolUse` is the first word that the user said yes) |
+| `Stop` | → Done |
+| `StopFailure` **[docs]** | → Failed, with the API error kind (rate_limit, overloaded, billing_error, …) |
+| `SessionEnd` | → Gone |
+| PTY exit / `Progress{busy:false}` | → Gone / Done |
+
+`StopFailure` is new relative to what nebula models and gives us a genuinely distinct *red-for-broken*
+dot — "your agent is rate-limited" rather than "your agent is waiting for you". Worth having early.
+
+**The hard part, stated plainly.** `Stop` fires when the *foreground* turn ends, but Claude runs
+Task-tool subagents in the background — so a naive `Stop → green` shows "done" while five subagents
+are still working. Nebula's answer is ~400 lines of subagent bookkeeping (track `agent_id` sets,
+hold the Stop, drain grace, a 30-minute quiet grace, heal a finish back to running when a
+`SubagentStart` races the Stop). It is the single most complicated thing in their codebase and it
+is *load-bearing* — a wrong green dot is exactly the bug this whole product exists to prevent.
+
+**Recommendation:** ship M4.2 with plain `Stop → Done`, then spike this before hardening: the Stop
+payload we captured carries `"background_tasks":[]` and `"session_crons":[]` **[verified]**. If
+`background_tasks` enumerates live subagents, we can gate the Stop on its own payload in ten lines
+and skip nebula's entire subagent-set machine. I have not confirmed what populates that field —
+**this is the highest-value unknown in the layer** and should be a half-day experiment (run a
+session that spawns a subagent, capture the Stop payload) before writing any gating code.
+
+The `Notification` caveat is also real and worth writing down now: Claude sends
+`permission_prompt` from a **timer**, only once a dialog has sat untouched, so one can land
+*after* the user already answered and would pin a row red for the rest of the turn. Nebula guards
+this with a short grace after leaving `Waiting`. Budget for a grace window; don't discover it in
+production.
+
+### D3 — We mint the session id
+
+`claude --session-id <uuid>` accepts a UUID we generate **[verified]**. Take it.
+
+Nebula cannot do this, so it has to *discover* the session id from hook payloads, and then carries
+a whole sub-problem: an id saved at `SessionStart` for a CLI nobody typed into resumes into "No
+conversation found", so the id may only be persisted after a turn has actually run. All of that
+disappears if the id is ours from before the process starts. It also means our per-session hook URL
+can carry our own agent id and we never have to correlate.
+
+Consequence: `SessionStart` (the one event HTTP hooks don't support) is not needed.
+
+### D4 — Hook delivery: per-session `--settings`, never the user's files
+
+`claude --settings <file-or-json>` loads additional settings, and **hooks from `--settings` merge
+with the user's hooks rather than replacing them** **[verified]** — in the same test run, our
+`--settings` Stop hook fired *and* Josh's own `SessionEnd` hook from `~/.claude/settings.json`
+(`archive-flush.ps1`) ran to completion.
+
+So: write one small JSON file per session into our own state dir, pass it with `--settings`, and
+**never touch `~/.claude/settings.json`, `.claude/settings.json`, or `.claude/settings.local.json`.**
+
+This matters concretely: Josh already has real hooks in his user settings (`Stop` and
+`Notification` → `notify.ps1`, `SessionEnd` → `archive-flush.ps1`) **[verified]**. Nebula's design
+would merge into his project settings, tag its groups `_nebulaManaged`, and strip-and-rebuild them
+on every spawn — an entire clobber-avoidance protocol, plus an uninstall story, plus a "what if the
+file is corrupt" abort path. We need none of it. Nothing we write is ever in a file he owns, and
+there is nothing to clean up if the daemon dies.
+
+Prefer a temp **file** over an inline JSON string: a large JSON blob on a Windows command line is a
+quoting hazard for no benefit.
+
+Note the footgun: `--bare` and `--safe-mode` **skip hooks entirely** **[verified in `--help`]**.
+If a harness definition ever grows a "extra args" field, those two flags silently blind the dot.
+Refuse them, or warn.
+
+### D5 — Harness pluggability: data-driven from day one, but only one dialect
+
+**Options:** hardcoded enum · config-file-driven · both.
+
+**Recommendation: both, nebula's shape, minus the ceremony.** A compiled-in table of built-in
+`HarnessDef`s, overridable and extendable by a `harnesses` map in our config file, merged at
+startup. Adding or repointing a CLI is a config edit, not a recompile.
+
+Nebula's `harness.rs` is the best-designed file in their tree and its central claim is right: make
+every launch behavior *data* (`--model` flag, resume flag vs. resume subcommand, skip-permissions
+flag, system-prompt flag) so a new CLI needs no new match arm. Copy the idea, not the surface: they
+carry `ModelSpec`/`EffortSpec`/`ResumeSpec`/`SystemSpec` plus three bespoke escape hatches
+(Cursor's composed `model-effort` id, Codex's `-c key=value` pairs, `--cloud=`). We should ship the
+four flags Claude Code needs and add fields only when a second harness actually forces one.
+
+**Be honest about the limit:** launching is pluggable; *status* is not. Status depends on a hook
+dialect, and a hook dialect is per-CLI engineering. A harness defined purely in config and with no
+`status` block gets process-level status only (Fresh / Working-on-launch / Gone) — a grey-ish dot,
+not the signature one. Nebula says exactly this (`hooks: Option<String>` naming a built-in
+dialect; without one "they stay process-based"). Put that in the config file's docs so nobody
+expects a config edit to buy them a green dot.
+
+**Cost of being wrong:** if Josh only ever uses Claude Code (see Q1), the data-driven table is ~150
+lines of over-engineering that costs nothing and can be collapsed later. If we hardcode and he adds
+Codex, it's a refactor through every call site. Asymmetric — build the table.
+
+### D6 — Worktrees: we own them
+
+`claude -w/--worktree` exists **[verified in `--help`]**, and so does `WorktreeCreate`/`WorktreeRemove`
+hooks **[docs]**. Don't use them. We need the worktree to exist *before* the agent launches (it's
+the cwd, and it's the row in the UI), we need it to outlive any single session, and we need
+deterministic paths. Drive `git worktree` ourselves.
+
+**Layout:** `<repo>/../<repo-name>-worktrees/<branch-with-slashes-as-dashes>` — nebula's choice,
+and correct: siblings, not nested (a nested worktree pollutes the parent's status and its ignore
+rules), and predictable enough that a human can find it.
+
+**Base branch:** cut from the fetched `origin/HEAD` with `--no-track`, not from the root checkout's
+HEAD. Root checkouts are routinely behind or on some other branch, and a branch tracking
+`origin/main` aims its first `git push` at main.
+
+### D7 — Sending input: dumb first, queue later
+
+Layer 1 owns "write these bytes to the PTY". Layer 4 owns *what* to write: take a prompt string,
+sanitize it (strip control sequences — a pasted escape must not reach the CLI as a keystroke), send
+it as a bracketed paste, then send Enter as a separate write after a short delay. Every agent TUI
+gets confused by a paste ending in `\r` that it treats as submit-mid-paste.
+
+**Do not build a prompt queue in M4.** The "next turn box" — type while the agent works, auto-submit
+when it finishes — is a genuinely nice feature that depends on trusting the Done transition. Build
+it *after* the status machine is trustworthy, or it will submit into a busy session and look broken.
+The status machine already gives it to us for free once it's solid: on `Stop`, if a queued prompt
+exists, send it.
+
+The launch-time case is separate and easy: Claude Code takes a positional prompt, so the first
+prompt is just an argv element.
+
+---
+
+## Milestones
+
+**M4.0 — Harness definition + launch** *(small, ~2 days)*
+Depends on: Layer 1 `SpawnSpec`.
+Ends with: `HarnessDef` struct + built-in Claude Code row; program resolution that actually finds
+`claude` on Windows (see risks); argv construction (model, effort, permission-mode, positional
+prompt); an installed-check. **Works:** launch Claude Code in a chosen directory from our daemon,
+on Windows and on Linux, and see it running in a pane.
+
+**M4.1 — Session identity + the hook channel** *(small, ~2 days)*
+Depends on: M4.0; Layer 2 must expose a loopback HTTP endpoint and a per-session token.
+Ends with: we mint the session UUID; we write a per-session `--settings` JSON with HTTP hooks; the
+daemon receives typed `HookEvent`s on `/hooks/<agent-id>`.
+**Works:** launch Claude Code, type something, and watch `UserPromptSubmit` and `Stop` land in the
+daemon log with the right agent id.
+
+**M4.2 — The status machine** *(medium, ~3 days)*
+Depends on: M4.1; Layer 3 to render a dot.
+Ends with: pure, clock-injected state machine (no I/O, unit-testable — nebula got this right);
+five states; naive `Stop → Done`; PTY-exit and `StopFailure` → Failed/Gone.
+**Works: launch Claude Code in a worktree, give it a task, and the row goes yellow while it works,
+red when it asks permission, green when it finishes.** This is the product.
+
+**M4.3 — Worktree lifecycle** *(medium, ~3 days)*
+Depends on: Layer 2 persistence for the worktree rows.
+Ends with: create (sibling path, `origin/HEAD` base, `--no-track`, existing-branch fallback),
+adopt externally-created worktrees, remove (force + retry + `worktree prune`, and **kill the
+session first on Windows** — see risks).
+**Works:** "new task" cuts a branch + worktree, launches an agent in it, and "done" reclaims it.
+
+**M4.4 — Send a prompt to a live session** *(small, ~1 day)*
+Depends on: Layer 1 PTY write, Layer 3 for the input box.
+**Works:** type a prompt in the sessions list and it lands in the selected agent without focusing
+its pane.
+
+**M4.5 — Status hardening** *(medium, ~4 days, and the least predictable)*
+Depends on: M4.2 plus the `background_tasks` spike (D2).
+Ends with: subagent gating (whichever mechanism the spike picks), late-`permission_prompt` grace,
+cancel detection via OSC 9;4, resume (`--resume <our uuid>`) including "what if the transcript is
+gone".
+**Works:** a session that spawns five subagents does not go green until they're all done; pressing
+Esc mid-turn does not leave a stuck yellow dot.
+
+**M4.6 — Harness config file** *(small, ~1 day — gated on Q1)*
+Ends with: `harnesses` map in config merged over the built-in table; a second harness defined
+without recompiling. **Skip entirely if the answer to Q1 is "only Claude Code."**
+
+---
+
+## Seams
+
+### Consumed from Layers 1–3
+
+**From Layer 1 (PTY/emulator)** — I need exactly four things, and want nothing else:
+```rust
+// spawn: program is an already-resolved absolute path (Layer 4 resolves it, see risks)
+SpawnSpec { program: PathBuf, args: Vec<String>, cwd: PathBuf, env: Vec<(String,String)>, cols: u16, rows: u16 }
+
+// events, typed — never "here is the screen, go look at it"
+enum PtyEvent {
+    Exited { code: Option<i32> },
+    Progress { busy: bool },   // parsed from OSC 9;4 — ASK: please add this
+    Title(String),             // OSC 0/2, optional
+}
+
+fn write(session, bytes: &[u8]);   // bracketed paste is Layer 4's job to compose
+```
+
+**From Layer 2 (daemon)** — a loopback HTTP endpoint I can hang `POST /hooks/<agent-id>` off,
+a per-session bearer token, persistence for `{agent_id, session_uuid, harness_id, worktree_id,
+status, last_message}`, and a path for my own state dir (where per-session settings files live).
+
+**From Layer 3 (TUI)** — nothing. Layer 3 consumes `AgentStatus` and calls
+`send_prompt`/`create_agent`/`remove_worktree`. Status→colour mapping is Layer 3's.
+
+### The extension point: a harness definition
+
+Shape, deliberately small. Built-in rows compile in; a `harnesses` map in config merges over them
+by id, so a user can repoint `program`, rename a flag, disable a row, or add a whole CLI.
+
+```rust
+struct HarnessDef {
+    id: String,              // "claude"
+    label: String,           // "Claude Code"
+    program: String,         // "claude" — resolved to an absolute path at launch
+    enabled: bool,
+
+    model_flag:       Option<String>,   // "--model"
+    effort_flag:      Option<String>,   // "--effort"
+    resume_flag:      Option<String>,   // "--resume"      (None = boots fresh, id ignored)
+    session_id_flag:  Option<String>,   // "--session-id"  (None = we must discover the id)
+    settings_flag:    Option<String>,   // "--settings"    (None = no hook channel)
+    system_prompt_flag: Option<String>, // "--append-system-prompt"
+    permissions_flag: Option<String>,   // "--dangerously-skip-permissions"
+    extra_args: Vec<String>,
+
+    status: Option<StatusDialect>,      // None = process-level status only
+}
+
+enum StatusDialect { ClaudeHooks }   // exactly one variant until a second harness earns another
+```
+
+```toml
+# config.toml — adding a CLI without recompiling
+[harnesses.my-agent]
+label   = "My Agent"
+program = "my-agent"
+model_flag = "--model"
+resume_flag = "--resume"
+# no `status` → this row gets a grey/process dot, by design
+```
+
+**Deliberately NOT in the seam:**
+- **No enum-of-known-harnesses that behavior branches on.** Identity may be a string id; behavior
+  resolves to a `HarnessDef` first. (Nebula's own note: "Behavior never branches on it directly
+  anymore; it resolves to a descriptor first.")
+- **No per-harness catalogue of model ids.** Nebula ships hardcoded model lists per CLI plus two
+  runtime catalogue scrapers. They rot in weeks. Let the user type a model string; validate nothing.
+- **No shell.** Not for launching, not for hooks, not for `command -v`. Layer 4 resolves an absolute
+  program path and hands Layer 1 a real argv. This is the load-bearing cross-platform decision.
+- **No screen access.** Layer 4 never reads the emulator grid. If Layer 4 needs something the screen
+  knows, Layer 1 turns it into a typed event first.
+- **No transcript parsing.** `transcript_path` arrives in every hook payload and it is tempting.
+  The JSONL format is internal and changes between versions **[docs]**. The hook payload already
+  carries `last_assistant_message` on `Stop` **[verified]** — that is the 90% case, for free.
+- **Custom hook dialects are not configurable.** A config-defined harness cannot define its own
+  status parsing. That is Rust, not TOML.
+
+---
+
+## Cross-platform risks
+
+Nebula is **macOS/Linux only** (its README badge says so; the code is full of `nix::unistd::setsid`,
+`sh -lic`, `/bin/sh`). There is no Windows prior art in the reference. Every item below is ours.
+
+**1. `Command::new("claude")` does not work on Windows. [verified — this is the big one.]**
+Josh's install is npm-shimmed:
+```
+C:\Program Files\nodejs\claude.cmd          ← the real entry point
+C:\Program Files\nodejs\claude.ps1
+C:\Program Files\nodejs\claude              ← an extensionless sh script; CreateProcess cannot run it
+C:\Users\Josh\AppData\Roaming\nvm\v22.2.0\claude.cmd   ← and nvm has a second copy
+```
+Windows `CreateProcess` only appends `.exe`, so a bare `"claude"` either fails or finds the
+unrunnable extensionless file. **Layer 4 must do its own PATH + `PATHEXT` resolution** and hand
+Layer 1 an absolute path. Two further traps: spawning a `.cmd` routes arguments through cmd.exe's
+parser (the BatBadBut class of quoting bug — Rust's std escapes for this since the CVE-2024-24576
+fix, but *only* if it knows it's a batch file), and nvm means the resolved binary can move between
+node versions, so cache the resolution for minutes, not forever.
+
+**2. Detection cannot use a login shell.** Nebula probes with `$SHELL -l -i -c 'command -v claude'`
+because macOS GUI apps inherit a thin PATH. Windows has no equivalent and the process PATH is
+already right. Use the same PATH+PATHEXT walk as (1) — one code path, `cfg`-free.
+
+**3. Hook execution shell — avoided, not solved.** If we used command hooks, the shell would be
+machine-dependent: **[verified]** on this machine Claude Code ran a hook command under
+`/usr/bin/bash` (Git Bash) — a command containing `C:\Windows\System32\cmd.exe` failed with
+`C:WindowsSystem32cmd.exe: command not found` because bash ate the backslashes. **[docs]** says the
+Windows default is PowerShell when Git Bash is absent, falling back to Git Bash when present. So the
+same JSON produces different behavior on two Windows boxes. HTTP hooks (D1) sidestep this entirely.
+If we are ever forced back to command hooks, use **exec form** (`"args": [...]`, no shell) pointed
+at our own `.exe` — exec form cannot launch `.cmd`/`.bat` **[docs]**, which is fine for a binary we
+ship.
+
+**4. Path handling.** Hook payloads return Windows paths with escaped backslashes
+(`"C:\\Users\\Josh\\…"`) **[verified]** — parse as JSON, never as text. Worktree paths that we
+*generate* should use forward slashes where they cross into a shell or a JSON config (Josh's own
+working hooks use `C:/Users/Josh/...`). `MAX_PATH` is a live risk: `<repo>-worktrees/<long-branch>/`
+plus deep `node_modules` blows 260 chars; prefer short branch-derived dir names and be ready to
+enable long paths.
+
+**5. Claude Code's config dir is not `~/.claude`.** **[verified]** on this machine
+`transcript_path` points at `C:\Users\Josh\.claude-accounts\personal\projects\…` — Josh runs
+per-account config dirs via `CLAUDE_CONFIG_DIR`. Never hardcode `~/.claude`; read the env var, and
+prefer the `transcript_path` the payload hands us over anything we compute.
+
+**6. `git worktree` on Windows — works, but removal doesn't.** Creation is fine and identical.
+Removal is the Windows-specific hazard: **a running process's current directory locks that directory
+on Windows.** If an agent's cwd is inside the worktree, `git worktree remove` fails with a sharing
+violation, and so does `rm -rf`. Antivirus and editors add the same failure non-deterministically.
+Mitigation, all three: kill the session and wait for the PID to exit *before* removing; retry with
+backoff; always finish with `git worktree prune` so a half-removed checkout doesn't leave a stale
+registration. Also: Windows filesystems are case-insensitive, so branches `Feat/X` and `feat/x` map
+to the same directory — sanitize and collision-check branch-derived paths.
+
+**7. CRLF and symlinks in fresh worktrees.** A new worktree inherits `core.autocrlf`; a repo that
+was cloned on Linux and is being worked in on Windows can show an entire tree as modified the moment
+the worktree is cut. Not our bug, but it will look like our bug. `core.symlinks=false` (the Windows
+default without developer mode) means symlinked files in a worktree come out as text stubs.
+
+---
+
+## Recommended cuts
+
+### Never build
+
+1. **PR rows / the GitHub PR browser** (`pull_request.rs`, `pr_cache.rs`, `pr_preview.rs`,
+   `pr_scope.rs` — ~3,200 lines) — a second, worse `gh` client welded to a terminal multiplexer.
+2. **The issues modal** (`issues.rs`, 2,869 lines) — same argument, and issue triage is not a thing
+   you do while watching four agents.
+3. **Cloud sessions, `nebula ssh`, tunnels** (`tunnel.rs`, `browser.rs`, `pty/cloud.rs`) — a whole
+   distributed-systems problem bolted onto a local tool.
+4. **Update checks and self-upgrade** (`upgrade.rs`, the footer `⇡ vX.Y.Z`, `NEBULA_UPDATE_CHECK_SECS`)
+   — we are the only user; `git pull && cargo install --path .`
+5. **Session-title sync** (`session_title.rs`, 501 lines) — nebula reverse-engineers Claude's
+   `custom-title.json` sidecar and races a file watcher against PTY title bytes, all to name a row.
+   `claude -n <name>` sets the name at launch **[verified]**. One argv element replaces the file.
+6. **Auto-title by prompt injection** — nebula injects "[nebula] run `nebula rename <title>`" into
+   the model's context on every `UserPromptSubmit` and adds four `permissions.allow` rules so it
+   won't prompt. It spends the user's tokens and pollutes their transcript to fill in a label. Name
+   the row from the first prompt's first six words locally, for free.
+7. **The `nebula worktree` / `nebula spawn` / `nebula open` agent-facing CLI and its
+   appended-system-prompt guidance** (`sibling.rs`, `open_files.rs`, the `CLAUDE_WORKTREE_GUIDANCE`
+   blocks) — hundreds of words of system prompt on every launch, teaching the agent to drive our
+   tool. Every one of those words is paid for on every request. The human can press a key.
+8. **Worktree create/delete hooks** (`worktree_hooks.rs`) — a user-supplied executable run on
+   worktree create/delete, configured via `git config nebula.worktreeCreateHook`. Real need (dev
+   server ports, docker projects), zero current users, and it's the kind of thing that's easier to
+   add correctly later than to remove.
+9. **Agent presets** (`agent_presets.rs`, `preset_overlays.rs` — ~2,100 lines) — saved
+   kind+model+prefix+postfix launch templates with their own picker, JSON store and forward-compat
+   merge logic. A config default and a text box cover 100% of it.
+10. **`claude --bg` / background-session detection** (`claude_bg.rs`) — nebula probes
+    `<config>/jobs/<short-id>/` and shells out to `claude agents --json` to notice that a session
+    backgrounded itself and must be `claude attach`ed instead of `--resume`d. Don't run background
+    sessions inside a supervisor whose whole job is to be the supervisor.
+11. **Cursor / Pi / Muse harness rows, and the Pi TypeScript extension**
+    (`nebula_pi_extension.ts`, `cursor_catalogue.rs`, `claude_catalogue.rs`) — three more hook
+    dialects, three more model catalogues, three more sets of CLI quirks. See Q1.
+12. **Model/effort catalogues scraped from `--list-models` and `availableModels`** — a free text
+    field does not go stale.
+13. **The prompt-history panel** (`prompt_history.rs`) — "what was this session last asked to do"
+    is answered by the row's name plus `last_assistant_message`, both of which we get free.
+14. **The in-TUI markdown renderer, syntax highlighter, diff tree and file tabs**
+    (`markdown.rs`, `syntax.rs`, `diff_tree.rs`, `file_tabs.rs`, `git_diff.rs`, `tree_browser.rs` —
+    ~4,500 lines) — Layer 3's problem, but flagging it here because it is where nebula's line count
+    actually went. Josh has an editor.
+
+### Maybe later
+
+- **Prompt queue / next-turn box** — genuinely good, but only once `Done` is trustworthy (M4.5).
+- **Agent-initiated worktree creation** — "do this in a worktree" as a tool the agent can call.
+  Nice once the human-driven path is solid; it's #7 above done in five words instead of a paragraph.
+- **Subagent-aware status** — required if Josh uses the Task tool heavily (he does). Deliberately
+  deferred to M4.5, not cut.
+- **Harness config file (M4.6)** — gated on Q1.
+- **Resume-after-daemon-restart** — reconnect to a `Disconnected` session. Needs Layer 2 to decide
+  whether PTYs survive daemon restarts at all; don't design it from here.
+
+---
+
+## Open questions for Josh
+
+**Q1 — Which harnesses beyond Claude Code actually matter?** *(Biggest single lever.)*
+If the answer is "only Claude Code", D5 collapses: no `HarnessDef` table, no config merging, no
+`StatusDialect` enum, no M4.6 — roughly a week saved and a lot of indirection never written. If the
+answer includes Codex, the table stays and Codex needs its own hook dialect (~3 days). "Maybe
+someday" should be treated as "only Claude Code"; the table is easy to add later and the seam above
+is designed so that's true.
+
+**Q2 — Do you want to see permission prompts, or skip them?**
+If sessions launch with `--permission-mode bypassPermissions`, `Waiting` almost never happens and
+the red dot loses most of its value — the product becomes "yellow vs green". If you want the red
+dot to be the point, sessions must run with prompts on, which means M4.5's late-notification grace
+matters a lot more. This changes what M4.2 is even demonstrating.
+
+**Q3 — Worktree-per-task, or several sessions in one checkout?**
+M4.3 is 3 days and drags in every Windows filesystem risk in this document. If most of your work is
+actually "three agents in the same repo", worktrees become an optional mode and M4.3 drops behind
+M4.4/M4.5.
+
+**Q4 — Should the tool adopt sessions it didn't launch?**
+Everything above assumes we launch the agent, so we mint the session id and own the hook channel.
+Adopting a `claude` you started in Windows Terminal means discovering its id, and getting hooks into
+it means writing to your `settings.json` — which reintroduces every clobber problem D4 deletes. My
+strong recommendation is **no**: if it's not ours, it doesn't get a dot. Confirm.
+
+**Q5 — Interactive PTY only, or also headless?**
+`claude -p --output-format stream-json --include-hook-events` gives a fully structured event stream
+with no PTY, no emulator, no scraping — a much simpler product for "fire off a task and tell me when
+it's done", but no live screen to look at or type into. If you want a "background task" mode
+eventually, say so now; it changes whether Layer 1 is on the critical path for every feature.
+
+**Q6 — `background_tasks` spike: worth half a day before M4.2?**
+Per D2, the answer decides whether subagent gating is ten lines or four hundred. I'd do it first.

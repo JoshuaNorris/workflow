@@ -1,0 +1,892 @@
+# Layer 3 — Terminal UI
+
+## What this layer is responsible for
+
+Everything the user sees and types: the ratatui application shell, the project → worktree →
+session tree with its rolled-up status dots, the embedded pane that renders an agent's live
+screen, key routing between the tree / overlays / attached pane, scrollback and mouse, and the
+colour palette. It owns no PTY, no protocol, no persistence and no agent-specific behaviour — it
+consumes a screen model from Layer 1 and session state from Layer 2, and gives Layer 4 a narrow
+way to contribute status and badges.
+
+All library facts below were verified against crates.io, docs.rs and raw GitHub sources on
+2026-09-21, and against nebula's own resolved `Cargo.lock`. Where something is unverified or
+contested I say so.
+
+---
+
+## Key decisions
+
+### D1 — TUI framework: `ratatui` 0.30, `crossterm` backend, with a named exit to `termina`
+
+**Verified state of the world:**
+
+| Crate | Version | Released | Notes |
+|---|---|---|---|
+| `ratatui` | **0.30.2** | 2026-06-19 | MSRV **1.88**. Split into `ratatui-core` / `-widgets` / `-crossterm` in 0.30; `ratatui` is now a facade. Crossterm is still the default backend and still re-exported. |
+| `crossterm` | **0.29.0** | 2025-04-05 | ~18 months old. 170 open issues. A breaking 0.30 is staged on master (edition 2024, MSRV 1.85) but **not cut**. |
+| `termina` | **0.4.0** | 2026-08-31 | helix-editor org. `ratatui-termina` 0.1.0 is a first-class 0.30 backend. |
+
+**Options.** (a) ratatui + crossterm. (b) ratatui + `termina`. (c) ratatui + termion — unix only,
+`ratatui-termion` is literally `cfg(not(windows))`-gated, disqualified. (d) `cursive` — retained
+tree, heavier, weaker Windows story.
+
+**RECOMMENDATION: ratatui 0.30 + crossterm 0.29 to start, behind a thin backend adapter, with an
+explicit re-evaluation of `termina` at M3.4.**
+
+Crossterm is the mature, default, well-trodden path and it is what nebula ships. But it has one
+structural limitation on Windows that we will hit, and it is worth understanding *now* rather
+than discovering it in month two:
+
+> **crossterm never parses ANSI input on Windows.** `src/event/read.rs` unconditionally selects
+> `WindowsEventSource`, which reads `INPUT_RECORD`s through the console API. It never enables
+> `ENABLE_VIRTUAL_TERMINAL_INPUT`.
+
+Three consequences follow, all verified in crossterm 0.29's source:
+
+1. **No kitty keyboard protocol, ever.** `PushKeyboardEnhancementFlags` has
+   `is_ansi_code_supported() -> false` on Windows and a winapi path that returns
+   `ErrorKind::Unsupported`. `supports_keyboard_enhancement()` is hard-coded `Ok(false)` on
+   Windows. (Open as crossterm #1022.) Note this is now a *crossterm* limitation, not a terminal
+   one — Windows Terminal shipped KKP in Preview 1.25.622.0 on 2026-03-05.
+2. **No bracketed paste.** `EnableBracketedPaste` emits `CSI ?2004h` but the input side never
+   parses `ESC[200~`, so **`Event::Paste` is never produced on Windows**. Worse, crossterm #962
+   reports that enabling it on Windows actively corrupts pasted newlines into Ctrl+Enter. See X4
+   — this matters, because pasting a prompt into an agent is a core gesture of this product.
+3. **No AltGr handling** distinct from Ctrl+Alt.
+
+`termina` fixes all three by speaking VT on Windows through ConPTY (Windows 10.0.17763+). Its own
+feature table claims KKP, bracketed paste and AltGr in VT mode, none in legacy mode. It is young
+(0.4.0; the ratatui backend is 0.1.0) and the ecosystem around it is thin, so it is not the
+starting choice — but it is the named escape hatch, and bracketed paste is the thing most likely
+to force the switch.
+
+**Practical setup:**
+- `ratatui = { version = "0.30", features = ["crossterm_0_29"] }`, and take crossterm via
+  ratatui's pinned backend feature rather than declaring it independently — two crossterm versions
+  in one graph is a silent, miserable bug class (raw mode toggled on one, events read from the
+  other). Nebula does exactly this.
+- Use ratatui 0.30's `ratatui::init()` / `ratatui::restore()` / `DefaultTerminal` for M3.0; drop to
+  manual setup only when we need the extra modes.
+- Keep every crossterm type behind `input/chord.rs` and `main.rs`. Nothing under `view/`,
+  `model/` or `update/` should name `crossterm` at all. That is what makes a termina evaluation a
+  two-day spike instead of a rewrite.
+- MSRV 1.88, and note ratatui 0.30's `Backend` gained an associated `Error` type — every terminal
+  method now returns `B::Error`, not `io::Error`.
+
+**Floor we declare: Windows 10 1809 (build 17763) or later**, because that is where the console
+gained reliable VT processing and it is also termina's floor. Windows Terminal is the primary
+target (1.24.11911.0 is installed on this machine and is the OS default terminal); conhost is
+degraded-but-working (X8).
+
+**Cost of being wrong:** low if the adapter rule is kept, high if it is not. Enforce it in the CI
+check: grep for `crossterm` outside the two allowed files.
+
+---
+
+### D2 — App architecture: how we avoid a 6,000-line `ui.rs`
+
+Nebula's numbers are the evidence: `ui.rs` is 8,085 lines, `app.rs` 5,277, `event_loop.rs` 35,398
+(806 production + ~34,600 inline tests). This did not happen through carelessness. It happened
+through four specific choices, each individually reasonable and collectively fatal.
+
+**Options.** (a) Nebula's shape — one `App` god-struct, free functions
+`draw_x(f, app: &mut App, area)`, one `Overlay` enum matched in a mega-`fn draw_overlay`, tests
+inline. (b) Full Elm/TEA framework — `Model`/`Msg`/`update`/`view`, a `Cmd` executor,
+subscriptions, nested components with message mapping. (c) Retained widget tree.
+
+**RECOMMENDATION: (b) stripped down — Model / Msg / `update` / `view` with a plain `Vec<Effect>`,
+no framework — plus four hard structural rules that are the actual load-bearing part.**
+
+The Elm shape alone does not prevent a god file. These do:
+
+**Rule 1 — `view` takes `&Model`, never `&mut`.** This is the single most important line in this
+document. Nebula's signature is `pub fn draw(f: &mut Frame, app: &mut App)`, and *that* is why
+`ui.rs` is 8,000 lines: the draw is also where hit regions get registered, panel widths get
+normalised, scroll offsets get clamped, the host cursor position gets written back, and each
+overlay's last-drawn rect gets stored. Once drawing may mutate, drawing absorbs logic.
+
+Our `view` returns a **`LayoutReport`** — measured rects (the pane rect above all), hit regions,
+desired cursor position — which the loop applies *after* the frame. This is not ceremony; it is
+also the correct ordering for the pane, because you cannot know the pane's size until the frame is
+laid out, and you must not resize a PTY mid-draw. Nebula reaches the same place the hard way: it
+calls `sync_pty_size(&mut app, &mut out)` immediately after `draw_frame`, reading a rect the draw
+stashed on `App`.
+
+```rust
+fn view(f: &mut Frame, m: &Model, out: &mut LayoutReport);
+fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>);
+```
+
+**Rule 2 — every overlay is a trait object in its own file.** Nebula has two parallel 17-arm
+matches over `Overlay` (`ui::draw_overlay`, 1,870 lines; `overlay_close::overlay_area`), both of
+which must be edited for every new modal. Instead:
+
+```rust
+trait Overlay {
+    fn title(&self) -> &str;
+    fn on_key(&mut self, k: KeyChord, cx: &mut Cx) -> OverlayOutcome; // Consumed | Close | Pass
+    fn draw(&mut self, f: &mut Frame, area: Rect, th: &Theme);
+    fn size_hint(&self, screen: Rect) -> Rect;
+}
+```
+The stack is `Vec<Box<dyn Overlay>>`. Esc / click-outside / the hardwired close live once, in the
+router. Adding a modal touches one new file plus one constructor call.
+
+**Rule 3 — no `.rs` file over 500 non-test lines, enforced in CI.** A ten-line script. Mechanical,
+unarguable, and the only thing that actually works. At 500 lines the right split is obvious; at
+3,000 it never is.
+
+**Rule 4 — tests live in `tests/`, not `#[cfg(test)]` beside the loop.** 34,600 inline test lines
+is what turns an 806-line module into a 35,398-line file nobody will open again. Keep tiny unit
+tests inline (a pure function, a rank table); anything that drives the app through a `TestBackend`
+goes in `tests/`.
+
+Module layout that falls out:
+
+```
+src/
+  main.rs            entry, terminal setup/teardown, panic hook   [crossterm allowed]
+  loop.rs            tokio::select!, Msg production, Effect drain          (~250)
+  model/  mod.rs     the Model struct — data, almost no methods
+          tree.rs    row flattening, selection, collapse, rollup           (~300)
+          pane.rs    attached-pane state: scroll, lock, seq
+  update/ mod.rs     Msg -> mutation + Effect  (dispatch only)
+          tree.rs  pane.rs  overlay.rs
+  input/  chord.rs   KeyEvent -> KeyChord normalisation            [crossterm allowed]
+          keymap.rs  the action table
+          route.rs   the routing chain
+          paste.rs   the Windows paste coalescer (X4)
+  view/   mod.rs     top-level layout ONLY                                 (~120)
+          tree.rs  pane.rs  footer.rs  overlay/{help,jump,confirm}.rs
+  term/   screen.rs  the Layer-1 ScreenView seam
+          widget.rs  ScreenView -> ratatui cells                           (~180)
+  theme/  mod.rs  palette.rs  caps.rs
+```
+
+**Redraw model: immediate-mode, dirty flag, token-bucket frame pacing.** ratatui is immediate-mode
+by construction — do not fight it, do not build a retained tree or a diffing layer (ratatui already
+diffs against the previous `Buffer`). Do steal nebula's `pacing.rs` idea (≈80 lines): a flat 60fps
+cap makes a keypress feel ~20ms slower than it is, because the key's frame and the PTY's echo two
+milliseconds later land in the same 16ms shadow. A token bucket — 3 frames may follow each other
+2ms apart, one token back every 16ms — gives back-to-back frames on an idle app and exactly 60fps
+under a streaming PTY. Genuinely good, and cheap.
+
+**Cost of being wrong:** moderate. Rule 1 is the expensive retrofit — if we ship `draw(&mut Model)`
+and later want it back, every view function must be untangled. Rules 2–4 can be adopted any time.
+So: adopt Rule 1 at M3.1, before there is anything to untangle.
+
+---
+
+### D3 — The embedded agent pane: `tui-term` vs our own widget
+
+**Verified state of `tui-term` — and two things I had wrong in my first pass, now corrected:**
+
+0.3.4, released 2026-04-07; last commit 2026-09-01; 2 open issues; MSRV 1.88. It is **actively
+maintained and does not lag ratatui** — it went 0.2.0 → 0.3.0 within ten days of ratatui 0.30.0,
+and it depends on the *split* crates (`ratatui-core` 0.1.1, `ratatui-widgets` 0.3.1) so it composes
+with ratatui 0.30.x without a facade clash. It is small: **1,574 lines across 5 files**.
+
+More importantly: **it is not hard-wired to vt100.** `PseudoTerminal<'a, S>` is generic, and
+`widget.rs` exposes a **public, unsealed, third-party-implementable trait**:
+
+```rust
+pub trait Screen {
+    type C: Cell;
+    fn cell(&self, row: u16, col: u16) -> Option<&Self::C>;  // VISIBLE coordinates
+    fn hide_cursor(&self) -> bool;
+    fn cursor_position(&self) -> (u16, u16);
+    fn cursor_shape(&self) -> CursorShape { CursorShape::Default }
+}
+pub trait Cell {
+    fn has_contents(&self) -> bool;
+    fn apply(&self, cell: &mut ratatui_core::buffer::Cell);
+}
+```
+`vt100_imp.rs` is a ~40-line adapter with no privileged access, gated behind a default-on feature;
+`--no-default-features` gives the widget with zero vt100 in the graph. So "it would force vt100 on
+Layer 1" — the argument I reached for first — is **false**, and I am striking it.
+
+**RECOMMENDATION: still write our own (~180 lines), but now for different and narrower reasons.**
+
+Three specific conflicts between tui-term's trait shape and decisions made elsewhere in this
+document. Each is individually small; together they mean we would be writing an adapter to a
+widget in order to avoid writing a widget:
+
+1. **No width or continuation API — and that breaks D3's authoritative-width rule.** `Screen`/`Cell`
+   have no width concept at all; a backend cannot say "this is a continuation cell". tui-term works
+   by leaving the continuation cell blank and relying on **ratatui's `Buffer::diff` re-measuring the
+   symbol string with `unicode-width`** to skip it. That is precisely the re-measurement we must not
+   do (see X7: ratatui always uses `width()`, ambiguous = 1, and Windows Terminal 1.25 can now be
+   configured to render ambiguous characters wide with no way for us to detect it). With our own
+   widget we can set `CellDiffOption::ForcedWidth` from the emulator's own per-cell width. With
+   tui-term we cannot.
+2. **Visible coordinates only, with the scroll offset baked into the screen.** The trait's contract
+   is "row 0 is the topmost *visible* row", and the vt100 adapter shifts `cursor_position()` down by
+   `screen.scrollback()`. That is option (a) in D6 — the option I am recommending against, because
+   it puts the view's scroll position inside the emulator and makes paged scrollback awkward. Our
+   `ScreenView` addresses rows in absolute history coordinates.
+3. **`cell()` returns `Option<&Self::C>` — a borrow.** Layer 1 must therefore materialise cells as a
+   concrete stored type that outlives the call: no computed rows, no compressed storage, no lazy
+   paging out of a ring. A rendering crate should not constrain the emulator's storage layout.
+   Row-wise access returning a by-value `CellRef` leaves Layer 1 free.
+
+Two lesser points: the cursor is **drawn into the buffer** rather than placed as the real terminal
+cursor (nebula bypasses this too, computing `pty_cursor_cell` itself so the host cursor anchors IME
+composition), and selection / link overlays still have to be painted into `buf` afterwards — nebula
+does exactly that after `render_widget(PseudoTerminal)`, which is a reliable sign the widget
+boundary is in the wrong place for our use.
+
+**What to copy from tui-term rather than invent:** the `Cell::apply(&mut ratatui::buffer::Cell)`
+shape (let the cell write itself, so the widget imposes no colour/attribute model), the
+`CursorShape` enum mapping DECSCUSR, and the overlay-style trick for a cursor sitting on existing
+text (restyle with `REVERSED`, preserve the character underneath).
+
+**Do this:** define `ScreenView` in Layer 3 (see Seams), write `ScreenWidget<'a, S: ScreenView>`,
+and **build it first against a vt100 adapter** so M3.3 can land before Layer 1 exists — vt100 as
+scaffolding behind a trait we own, deleted when Layer 1 arrives.
+
+**Also worth knowing about vt100 as scaffolding:** nebula had to **vendor a patched fork**
+(`vendor/vt100`) because upstream discards rows scrolled out of a top-anchored DECSTBM region on
+the primary screen — without the patch, Codex's ratatui inline viewport left the scrollback empty
+and wheel-up over a Codex agent did nothing. If we lean on vt100 for M3.3 we may hit the same
+thing; it is also a requirement to pass to the Layer 1 owner (see Seams).
+
+**Cost of being wrong:** genuinely low, and lower than I first thought — `tui-term` is a real
+fallback, not a dead end. If our widget disappoints, implementing its `Screen`/`Cell` for our
+screen type is a day's work plus a coordinate-mapping wrapper, and we would accept ratatui's width
+re-measurement as the price.
+
+**Wide / CJK characters.** The hard rule: **the emulator's per-cell width is authoritative — not
+`unicode-width`, and not ours.** The child sized its output to what *the emulator* told it the grid
+was; if we re-measure and disagree, the pane shears. Concretely:
+
+- `ScreenView` exposes `width: u8` per cell (1, 2, or 0 for a continuation cell).
+- ratatui 0.30 gives us the hook for this: a `CellWidth` trait plus `CellDiffOption::ForcedWidth`,
+  which overrides the computed width on a `Cell`. Use it — do not let ratatui re-measure pane
+  content with `UnicodeWidthStr::width`.
+- The glyph goes in the first cell, an **empty string** in the continuation cell (ratatui's
+  convention — a space would paint a cell of background where the glyph should show through).
+- A double-width glyph whose second half falls outside the rect becomes a space.
+
+For our own chrome (tree rows, badges, footer) we measure with `unicode-width` like everyone else
+and stay inside a small vetted glyph set — see X7.
+
+**Resize propagation.** One direction, driven by measurement, every frame:
+
+```
+view()  →  LayoutReport.pane_rect  →  loop: if rect != pane.size {
+             pane.resize(cols, rows)                                // local screen model, now
+             effects.push(Effect::Resize { session, cols, rows });  // → Layer 2 → PTY, debounced
+           }
+```
+Never compute the pane size ahead of the draw — layout constraints, a collapsed sidebar and a
+border all move it. **Debounce the outbound `Resize` by ~100ms on Windows**: ConPTY resize reflows
+the buffer, can drop content, and costs real work, and a window drag emits a resize per frame.
+Nebula does not debounce because unix PTY resize is cheap; this is a Windows-specific addition.
+
+**Cost of being wrong:** low, given the trait.
+
+---
+
+### D4 — Tree model: one indented tree, ids not indices, rollup by rank
+
+**Options.** (a) One indented tree, one cursor. (b) Nebula's actual shape: **Miller columns** —
+`Projects | Worktrees | Sessions` side by side, each with its own cursor and scroll, plus a
+workspaces bar above. (c) Tree plus a detail pane.
+
+Worth naming a discrepancy: the brief describes nebula as "a tree of PROJECT → WORKTREE → SESSION
+rows on the left". Nebula's `ui::draw` actually lays out
+`draw_projects | draw_worktrees | draw_sessions | draw_terminal` as four columns. These are
+different UIs with different costs.
+
+**RECOMMENDATION: (a), a single indented tree.** One cursor instead of three — nebula needs a
+`Focus` enum, a `focus_walk` module, double-tap-to-cross-panels rules and a `settle_focus` pass
+purely to manage three cursors. It reads better at narrow widths, which matters more on Windows
+where the terminal is often a VS Code panel. And the rollup dot is legible precisely because the
+parent sits directly above its children; in Miller columns the rollup is the only thing connecting
+two columns, so it has to work harder.
+
+**Model.**
+
+```rust
+struct Row { id: NodeId, depth: u8, kind: NodeKind, label: String, status: Option<StatusId>, … }
+
+// on the Model:
+collapsed: HashSet<NodeId>,
+selected:  NodeId,   // an ID, never an index
+scroll:    usize,    // first visible row
+```
+Rebuild `Vec<Row>` whenever the snapshot or `collapsed` changes — at hundreds of rows this is free
+and it removes a whole class of stale-index bugs. **Store the selection as a `NodeId` and resolve to
+an index at draw time**; a delta removing a row above the cursor must not silently move it. Nebula
+arrives here too (`RowKey`), after starting with indices.
+
+**Status rollup.** A parent shows `max_by_key(rank)` over its descendants. Nebula's rank order is
+right and worth copying:
+
+```
+NeedsFeedback 4  >  Running 3  >  Finished 2  >  Terminated|Disconnected 1  >  Fresh 0
+```
+Because it answers "what most wants me?" rather than "what changed most recently?". One refinement
+of nebula's worth keeping: *unread* Finished is a distinct colour from *read* Finished — the point
+of a done dot is that it wants a human, and green is the colour a terminal teaches you to skip.
+**The rank table is not ours to own** — it is Layer 4's status vocabulary (see Seams); Layer 3
+holds `rank: u8` as data.
+
+**Do NOT** roll up into an animated shimmer. Nebula runs a `SWEEP_FRAME` timer repainting running
+rows continuously so their names can gradient-sweep. It costs a `tokio::select!` arm, a repaint on
+an otherwise idle app, and a correctness edge case (the tick after the last sweep must still fire
+or a row is stranded mid-gradient). Decoration.
+
+**Cost of being wrong:** moderate. The tree widget is ~300 lines; switching to Miller columns later
+means rewriting it and the focus model. Ask Josh (Q1) before M3.1.
+
+---
+
+### D5 — Input: normalise at the boundary, route through one chain, one unbindable hatch
+
+**RECOMMENDATION: a three-stage pipeline.**
+
+**Stage 1 — normalise.** `KeyEvent -> KeyChord` in one function, before anything else looks at it.
+Terminals disagree about how a key arrives, and this is where the disagreement dies: `Shift+j` may
+be `Char('J')` with or without the SHIFT bit; `BackTab` is really `Shift+Tab`; `Ctrl+]` is spelled
+`Ctrl+5` in legacy encoding; raw-mode Enter may be `\r`. Nebula's `keymap::KeyChord::from_event` is
+exactly this and it is the best idea in its input layer.
+
+**This is also where `KeyEventKind` is handled — see X1.** Filter to `Press` only, using
+crossterm 0.29's `Event::is_key_press()` helper. On Windows, `KeyEventKind::Repeat` is never
+emitted — auto-repeat arrives as repeated `Press` records — so `== Press` is both correct and
+simpler than `!= Release`.
+
+**Stage 2 — route.** One ordered chain, evaluated top-down. Nebula's order is right:
+
+```
+1. hardwired unlock        (Ctrl+Q — never rebindable; closes anything, from any depth)
+2. overlay stack top       -> Consumed | Close | Pass
+3. attached pane, if LOCKED -> encode to bytes, Effect::Input
+4. keymap lookup (scope = Tree) -> Action
+5. unhandled               (record for a "that key does nothing" hint; never beep)
+```
+The hardwired hatch matters more than it sounds. Without exactly one key that always returns you to
+the tree, a locked pane or a half-typed field traps the user with no way back, and they will find
+it on day one. `Ctrl+Q` is a plain control byte (0x11) that every emulator delivers — conhost
+included — with no protocol extensions.
+
+**Stage 3 — actions, not keycodes.** `update` sees `Msg::Action(Action::MoveDown)`, never
+`KeyCode::Char('j')`. This is what makes the help screen generable and rebinding possible later
+without touching `update`.
+
+**Pane lock model.** The pane either has the keyboard or it does not, and it is visible which.
+Enter / Tab-into-pane locks (footer shows `INPUT`); the hatch unlocks. The alternative — the pane
+is always live when focused — leaves no bare keys for the UI at all. See Q5; this decision shapes
+the entire keymap.
+
+**Key → bytes.** Nebula's `keys.rs` (401 lines) encodes `KeyEvent` into xterm-legacy or kitty CSI-u
+depending on what the *child* has negotiated. **Seam call: put this in Layer 1**, next to the
+emulator, as `encode_key(chord, child_flags) -> Option<Vec<u8>>` — it is the inverse of parsing.
+Layer 3 should not know what CSI-u is. Flag to the Layer-1 owner.
+
+**Cost of being wrong:** low for stages 1 and 3. The routing chain is where subtle bugs live (a key
+consumed twice). Write it as one function with early returns and a test per stage.
+
+---
+
+### D6 — Scrollback: the offset lives in Layer 3, the history lives in Layer 1
+
+**Options.** (a) Push the offset into the emulator (`screen.set_scrollback(n)`, then read the
+screen — nebula's choice via vt100). (b) Keep the offset in pane state and ask the screen for rows
+in absolute history coordinates.
+
+**RECOMMENDATION: (b).** It keeps the emulator stateless with respect to the view, which matters
+once two things are true: a session may be rendered in more than one place, and scrollback may
+later be *paged* from Layer 2 rather than held whole. Nebula hits exactly this — attaching to a
+cached session may have dropped its history, so scrolling up fires a `rehydrate_history` round trip
+to the daemon and then lands the scroll on a `pending_scroll` it stashed for the purpose. With (b),
+"give me rows 4000..4030" is a question the pane asks and Layer 1 answers however it likes.
+
+**Coordinates: absolute line numbers over the whole history, `u64`, monotonically increasing.**
+Never row-indices-from-top-of-screen — those shift on every line of output, and any selection or
+scroll anchored to them must be rebased (nebula does rebase, and the rebase arithmetic is a bug
+farm).
+
+**The wheel over the pane is three-way, and getting it wrong is very visible.** Nebula's logic here
+is correct and hard-won:
+
+| child state | wheel does |
+|---|---|
+| child requested mouse reporting (Claude's alt-screen UI, `vim mouse=a`, htop) | **forward a mouse report** to the child |
+| alt-screen, no mouse reporting (plain vim, less) | **synthesise arrow keys**, one per line |
+| primary screen, no mouse | **scroll our own scrollback**; the child sees nothing |
+
+Case 1 is the one that bites: synthesised arrows land in Claude Code's input box and cycle its
+prompt history. **Typing exits scroll mode** (tmux behaviour) — jump to the live tail on the first
+keystroke.
+
+**Cost of being wrong:** low-to-moderate. (b) vs (a) is a trait signature, so settle it up front;
+the wheel policy can be fixed any time.
+
+---
+
+### D7 — Theme: semantic roles, indexed colours, explicit light/dark
+
+**RECOMMENDATION: a `Theme` struct of semantic roles** (`accent`, `text`, `muted`, `dim`, `ok`,
+`done`, `warn`, `err`, `sel_bg`, `edge`, …), never a colour at a call site. Nebula's `theme.rs` is
+good and small (382 lines for ten presets) — copy the shape, not the ten presets.
+
+Two commitments beyond nebula:
+
+**Build the palette from 256-indexed colours; use truecolor only for optional tints.** Nebula does
+this deliberately ("presets stick to ANSI-16 and 256-color indexed values so they render
+everywhere") with exactly one truecolor exception, a ~10% accent tint the 256 palette cannot
+express. That is the right ratio: a truecolor misdetection then costs one subtle background wash,
+not a broken UI.
+
+**Ship a light palette from day one.** Nebula has none — all ten presets assume a dark terminal, and
+`dim: DarkGray` on a white background is unreadable. Config is `theme = "dark" | "light" | "auto"`.
+Unlike my first draft, `auto` is *not* hopeless on Windows — see X10.
+
+**Cost of being wrong:** very low. It is a struct of colours.
+
+---
+
+## Milestones
+
+**M3.0 — Toolchain, and something on screen.** *(half a day; no dependencies)*
+Rust is **not currently installed on this machine** — `cargo` is not on PATH and there is no
+`~/.cargo`. So: rustup with the **MSVC** toolchain (needs the VS Build Tools C++ workload; a missing
+linker is the classic Windows first-hour blocker — the `gnu` toolchain is the fallback). ratatui
+0.30 needs **Rust 1.88+**. Then an app using `ratatui::init()` / `restore()` that draws a bordered
+box with the terminal size and a running clock, quits on `q`, and **restores the terminal on panic**
+(install the hook before anything else — a panic that leaves raw mode on makes the shell unusable,
+and you will hit it repeatedly). Verify in Windows Terminal *and* the VS Code terminal.
+**Works:** you can see it, and resizing redraws correctly.
+
+**M3.1 — The tree, static and navigable.** *(2 days; depends: M3.0)*
+A hardcoded three-level tree drawn as indented rows with status dots. `j/k` and arrows move the
+selection, `h/l` / Enter collapse and expand, the list scrolls when it outgrows the pane, parents
+show a rolled-up dot by rank. Model/view split (Rule 1) from the first commit.
+**Works:** *"a ratatui app in Windows Terminal draws a three-level tree, moves selection with j/k,
+collapses with h, and the project dot turns red when a session under it needs feedback."* The
+signature idea, visible on day two.
+
+**M3.2 — App skeleton: loop, actions, effects, tests.** *(2 days; depends: M3.1)*
+Refactor M3.1 into the real shape: `tokio::select!` loop producing `Msg`, `update -> Vec<Effect>`,
+`KeyChord` normalisation, the action table, the routing chain, the frame pacer. Headless harness
+(`TestBackend` + `feed(&[keys]) -> buffer_text`), the 500-line CI check, and the
+"no `crossterm` outside two files" check. **Works:** nothing new is visible — but `cargo test`
+drives the whole UI headlessly, which is what makes every later milestone cheap.
+
+**M3.3 — The embedded pane widget.** *(2 days; depends: M3.2; Layer 1's screen-model *shape* agreed,
+not necessarily built)*
+Define `ScreenView`. Write `ScreenWidget`. Prove it against a **local** PTY (`portable-pty` + vt100
+as temporary scaffolding behind the trait) so you can watch `pwsh` run in the pane. Cursor
+placement, wide-character handling via `ForcedWidth`, resize-from-measured-rect with the ConPTY
+debounce. **Works:** *"a shell runs in the right-hand pane, the tree still navigates on the left,
+and dragging the window edge resizes the shell correctly."*
+
+**M3.4 — Input routing, the pane lock, and the Windows paste problem.** *(2 days; depends: M3.3)*
+The full routing chain, the lock/unlock model with its footer indicator, the hardwired hatch,
+`is_key_press()` filtering with a regression test. Then the Windows paste work (X4): the coalescer,
+and a timeboxed spike on `termina` to see whether it gives us real bracketed paste instead.
+**Works:** *"Enter locks the pane, you type into the shell, pasting a five-line prompt into an agent
+arrives as one paste, and Ctrl+Q always gets you back to the tree — in Windows Terminal, VS Code's
+terminal and conhost."*
+**Decision gate:** crossterm or termina, decided here on evidence.
+
+**M3.5 — Wire to Layer 2.** *(2 days; depends: M3.4; Layer 2's snapshot + subscribe + attach
+milestone; Layer 1's screen model)*
+The tree comes from the protocol snapshot and updates on deltas. The pane renders a real daemon
+session. Resize propagates all the way down. Connection-lost and reconnecting are visible states
+rather than a frozen screen. **Works:** the actual product, thin.
+
+**M3.6 — Scrollback, viewport, mouse.** *(1–2 days; depends: M3.5 + Layer 1's scrollback seam)*
+Absolute-coordinate scrolling, the three-way wheel policy, PageUp/Down, a scroll indicator,
+exit-scroll-on-type, wheel over the tree, click-to-select. **Works:** you can scroll back through an
+agent's output with the wheel and it does the right thing under vim, under Claude Code and under a
+plain shell.
+
+**M3.7 — Overlays: the frame, plus help and jump.** *(1–2 days; depends: M3.2; can run parallel to
+M3.5)*
+The `Overlay` trait, the stack, Esc / click-outside / hardwired-close in one place. Two real
+overlays: **Help**, generated from the action table so it cannot drift; and **Jump**, a fuzzy filter
+over all sessions that moves the cursor. Jump is the one nebula overlay that is core rather than
+accretion — past ~20 sessions the tree stops being navigable by arrow keys.
+**Works:** `?` shows accurate keys, `/` jumps to any session by typing part of its name.
+
+**M3.8 — Theme and terminal capability.** *(half a day; depends: M3.2)*
+Role-based `Theme`, dark and light palettes, `theme = dark|light|auto`, truecolor/256 detection with
+a config override, the ASCII glyph fallback for conhost. **Works:** readable on a white Windows
+Terminal profile and in conhost with a raster font. Pull this earlier if colours look wrong during
+M3.1–M3.3.
+
+**M3.9 — The Layer 4 seam.** *(1 day; depends: M3.5 + Layer 4's harness trait)*
+Status kinds become harness-supplied data (id, label, rank, role, glyph) instead of a Layer-3 enum.
+Session rows carry harness-supplied badges. **Works:** a new agent type contributes its own status
+vocabulary without editing any file under `view/`.
+
+**M3.10 — Hardening.** *(ongoing)*
+Resize under load, very narrow terminals, terminal-reset recovery, the panic path, long Windows
+paths in the tree, a 200-row tree, a pane streaming 10MB.
+
+---
+
+## Seams
+
+### Consumed from Layer 1 — the screen model
+
+```rust
+pub trait ScreenView {
+    fn grid_size(&self) -> (u16, u16);              // cols, rows of the live grid
+    fn history_len(&self) -> u64;                   // total lines ever, for scroll bounds
+    fn cursor(&self) -> Option<(u16, u16)>;         // grid coords; None when hidden
+    fn row(&self, line: u64) -> Option<RowRef<'_>>; // ABSOLUTE history coordinate
+    fn alt_screen(&self) -> bool;
+    fn mouse_mode(&self) -> MouseMode;              // None | X10 | Normal | Button | Any (+ SGR)
+    fn resize(&mut self, cols: u16, rows: u16);
+}
+
+pub struct CellRef<'a> {
+    pub text:  &'a str,   // one grapheme cluster, possibly multi-codepoint
+    pub fg: Color, pub bg: Color,
+    pub attrs: Attrs,     // bold/dim/italic/underline/reverse/strike/blink
+    pub width: u8,        // 1, 2, or 0 for a continuation cell — AUTHORITATIVE
+}
+```
+Row-wise (`row()` returning a slice-like `RowRef`) rather than `cell(x, y)`: the widget walks rows,
+and a virtual call per cell over 80×40 every frame is measurable.
+
+**Layer 1 owns:** byte parsing, line wrapping, scrollback storage and eviction, the authoritative
+per-cell width, the child's negotiated keyboard flags, key→byte encoding (recommended, D5), and
+what the child has asked for in mouse mode.
+
+**Deliberately NOT in this seam:** Layer 1 never sees a `Rect`, a `Theme`, a `ratatui::Color`, or a
+scroll offset. Layer 3 never holds a parser, never sees a byte, and mutates the screen only through
+`resize`. No callback from Layer 1 into the UI — if the emulator must surface something (an OSC 52
+clipboard write, a title change), it parks it and Layer 3 drains it on the next tick.
+
+**Two things to pass to the Layer 1 owner**, both learned from nebula:
+- **The DECSTBM scrollback gap.** Upstream `vt100` discards rows scrolled out of a top-anchored
+  DECSTBM region on the primary screen. Nebula had to vendor a patched fork because of it — without
+  the patch, Codex's ratatui inline viewport left the scrollback empty and wheel-up over a Codex
+  agent did nothing. Any emulator we write must put those rows in scrollback.
+- **Parsing is the hot path.** Nebula sets `opt-level = 3` for dependencies in *dev* builds
+  specifically because a 1MB scrollback replay parses in 50–140ms unoptimised versus under 15ms
+  optimised, and every session switch paid it. Budget accordingly.
+
+### Consumed from Layer 2 — session state over the protocol
+
+```rust
+enum ServerMsg {
+    Snapshot { projects: Vec<Project>, worktrees: Vec<Worktree>, sessions: Vec<Session> },
+    Upsert(Entity),
+    Remove(EntityId),
+    Attached { session: SessionId, base_seq: u64, replay: Bytes },
+    Output   { session: SessionId, seq: u64, data: Bytes },
+    Exited   { session: SessionId, code: Option<i32> },
+    Error    { req: ReqId, message: String },
+}
+
+enum Effect /* Layer 3 -> Layer 2 */ {
+    Subscribe,
+    Attach { session: SessionId, from_seq: Option<u64> },
+    Detach { session: SessionId },
+    Input  { session: SessionId, data: Vec<u8> },
+    Resize { session: SessionId, cols: u16, rows: u16 },
+}
+```
+Flat vectors with parent ids, not a nested tree — the UI does its own flattening and the protocol
+stays dumb. Entities carry id, parent id, display name, and an opaque `status: StatusId` that
+Layer 3 resolves through Layer 4's table.
+
+**Open fork for the Layer 2 owner (Q2):** does the emulator run client-side (Layer 2 ships bytes +
+a sequence number; Layer 3 holds the parser — nebula's choice, and what the shape above assumes) or
+daemon-side (Layer 2 ships screen diffs)? Client-side keeps the protocol trivially simple and is
+proven; daemon-side is better over ssh and with several attached clients. **Decide before M3.5.**
+
+**Deliberately NOT in this seam:** no UI state in the protocol. Nebula ships an opaque `ui_state`
+JSON blob through the daemon so a restart restores the cursor — tempting, and it makes the daemon a
+store for something it has no business knowing. Persist UI state client-side in a local config file.
+No rendering hints, no colours, no row ordering from the server.
+
+### Exposed to Layer 4 — how a harness contributes
+
+```rust
+pub struct StatusKind {
+    pub id: &'static str,      // "running", "needs_feedback", …
+    pub label: &'static str,   // for the row and the help screen
+    pub rank: u8,              // rollup severity — Layer 4 owns the ordering
+    pub role: Role,            // a THEME ROLE, not a colour
+    pub glyph: Glyph,          // { unicode: char, ascii: char } — Layer 3 picks
+}
+
+pub struct Badge { pub text: String, pub role: Role }
+
+pub trait Harness {
+    fn statuses(&self) -> &[StatusKind];
+    fn badges(&self, s: &SessionView) -> Vec<Badge>;          // "3 tools", "opus", …
+    fn pane_notice(&self, s: &SessionView) -> Option<String>; // "starting…", "disconnected"
+    fn actions(&self) -> &[HarnessAction];                    // named commands for the jump list
+}
+```
+Layer 4 supplies **data**: strings, ranks, theme roles, glyph pairs. Layer 3 decides layout, resolves
+roles to colours, picks the unicode or ASCII glyph by terminal capability, and truncates to fit.
+
+**Deliberately NOT in this seam:** Layer 4 does not draw. There is no
+`fn render(&self, f: &mut Frame, area: Rect)`, no `Rect`, no `Style`, no `Span`. The moment a harness
+can draw, `view/tree.rs` grows a per-harness arm and we are back to nebula's 8,000-line file.
+Layer 4 also does not contribute keybindings directly — it contributes *named actions*, and the
+keymap binds them. And Layer 4 never sees the screen model; status detection runs where the emulator
+is and arrives here as a `StatusId`.
+
+---
+
+## Cross-platform risks
+
+Everything in this section was checked against crossterm 0.29's actual source, live GitHub issues,
+or probed on this machine.
+
+**X1 — `KeyEventKind` on Windows. The biggest one.** crossterm's own doc comment on `KeyEvent::kind`
+says the kind is set *"Unix: only with `REPORT_EVENT_TYPES` pushed; **Windows: always**"*, and
+`event/sys/windows/parse.rs` is literally
+`let kind = if key_event.key_down { Press } else { Release };`. So **on Windows you get a Release
+for every keystroke, unconditionally, with no way to turn it off**, where unix gives Press only.
+Unfiltered, **every key fires twice** and every toggle appears broken.
+Filter to `Press` at the single routing entry point — crossterm 0.29 has `Event::is_key_press()`
+for exactly this, and it is what ratatui's own 0.30 quickstart uses. Note **Windows never emits
+`KeyEventKind::Repeat`** — auto-repeat arrives as repeated `Press` — so `== Press` is correct and
+simpler than `!= Release`. Add a test that feeds a Release and asserts the model is unchanged.
+Nebula gets this right despite having no Windows support at all, which suggests it bit someone.
+
+**X2 — No kitty keyboard protocol on Windows, and it is crossterm's fault, not the terminal's.**
+`PushKeyboardEnhancementFlags` has `is_ansi_code_supported() -> false` on Windows and a winapi path
+returning `ErrorKind::Unsupported`; `supports_keyboard_enhancement()` is hard-coded `Ok(false)`.
+Open as crossterm #1022. Windows Terminal *does* implement KKP (microsoft/terminal #11509 closed
+2026-02-17, shipped in **Preview 1.25.622.0, 2026-03-05**) — but the stable channel is still 1.24.x,
+and crossterm cannot reach it regardless.
+**Consequence: design the default keymap so every action is reachable with legacy encoding only** —
+plain keys, Ctrl+letter, Alt+letter, function keys. A kitty-only chord may only ever be a *second*
+binding on an action that already has a legacy one (nebula does this: `focus_next` is `tab` *and*
+`ctrl+shift+l`). Never `Shift+Enter`, `Ctrl+Shift+*` or `Ctrl+Esc` as a sole binding.
+
+**X3 — AltGr is Ctrl+Alt on Windows** under crossterm's legacy console input. On non-US layouts
+AltGr+key arrives as Ctrl+Alt+key, so any `Ctrl+Alt+*` default binding eats a character the user was
+trying to type. **Rule: no Ctrl+Alt defaults, ever.** (termina's VT mode claims proper AltGr; the
+legacy path does not.)
+
+**X4 — Bracketed paste does not work on Windows. This one is product-relevant.**
+`EnableBracketedPaste` emits `CSI ?2004h`, but crossterm's Windows input path never parses
+`ESC[200~`, so **`Event::Paste` is never produced**. A paste arrives as a burst of
+`Event::Key(Char)` plus Enter for each newline. crossterm #737 has been open since 2022-12-31, and
+crossterm #962 (open) reports that enabling it on Windows actively corrupts pasted `\n` into
+Ctrl+Enter on some terminals.
+
+This is not cosmetic: pasting a multi-line prompt into Claude Code, without bracketed-paste markers,
+submits after the first line. Three responses, in order:
+
+1. **Do not call `EnableBracketedPaste` on Windows at all** (avoids #962).
+2. **Write a paste coalescer** in `input/paste.rs`: buffer `Char` events that arrive with under
+   ~5ms between them in runs longer than ~3, flush as one chunk, and wrap it in
+   `ESC[200~ … ESC[201~` ourselves before handing it to the child. Heuristic and imperfect — a very
+   fast typist can trip it — but it is the difference between paste working and not.
+3. **Evaluate `termina` at M3.4** (D1). Its VT mode gives real bracketed paste on Windows 10
+   17763+, which crossterm structurally cannot.
+
+**X5 — Ctrl+C.** In raw mode crossterm disables processed input, so Ctrl+C arrives as a key event
+rather than a console control event — but conhost, Windows Terminal and VS Code's terminal have
+historically differed on whether `CTRL_C_EVENT` still reaches the process. Do not rely on signals
+for quit; bind it explicitly, and install a console-control handler only as a last-ditch
+terminal-restore path.
+
+**X6 — Mouse.** `EnableMouseCapture` hard-codes `is_ansi_code_supported() -> false` on Windows and
+goes through `SetConsoleMode(ENABLE_MOUSE_INPUT)`, so mouse events come from `INPUT_RECORD`s
+identically on conhost and Windows Terminal — no SGR parsing involved. It generally works. Known
+live defects: **crossterm #986** (Shift modifier does not work on mouse events, Windows 11 Terminal,
+open since 2025-04-13) and **#1108** (third-party Windows terminals that emit *unix-style* SGR mouse
+sequences — the JetBrains/RustRover embedded terminal — produce garbage key events instead, open
+2026-08-10). Separately, with capture on, **the terminal's own text selection is taken away**; in
+Windows Terminal the user holds Shift to get it back, which is neither obvious nor universal, and it
+will be the first complaint. **Recommendation: capture on by default, a config flag to turn it off,
+and nothing in the UI that requires a mouse.** See Q3.
+
+**X7 — Unicode width.** Four separate disagreements, all real:
+- `unicode-width` 0.2.2 (Unicode 17) vs what a terminal actually paints. ratatui's constraint is
+  `>=0.2.0` with no upper bound since PR #2498.
+- **ratatui #1271 "Fix unicode text width calculation" is open since 2024-08-03** —
+  `UnicodeWidthStr::width` counts a newline as one column, wrong for terminal rendering, with ~45
+  call sites and no one-off fix. ratatui #925 (ZWJ emoji displayed wrong) has been open since
+  2024-02-05.
+- **Ambiguous width.** `unicode-width` offers `width()` (ambiguous = 1) and `width_cjk()`
+  (ambiguous = 2); **ratatui always uses `width()`**. Windows Terminal merged a configurable
+  ambiguous-width policy (microsoft/terminal #19864, 2026-02-27, closing a 7-year-old issue), so a
+  WT 1.25 user can set ambiguous-wide — at which point ratatui under-measures and columns drift.
+  **There is no negotiation protocol; you cannot detect the setting.** Unavoidable known hazard.
+- **conhost vs modern WT.** WT implemented grapheme clustering in #16916 (2024-06-26) and fixed
+  emoji width in #17342 (2024-07-03); conhost and pre-2024 builds still disagree with
+  `unicode-width` on emoji.
+
+Mitigations: **trust Layer 1's per-cell width for pane content**, using ratatui 0.30's
+`CellDiffOption::ForcedWidth` so ratatui does not re-measure (D3). For our own chrome, measure with
+`unicode-width` and stay inside a small vetted glyph set. **Avoid entirely: emoji, ZWJ sequences,
+variation selectors, combining marks, and anything from the Nerd Font private use area.**
+
+**X8 — Windows Terminal vs conhost.** WT (1.24.11911.0 is installed here; the OS is 26200, and no
+`DelegationConsole` override is set, so WT is also the OS default terminal) is the primary target.
+conhost with `ForceV2` (set on this machine) supports VT processing on 1809+, but its default raster
+font has no `●` and limited box-drawing, its colour handling is coarser, its mouse is worse, and
+resizing reflows the buffer in ways that can lose content.
+**Plan: detect and degrade.** `WT_SESSION` present ⇒ Windows Terminal; `TERM_PROGRAM=vscode` ⇒
+VS Code; otherwise assume conhost and switch to the ASCII glyph set (`*`/`o` for dots, `|-+` for
+rules). Test conhost once per milestone; do not optimise for it.
+
+**X9 — Truecolor detection. `COLORTERM` is a dead end on our primary target.**
+Probed on this machine with a clean environment: a fresh Windows Terminal window reports
+`COLORTERM=[]`, `TERM=[]`, `TERM_PROGRAM=[]`, `WT_SESSION=[<guid>]`. This is by design and it is not
+about to change — **microsoft/terminal #11057 "WT should set COLORTERM" has been open since
+2021-08-26** (milestone: Backlog), and PR #20420, which would have set it, was **closed unmerged on
+2026-09-02**. The VS Code terminal *does* set `COLORTERM=truecolor` (also probed).
+So a `COLORTERM`-based check reports "no truecolor" on a terminal that has always had truecolor.
+Crates that only sniff env vars inherit this: `supports-color` 3.0.2 is env-only and has had no
+commit since 2024-11-26.
+**Rule:** `COLORTERM` contains `truecolor`/`24bit` ⇒ yes; else on Windows, if
+`ENABLE_VIRTUAL_TERMINAL_PROCESSING` can be enabled ⇒ assume yes (conhost has had 24-bit since
+Win10 1703 and WT always has); else 256. Always allow a config override. If we want a crate rather
+than four lines, use **`anstyle-query` 1.1.5** (2025-11-13, maintained by epage as part of the
+rust-cli/anstyle workspace behind `clap`) — it has real Windows probes, not just env sniffing.
+And per D7, build the palette from indexed colours so a wrong answer costs one tint.
+
+**X10 — Light vs dark background detection is viable on Windows Terminal, and only there.**
+I was wrong in my first draft to write this off. Windows Terminal answers **OSC 10/11** background
+queries as of **1.22** (microsoft/terminal #3718, closed 2024-08-21), and
+**`terminal-colorsaurus` 1.0.3** (2025-12-28) documents Windows support "starting with Windows
+Terminal v1.22", does the perceived-lightness maths, and skips querying on `TERM=dumb`. Use it for
+`theme = "auto"`. Do **not** use `termbg` 0.6.2 — its README lists Windows Terminal under
+*unsupported*, and it has not been updated since 2025-04.
+Three caveats to plan for: (i) **legacy conhost has no OSC 11 query** — fall back to dark;
+(ii) **MSYS2 / Cygwin / Git Bash sit between you and the terminal and break the query**, which is a
+live report on #3718 and matters on a dev machine like this one; (iii) **response leakage is a
+current bug class** — microsoft/terminal #19904 (closed 2026-03-05) and #18714 (open since
+2025-03-24) describe the OSC 11 reply landing in the input buffer and visibly corrupting a prompt.
+So: short timeout, raw mode, and a dark fallback on any failure. Never block startup on it.
+
+**X11 — Terminal reset and mode loss.** Nebula re-asserts mouse/paste/focus modes on a 2-second
+timer because iTerm2's ⌘R silently drops them. That is a macOS workaround — **do not port the
+timer.** Do port the resize recovery: on `Event::Resize`, re-enter the alternate screen, re-assert
+modes, and **force a full repaint** rather than letting ratatui diff against a frame the host no
+longer shows. Nebula's trick for the repaint is worth stealing verbatim: call `terminal.resize()`
+with the size you already have, because `Terminal::clear()` opens with a cursor-position query
+(`CSI 6n`) and blocks up to two seconds for a reply a pty-under-test or a recorder never sends.
+
+**X12 — ConPTY resize is lossy and expensive.** Unlike a unix PTY, ConPTY reflows its buffer on
+resize and can drop content, and each resize costs real work. Debounce the outbound resize (D3).
+Mostly Layer 1's problem, but it surfaces here as pane flicker during a window drag, so we own the
+debounce.
+
+**X13 — Console write throughput.** Windows console writes are slower than unix. Wrap stdout in a
+`BufWriter` with a large capacity (nebula uses 64KB) so a full-frame redraw is a few syscalls rather
+than one per line, and keep the frame pacer. Without this a streaming PTY visibly lags on Windows
+where it would not on macOS.
+
+**X14 — Paths.** `C:\Users\Josh\Desktop\Workflow` is long and backslashed. Tree row truncation must
+be path-aware (elide the middle, keep the last segment) rather than right-truncating, or every row
+reads `C:\Users\Josh\Deskt…`. Consider displaying `~\` for the home prefix.
+
+**X15 — Line endings.** The repo already pins LF via `.gitattributes`. Keep source at LF; raw-mode
+Enter may arrive as `\r` — handle it in `KeyChord` normalisation, not at the byte layer.
+
+**X16 — crossterm's own release cadence is a risk.** 0.29.0 is from 2025-04-05, ~18 months old, with
+170 open issues and 76 open PRs. Master carries breaking changes (edition 2024, MSRV 1.85,
+`IsTty` removed) under an `# Unreleased` heading with no milestone I could find. We are depending on
+a crate whose next release is unscheduled and will be breaking. The backend adapter (D1) is the
+mitigation.
+
+---
+
+## What nebula does here that we should consider NOT doing
+
+Nebula's TUI crate is ~17,500 production lines across 45 modules. By my count roughly **13,000 of
+those are not the idea** — they are a product built around the idea.
+
+**Core, keep:** the tree with rolled-up status; the embedded pane; attach/detach; scrollback and the
+three-way wheel policy; a keymap with a generated help screen; a fuzzy jump palette; theme roles;
+frame pacing; resize-from-measured-rect; headless `TestBackend` tests.
+
+**Accretion, skip — with line counts so the scale is clear:**
+
+| Feature | Modules | ~Lines |
+|---|---|---|
+| Pull requests: preview, cache, comments, open-PR lists and background sweeps, PR rows | `pull_request` `pr_cache` `pr_preview` `pr_row` | ~2,860 |
+| GitHub issues modal | `issues` | ~2,870 |
+| Branch switcher | `branch_switch` | ~3,330 |
+| Agent presets + preset editor | `agent_presets` `preset_overlays` | ~2,090 |
+| Markdown renderer + syntax highlighter | `markdown` `syntax` | ~2,320 |
+| Diff tree + git diff viewer | `diff_tree` `git_diff` | ~1,260 |
+| File finder, grep, tree browser, file tabs, fuzzy | 5 modules | ~2,180 |
+| Embedded vim modal | `vim_term` | ~290 |
+| Workspaces (a fourth tier above projects) | in `app`/`ui` | ~600 |
+| ssh hosts picker, update check, metrics modal, splash | 4 modules | ~880 |
+
+Beyond the feature list, these **structural habits** are the ones that actually hurt, and are worth
+refusing independently of which features we build:
+
+- **`draw(f, app: &mut App)`.** The draw mutates. Root cause of the 8,000-line `ui.rs`, and it is
+  one line of signature.
+- **Parallel mega-matches over an enum.** `ui::draw_overlay` (1,870 lines, 17 arms) and
+  `overlay_close::overlay_area` (17 arms) must both be edited for every new modal. A trait makes
+  both disappear.
+- **Inline tests beside the loop.** 34,600 of `event_loop.rs`'s 35,398 lines.
+- **Animation timers on an idle app.** The splash animation, the status-name "sweep" shimmer and the
+  `"23m ago"` label refresh are each a `tokio::select!` arm forcing a repaint with nothing to show.
+  The sweep alone needs a "the tick after the last tick must still fire" special case or a row is
+  stranded mid-gradient. Decoration with real complexity.
+- **Optimistic UI with rollback.** `optimistic.rs` (~15KB) plus `WorktreeRollback` maintains a second
+  source of truth so a create/delete looks instant and can be undone on error. Show a pending state
+  instead.
+- **Five independent debounce timers.** attach, prewarm, issues-prefetch, keep-warm, PR-detail — each
+  with its own `Instant`, select arm and tuned constant. If we need this at all, one generic
+  deferred-action mechanism.
+- **Splitter drag, persisted panel widths, OSC 22 pointer shapes, focus tints, ten theme presets, a
+  key-combo HUD.** Each small; together a thousand lines of chrome.
+- **`ui_state` persisted through the daemon.** Client state belongs in a client config file.
+
+---
+
+## Open questions for Josh
+
+1. **Single indented tree, or side-by-side columns?** The brief describes a tree; nebula actually
+   ships Miller columns (Projects | Worktrees | Sessions, each with its own cursor). I recommend the
+   tree — one cursor, better narrow, rollup reads adjacently. Columns show more rows per level and
+   scan better with many sessions, at the cost of a three-cursor focus model.
+   **Changes the tree widget and the whole focus/keymap design. Needed before M3.1.**
+
+2. **Does the terminal emulator run in the TUI process or in the daemon?** Client-side (Layer 2 ships
+   bytes + seq) is simpler and proven; daemon-side (Layer 2 ships screen diffs) is better over ssh
+   and with several attached clients. **Changes the Layer 2 protocol. Needed before M3.5**, and it is
+   really a joint call with the Layer 1 and Layer 2 owners.
+
+3. **Is the mouse a requirement or a nicety?** If a nicety, skipping capture removes a whole risk
+   class on Windows — including "I can no longer select text in my terminal", which is the complaint
+   you would hit first. If a requirement, wheel-scrolling the pane is the part worth having, and it
+   lands in M3.6.
+
+4. **Is the VS Code integrated terminal a target, or only Windows Terminal?** This session is running
+   in VS Code (`TERM_PROGRAM=vscode`, no `WT_SESSION`). It is xterm.js: no kitty protocol, different
+   mouse handling, different font metrics. If it is a target it constrains the keymap further and
+   adds a third terminal to every test pass.
+
+5. **Is typing into an agent modal (a lock you enter and leave), or is the focused pane always live?**
+   Modal is unambiguous and leaves bare keys for the UI; always-live means every UI action needs a
+   modifier. **This decides the whole keymap. Needed before M3.4.**
+
+6. **Rebindable keys at v1, or a fixed keymap?** Nebula's rebinding machinery is ~1,530 lines plus a
+   settings UI plus a "will your terminal actually deliver this chord" warning system. A fixed map
+   with a generated help screen is ~150 lines and grows into the former later without rework, as long
+   as `update` only ever sees `Action`.
+
+7. **Is "workspaces" — a tier *above* projects — in scope?** Nebula has it: a fourth level, a top
+   bar, per-instance scoping and a switcher. I have assumed **no**.
+
+8. **How much does paste into an agent matter to you?** If pasting multi-line prompts into Claude
+   Code is a daily gesture, the crossterm Windows bracketed-paste gap (X4) is a first-class problem
+   and may justify switching the backend to `termina` early rather than shipping a heuristic
+   coalescer. If you mostly type, the coalescer is fine and we stay on the mature crate.

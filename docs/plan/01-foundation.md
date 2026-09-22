@@ -1,0 +1,549 @@
+# Layer 1 — Foundation
+
+## What this layer is responsible for
+
+Everything between "a child process" and "a screen you can look at": spawning a program under a
+pseudo-terminal on Windows (ConPTY) and unix, reading and writing its byte stream, resizing it,
+turning that stream into a screen with scrollback, and killing it and every descendant cleanly.
+It also owns the mechanism by which a session outlives the UI — which process holds the PTY and
+where the screen state lives.
+
+It knows nothing about projects, worktrees, agents, IPC or rendering. It hands the layers above a
+`Session` and a `Screen`, and nothing else.
+
+> All version numbers, dates and source quotes below were checked live against crates.io, the GitHub
+> API and the actual crate/repo source on **2026-09-21**. Where something could not be verified it
+> says so.
+
+---
+
+## Key decisions
+
+### D0 — The ConPTY flags premise in the brief is wrong, and the correction changes the plan
+
+This is the first thing to settle because two other decisions hang off it.
+
+**Verified in `wezterm/wezterm:pty/src/win/pseudocon.rs` (read directly):**
+
+```rust
+pub const PSEUDOCONSOLE_INHERIT_CURSOR:   u32 = 0x1;
+pub const PSEUDOCONSOLE_RESIZE_QUIRK:     u32 = 0x2;
+pub const PSEUDOCONSOLE_WIN32_INPUT_MODE: u32 = 0x4;
+#[allow(dead_code)]
+pub const PSEUDOCONSOLE_PASSTHROUGH_MODE: u32 = 0x8;
+// ...
+(CONPTY.CreatePseudoConsole)(size, input, output,
+    PSEUDOCONSOLE_INHERIT_CURSOR | PSEUDOCONSOLE_RESIZE_QUIRK | PSEUDOCONSOLE_WIN32_INPUT_MODE,
+    &mut con)
+```
+
+So portable-pty **does** pass `RESIZE_QUIRK` and `WIN32_INPUT_MODE` — three of the four. (The flag
+values in the brief were transposed: `RESIZE_QUIRK` is `0x2`, `WIN32_INPUT_MODE` is `0x4`.)
+
+**But the bigger correction: Microsoft deleted all three of those flags from ConPTY in 2024 and made
+their behaviour unconditional.** Verified against `microsoft/terminal` `main` and commit history:
+
+| Flag | Fate |
+|---|---|
+| `PASSTHROUGH_MODE` (0x8) | Removed **2024-03-28** (PR #16954). PR **#17510** (merged 2024-08-01) deleted `VtEngine` entirely: *"any VT output that an application generates will now be given to the terminal unmodified."* Passthrough is now **the default**, with no flag. ~20× throughput improvement through ConPTY. |
+| `WIN32_INPUT_MODE` (0x4) | Removed **2024-06-26** (PR #16916). Replaced by **in-band negotiation**: `src/host/VtIo.cpp` now unconditionally writes `\x1b[c` `\x1b[?1004h` `\x1b[?9001h` at startup — *ConPTY asks you* for win32-input-mode. |
+| `RESIZE_QUIRK` (0x2) | Removed **2024-08-01** (PR #17510). Behaviour unconditional. |
+| `INHERIT_CURSOR` (0x1) | **Still live, and the only flag Microsoft has ever documented.** |
+
+Three consequences that drive the rest of this document:
+
+1. **`PSEUDOCONSOLE_PASSTHROUGH_MODE` is now a live footgun.** Bit `0x8` was **reassigned** to
+   `PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES`. `ConptyCreatePseudoConsoleAsUser` does no flag validation.
+   Anyone who "modernises" our PTY layer by un-`dead_code`-ing that constant will silently switch the
+   pseudoconsole's text measurement, with no error and a very confusing bug. **Never set 0x8.**
+   Delete the constant from any fork we make.
+2. **`INHERIT_CURSOR` is a hazard we must handle.** It makes ConPTY emit a DSR-CPR on startup and
+   **block until something answers `\x1b[<r>;<c>R` on the input side.** Microsoft's own docs warn
+   that failing to answer hangs the pseudoconsole. portable-pty sets it and answers nothing —
+   *we* must answer it. (This alone is a strong argument for D3.)
+3. **The real lever is not a flag, it's which ConPTY implementation is servicing you.** See D2b.
+
+### D1 — Terminal emulation: `vt100`+`vte` vs `libghostty-vt` vs `alacritty_terminal`
+
+| | version | published | build needs | Windows | maintenance |
+|---|---|---|---|---|---|
+| `vt100` | 0.16.2 | 2025-07-12 | cargo only | trivially (pure Rust) | **dormant 14 months**, 21 open PRs, 1 maintainer (410/415 commits) |
+| `vte` | 0.15.0 | 2025-02-02 | cargo only | trivially | alive, low volume — **parser only, no screen** |
+| `alacritty_terminal` | **0.26.0** | **2026-04-06** | cargo only | **shipped product target**, own ConPTY `tty` module | active, 2–3 releases/yr, changelog bolds breaking changes |
+| `libghostty-vt` | 0.2.1 | 2026-07-18 | **Zig 0.16.x + git + network at build time** | CI green MSVC+GNU — **only on unreleased `master`** | active, 2 maintainers, API explicitly unstable, no 1.0 |
+
+**vt100 is worse than the brief assumes, and I no longer recommend it.**
+
+- The DECSTBM bug is real and confirmed: `grid.rs::scroll_up` gates on `!scroll_region_active()`,
+  where `scroll_region_active()` is `scroll_top != 0 || scroll_bottom != rows-1`. **Any** non-full
+  scroll region discards scrolled-off rows. There is an open one-line fix —
+  [doy/vt100-rust#33](https://github.com/doy/vt100-rust/pull/33), opened 2026-07-10 with a
+  regression test, independently reproduced — **still unmerged**. Nebula's vendored patch is that
+  same fix, made by hand. The bug matters because it is exactly how Codex CLI commits history
+  (`CSI 1;{top} r` + reverse-index).
+- **There is no API to read scrollback rows.** You move the viewport with `Screen::set_scrollback(n)`.
+  `scrollback_rows()` is itself an unmerged PR (#27) — nebula has it only because they added it to
+  their vendored copy. **We could not implement our own `Screen` seam on published vt100 at all.**
+- No reflow on resize (PR #38 closed unmerged), no OSC 8, no HVP (`CSI f` — a basic sequence,
+  issue #26), incomplete mouse encodings (issue #17), and several open wide-char **panics**
+  (issues #37, #28). Nebula already carries a `MIN_SIDE = 2` guard against one of those underflows.
+
+So vt100 would mean forking on day one, and then owning every one of those fixes ourselves.
+
+**libghostty-vt is the strongest emulator and the wrong foundation *right now*.** It is genuinely
+Windows-CI'd (`.github/workflows/windows-ci.yml`, MSVC + GNU, static + dynamic, green runs through
+Sept 2026) — better than I expected. But: `build.rs` requires **Zig 0.16.x on PATH** and by default
+`git clone`s the pinned Ghostty source **during `cargo build`**; the Windows static-link fixes
+(2026-08-29) land **after** the published 0.2.1, so working Windows needs a **git dependency on
+`master`**, not the crates.io release; and the C header says verbatim *"not yet stable and is
+definitely going to change."* Mitchell Hashimoto's Sept-2025 "~6 months to a tagged libghostty" has
+slipped a year with no tag and no roadmap. This machine has no cargo, no rustc, no MSVC and no Zig.
+
+**RECOMMENDATION: `alacritty_terminal` 0.26 for the screen model, behind our own `Screen` trait.**
+
+- Pure Rust, no extra toolchain. Builds with cargo alone on MSVC and GNU.
+- Handles top-anchored scroll regions correctly — no patch, no fork, no day-one debt.
+- `Term<T: EventListener>` + `Grid` give a real scrollback (`Line(i32)`, negative = scrollback,
+  which maps straight onto our seam), plus reflow on resize, selection, regex search over
+  scrollback, damage tracking, OSC 8 hyperlinks and kitty-keyboard mode.
+- Windows is a shipped Alacritty target, so it stays maintained. 0.26.0's only *Added* item is
+  literally Windows shell argument escaping.
+- Description is "Library for writing terminal emulators"; it keeps a **separate CHANGELOG whose
+  header promises breaking changes are written in bold**. That is a weaker promise than semver but
+  a real one.
+
+Honest costs:
+- 0.x with breaking changes every minor (0.25.0 renamed `Options::hold`; 0.26.0 changed
+  `ChildEvent::Exited` to carry `ExitStatus`). Budget an afternoon per bump.
+- **Zed — the largest external consumer — pins a *fork* by SHA** rather than tracking releases
+  (`alacritty_terminal = { git = "…/zed-industries/alacritty", rev = "4c12966…" }`). That is the
+  honest signal about reuse ergonomics, and we should assume we may end up doing the same.
+- **No VT serializer.** vt100's `contents_formatted()` is the one thing it has that this doesn't.
+  We need screen→VT bytes for persistence and restore-on-attach (D5, M1.7), so we write our own
+  ~200-line dumper over `Grid`. We own it; it is testable against M1.6's fixtures.
+- Pins `windows-sys ^0.59` against a current 0.61 → a duplicate `windows-sys` in the tree. Cosmetic.
+
+**Cost of being wrong:** if `alacritty_terminal`'s API churn or Alacritty-shaped ergonomics become
+intolerable, the exits are (a) pin a fork like Zed does, or (b) swap to `libghostty-vt` behind the
+`Screen` trait once it tags 1.0. Both are bounded **only if M1.6 (the conformance harness) exists
+first** — so M1.6 is not optional and must not slip past M1.4. Choosing vt100 instead would have
+meant forking immediately and inheriting a dead upstream; choosing libghostty-vt would have meant a
+Zig toolchain and a network fetch in the build of the layer everything else sits on. Being wrong
+about either of those is worse than being wrong about this.
+
+### D2 — PTY backend
+
+**RECOMMENDATION: `portable-pty = "0.9"` behind our own `Pty`/`SpawnSpec` seam, with
+`alacritty_terminal::tty` as the named fallback (already in our tree via D1).**
+
+Why portable-pty: it is the only crate presenting one API over unix `openpty` and Windows ConPTY
+(8.5M recent downloads); its unix side already `setsid`s the child so `pgid == pid`; and its ConPTY
+plumbing — proc-thread attributes, and crucially the **sideload preference** in D2b — is the best of
+the three live options.
+
+Honest costs, all verified:
+- **Stalled.** 0.9.0 published 2025-02-11. Last *tagged* wezterm release 2024-02-03 — ~2.5 years.
+  Wez Furlong's last commit to `pty/` was 2025-05-24; recent commits there are all outside
+  contributors. Discussion #7675 (2026-03): ~18 months of unreviewed PRs, *"wez just isn't around at
+  the moment"*, a community fork floated. **No official maintenance-mode statement exists** — this
+  is circumstantial but strong. Note the monorepo source *is* moving (e.g. "Replace winapi with
+  windows-sys", 2026-08-25) even though the crate isn't republished, so a git dependency is an
+  option. A fork, `xpty` 0.3.6 (2026-03-17), exists; its flag handling is unverified.
+- **It sets `INHERIT_CURSOR` and answers nothing** — see D0(2). We must answer the DSR-CPR or the
+  pseudoconsole hangs. Our host-side screen (D3) answers it.
+- **No Job Object.** `ProcThreadAttributeList::with_capacity(1)` carries only
+  `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`. Adding `PROC_THREAD_ATTRIBUTE_JOB_LIST` — the only race-free
+  way to have the child *born* inside a job — is a ~20-line change needing a fork.
+- **`.cmd`/`.bat` resolution is its own code path, not std's.** `CreateProcessW` runs batch files via
+  `cmd.exe`; std was hardened for this in 1.77.2 (CVE-2024-24576) but portable-pty doesn't use std.
+  On Windows, npm-installed `claude` is `claude.cmd`. This hits us in week one.
+
+Do **not** write a ConPTY wrapper from scratch. It is weeks of work to arrive at that file.
+
+Note in passing: `alacritty_terminal`'s ConPTY passes **`flags = 0`**. Before D0 that looked like a
+weakness; post-2024 it is arguably *more* correct than portable-pty's three flags, two of which are
+no-ops and one of which imposes the CPR handshake. That is why it makes a credible fallback.
+
+Ruled out: `conpty` (zhiburt) 0.7.0 — 2 years stale, Windows-only. `pty-process`, `rexpect`,
+`ptyprocess` — unix-only (`rexpect` depends on `nix` ungated and won't even compile for Windows).
+`tokio-pty-process`, `pty`, `winpty` — dead. `pty_rs` — does not exist.
+
+### D2b — Ship the ConPTY redistributable
+
+This is the highest-value Windows decision in the layer and it is not a flag.
+
+`Microsoft.Windows.Console.ConPTY` on nuget.org (MIT, no dependencies, supports 10.0.17763.0+,
+latest stable **1.24.260710001**, 2026-07-13) ships a matched **`conpty.dll` + `OpenConsole.exe`**
+pair. `conpty.dll` looks for `OpenConsole.exe` beside the loading module (then an
+architecture-infixed subdir), else falls back to the inbox conhost.
+
+**RECOMMENDATION: ship the pinned pair beside our binary.**
+
+- Both portable-pty and alacritty_terminal **already implement the sideload lookup**; neither
+  **ships** the files. Wezterm-the-app bundles them; wezterm-the-crate does not. So we get the
+  behaviour for free by dropping two files into the install layout.
+- It decouples VT fidelity from the end user's OS build entirely — a 1.24/1.25 conpty is
+  unconditionally post-#17510 passthrough. **I could not verify which inbox Windows build first
+  carried post-#17510 ConPTY**; #17510 merged 2024-08-01, *after* 24H2/26100 forked, so "26100 has
+  passthrough" is unconfirmed. Do not design around the inbox version.
+- Pin the version and track it. Wezterm's issue #7774 exists precisely because a stale bundled pair
+  (1.22.2502.04002) causes PowerShell to crash `0x80131623` on exiting TUI apps.
+
+**Cost of being wrong:** ~4 MB of files in the install and a version to track. If we skip it, VT
+fidelity silently varies by the user's Windows build and we will chase ghosts.
+
+### D3 — Where the emulator runs: host-side, not client-side
+
+Nebula puts the emulator in the **client**: the daemon keeps a 1 MB byte ring, the TUI holds a
+`vt100::Parser` with 10 000 rows. We should do the opposite.
+
+**RECOMMENDATION: the host process owns one authoritative `Screen` per live session, next to the
+PTY, at the PTY's size.**
+
+Three arguments, in order of force:
+
+1. **ConPTY talks to us, and something must answer.** Even ignoring VT fidelity, a live ConPTY
+   sends, at startup, `\x1b[c` (DA1), `\x1b[?1004h` (focus events) and `\x1b[?9001h`
+   (win32-input-mode) — and, with `INHERIT_CURSOR`, a DSR-CPR that **blocks the pseudoconsole until
+   answered**. Children add their own: `CSI 6 n` from crossterm's `cursor::position()`, which every
+   inline-ratatui app calls at startup and which errors after a 2 s timeout. These must be answered
+   *at the PTY*, not in a client that may not be attached. Answering them needs a screen.
+2. **Byte logs are not faithful transcripts on Windows.** On unix a PTY is a dumb pipe and replay at
+   the same size reproduces the screen. Under ConPTY, conhost mediates; across a resize, older bytes
+   describe a geometry that no longer exists. The only place they can be interpreted correctly is
+   next to the PTY, as they arrive.
+3. **Everything nebula hand-built falls out for free.** Their daemon has no screen, so it grew a
+   *second*, lazily-built vt100 parser purely to answer cursor reports (`pty/cursor.rs`), a 306-line
+   hand-rolled CSI scanner for DA1/DSR/kitty (`pty/kitty.rs`), and OSC scanners for title
+   (`pty/title.rs`) and progress (`pty/progress.rs`). Four hand-rolled byte scanners standing in for
+   one screen.
+
+Two more things it buys:
+- **Attach becomes cheap.** "Current screen + N scrollback rows" instead of "replay up to 1 MB".
+  Nebula measured that replay at 50–140 ms unoptimised / <15 ms optimised **per session switch** —
+  which is why their `Cargo.toml` forces `opt-level = 3` on all dependencies in dev builds.
+- **The SIGWINCH jiggle disappears.** Nebula resizes to `rows-1` and back on attach to force a
+  repaint, at the cost of a visible redraw. With a restored screen it is unnecessary — and on
+  Windows it would trigger a conhost reflow, which is worse.
+
+**Cost of being wrong:** CPU and memory per *live* session with nobody attached. Mitigation is a
+knob (smaller scrollback when unattached), not a redesign. If it ever dominates we could make the
+screen lazy — but then the query answering breaks, and we are back where nebula is.
+
+**Consequence for layer 3:** because ConPTY now negotiates win32-input-mode in-band, the host must
+notice `CSI ? 9001 h` on the output stream and surface it, so the TUI encodes keys as
+`CSI Vk;Sc;Uc;Kd;Cs;Rc _`. That is a `modes()` bit in the seam, not a flag at spawn.
+
+### D4 — Who owns the process / how a session survives the UI closing
+
+Options: (a) one long-lived **host** process owns every PTY, UI is a client (nebula's model);
+(b) a **supervisor process per session**, so sessions survive the host dying or being upgraded;
+(c) shell out to tmux/zellij — ruled out, not cross-platform.
+
+**RECOMMENDATION: (a). One host owns every PTY. A session survives because the host survives.**
+
+The reason is specifically Windows: an `HPCON` is owned by its creating process, there is no
+documented way to hand it to an unrelated process, and `ClosePseudoConsole` must be called by the
+owner. Option (b) would mean the supervisor holds the ConPTY and the host proxies every byte over a
+second IPC hop — double the processes and double the IPC, for a failure mode we should make rare
+instead. This is exactly where "easy on unix, hard on Windows" must lose.
+
+Make host death survivable at the *data* level instead: snapshot each session's screen + scrollback
+to disk periodically and on clean shutdown. A host crash loses the processes but not the history.
+
+**Cost of being wrong:** if losing running agents on a host upgrade is intolerable, we need (b) —
+which moves the PTY and the `Screen` into a separate binary and adds a transport. Large. Flagged as
+**Open question 2**; settle before M1.4.
+
+### D5 — Session state representation
+
+**RECOMMENDATION: the `Screen` (grid + **line**-capped scrollback) is authoritative. A small byte
+ring (~256 KB) is kept only as a short catch-up delta for a client that briefly lagged.**
+
+- **Cap scrollback in lines, not bytes.** Nebula's ring is 1 MB of *bytes*, so how much history you
+  keep swings wildly with how escape-heavy the app is — a chatty truecolor TUI burns it in seconds.
+  Lines are what the user perceives.
+- **Persistence is a screen dump, not a byte log.** `Screen::dump() -> Vec<u8>` (VT that reproduces
+  the screen) plus metadata. Bounded, replay-cheap, and valid regardless of what ConPTY did to the
+  geometry along the way. We write this dumper ourselves (see D1) — it is the one piece vt100 would
+  have given us for free.
+
+### D6 — Process-tree containment and termination
+
+**RECOMMENDATION: Job Objects on Windows, `setsid` + process groups on unix. No machine-wide process
+scans anywhere.**
+
+- **Windows:** `CreateJobObject` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, one job per session.
+  Closing the last handle (or `TerminateJobObject`) kills the child and every descendant in one
+  kernel call. Race-free placement is `PROC_THREAD_ATTRIBUTE_JOB_LIST` at creation (needs the
+  portable-pty fork from D2); the cheap first version is `AssignProcessToJobObject` immediately after
+  spawn, with a small window in which the child could fork first. Start cheap, measure, fork if it
+  bites.
+- **Unix:** portable-pty already `setsid`s the child; `killpg` works.
+- **Graceful termination is asymmetric and belongs in the seam, not at call sites.** There is no
+  `SIGTERM` on Windows. The portable escalation is: write `0x03` into the PTY → wait →
+  platform-forceful (`killpg(SIGHUP)` then `SIGKILL`; `TerminateJobObject`).
+- `process-wrap` 10.0.0 (2026-08-24) does exactly this JobObject/ProcessGroup wrapping with tokio
+  support — but it wraps `std`/`tokio` `Command`, and portable-pty spawns the child itself, so it
+  **does not compose**. Read it for reference; write the ~150 lines per platform ourselves.
+
+**Cost of being wrong:** a child setting `CREATE_BREAKAWAY_FROM_JOB` escapes; a host already inside
+someone else's job (CI runner, some IDE terminals) can hit nesting limits. Both are rare and both
+degrade to "an orphan survives", not data loss. `sysinfo` is the cross-platform fallback if we ever
+need a tree walk — but it must not be load-bearing for correctness, which is nebula's mistake.
+
+### D7 — Windows target and the role of WSL
+
+**RECOMMENDATION: `x86_64-pc-windows-msvc` is primary. WSL cross-checks the unix path only, never
+the Windows story.**
+
+The machine has no `cargo`, no `rustc`, no MSVC toolchain — only `git` and a stopped Ubuntu WSL2.
+MSVC is rustup's default Windows ABI and the one that coexists with the Node-based agent CLIs, so VS
+Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything in WSL, that is a
+*different and much cheaper project* — see **Open question 1**.
+
+---
+
+## Milestones
+
+- **M1.0 — Toolchain and workspace skeleton.**
+  rustup + VS Build Tools on Windows 11; the same workspace builds in WSL Ubuntu. `cargo test` green
+  on both. A `wf-pty` crate containing nothing but the `Pty` trait.
+  *~1 day. Depends on nothing. Real work: there is no Rust toolchain on the machine today.*
+
+- **M1.1 — Spawn under a PTY, both platforms.**
+  A `ptycat` binary: runs `cmd.exe` on Windows / `$SHELL` on unix under a PTY, pipes the child's
+  bytes to stdout and terminal stdin to the child, forwards resize. Must answer ConPTY's startup
+  DSR-CPR (D0(2)) — a minimal hard-coded reply is fine at this stage. Demonstrable: you can run
+  `dir`, or `vim`, through it interactively.
+  *~3 days. Depends on M1.0.*
+
+- **M1.2 — Windows PTY hardening.**
+  Sideload the pinned `conpty.dll` + `OpenConsole.exe` pair (D2b) and verify it is being used, not
+  the inbox one. Job Object containment (assign-after-spawn first). Graceful→forceful termination
+  escalation. Exit-status normalisation. `.cmd`/`.bat` resolution — spawn `claude.cmd` correctly.
+  Delete `PSEUDOCONSOLE_PASSTHROUGH_MODE` from anything we fork. Demonstrable: spawn a child that
+  spawns grandchildren, kill the session, verify nothing survives — both platforms.
+  *~1 week. Depends on M1.1. **Highest-risk milestone in the layer.** *
+
+- **M1.3 — `Screen` trait + `alacritty_terminal` implementation.**
+  Feed bytes → grid + line-capped scrollback, cursor, modes, alt-screen, title. Plus our own
+  `dump()` (grid → VT bytes), which `alacritty_terminal` does not provide.
+  Demonstrable: `ptycat --render` draws the emulated screen instead of passing bytes through.
+  *~5 days (the dumper is the extra day or two). Depends on M1.0; can run in parallel with M1.1/M1.2
+  against recorded logs.*
+
+- **M1.4 — `Session`: PTY + screen + supervision in one object.**
+  Spawn, write, resize, subscribe, snapshot, terminate. Host-side query answering (DSR/CPR/DA1) off
+  the screen, replacing M1.1's hard-coded reply. Detect and surface `CSI ? 9001 h`.
+  Demonstrable: a `wfd` test binary starts a session, the launching terminal is closed, a second
+  invocation reattaches and shows the correct screen *and* scrollback.
+  *~1 week. Depends on M1.2, M1.3.*
+
+- **M1.5 — Detached host process + single-instance lock.**
+  Spawn the host detached (unix `setsid`; Windows `DETACHED_PROCESS | CREATE_NO_WINDOW`, with no
+  console window popping up), cross-platform advisory lock on a lockfile
+  (`LockFileEx`/`flock`, `fs4`-shaped), stale-lock recovery, platform dirs via `directories`.
+  Demonstrable: close the launching terminal — session still alive; a second launch finds the first
+  rather than starting a rival.
+  *~3 days. Depends on M1.4.*
+
+- **M1.6 — Conformance harness.**
+  Recorded byte-log fixtures from real agent CLIs on *both* platforms (Claude Code, codex, plus
+  `vim`/`htop` on unix and PowerShell on Windows), with golden screen renders. Must include the
+  top-anchored-DECSTBM case explicitly, since that is the one that broke nebula and it is the
+  regression test for any future emulator swap.
+  *~4 days, then ongoing. Depends on M1.3. **Do not defer past M1.4.** *
+
+- **M1.7 — Snapshot persistence.** *(cuttable)*
+  Periodic and on-shutdown `Screen::dump()` + metadata to the data dir; restore on host start.
+  Restores transcript, not processes.
+  *~3 days. Depends on M1.4, M1.5. Cut this first if scope needs cutting.*
+
+---
+
+## Seams exposed upward
+
+Four types. Nothing here is `Serialize` — layer 2 defines its wire types and converts.
+
+```rust
+// ---- wf-pty ----------------------------------------------------------------
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct PtySize { pub cols: u16, pub rows: u16 }
+
+pub struct SpawnSpec {
+    pub program:   OsString,
+    pub args:      Vec<OsString>,
+    pub cwd:       PathBuf,
+    pub env_set:   Vec<(OsString, OsString)>,
+    pub env_unset: Vec<OsString>,
+    pub size:      PtySize,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum Exit { Code(i32), Signal(i32), Unknown }
+
+// ---- wf-session ------------------------------------------------------------
+
+pub type Seq = u64;
+
+pub struct Session { /* opaque: owns pty, child, job/pgroup, screen */ }
+
+impl Session {
+    pub fn spawn(spec: SpawnSpec) -> io::Result<Arc<Session>>;
+
+    pub fn write(&self, bytes: &[u8]) -> io::Result<()>;
+    pub fn resize(&self, size: PtySize) -> io::Result<()>;
+    pub fn terminate(&self, grace: Duration);      // graceful -> forceful, whole tree
+
+    pub fn state(&self) -> SessionState;           // Running { pid } | Exited { exit }
+    pub fn subscribe(&self) -> broadcast::Receiver<SessionEvent>;
+
+    /// Borrow the authoritative screen. Layers 2/3 read it; nobody else feeds it.
+    pub fn screen(&self) -> impl Deref<Target = dyn Screen> + '_;
+
+    /// Recent raw output for a client that briefly lagged. `None` if `from`
+    /// fell off the ring — the caller must then re-read `screen()`.
+    pub fn delta_since(&self, from: Seq) -> Option<(Seq, Bytes)>;
+}
+
+#[derive(Clone, Debug)]
+pub enum SessionEvent {
+    Output { seq: Seq, data: Bytes },   // raw bytes, already applied to the screen
+    Screen,                             // screen changed; re-read it
+    Exited { exit: Exit },
+}
+
+// ---- wf-vt -----------------------------------------------------------------
+
+pub trait Screen: Send {
+    fn feed(&mut self, bytes: &[u8]);
+    fn resize(&mut self, size: PtySize);
+    fn size(&self) -> PtySize;
+
+    fn cursor(&self) -> (u16, u16, bool);          // col, row, visible
+    fn alt_screen(&self) -> bool;
+    fn modes(&self) -> Modes;   // bracketed paste, mouse, app cursor/keypad, win32-input (9001)
+    fn title(&self) -> Option<&str>;
+
+    fn scrollback_rows(&self) -> usize;
+    /// `idx >= 0` = visible row; `idx < 0` = scrollback, -1 nearest.
+    fn row(&self, idx: i64) -> Option<RowRef<'_>>;
+
+    /// VT bytes that reproduce this screen. Ours, not the emulator's.
+    fn dump(&self) -> Vec<u8>;
+}
+```
+
+**Deliberately NOT in the seam:**
+
+- **No registry, no session map, no ids.** `Session::spawn` returns an `Arc<Session>`; layer 2 decides
+  what a `SessionId` is and keeps the table. Layer 1 stores nothing globally.
+- **No serialization, no IPC, no protocol.** Nothing derives `Serialize`. The wire format is layer 2's.
+- **No input encoding.** Key events → bytes is layer 3. Layer 1 takes bytes on `write()`.
+  win32-input-mode and kitty flags are *reported* via `modes()`; encoding against them is the TUI's job.
+- **No terminal-query answering surface.** DA1/DSR/CPR/XTVERSION are answered **internally** off the
+  screen. Nothing above should know it happens. (This is the single biggest simplification vs nebula.)
+- **No agent knowledge.** No busy/idle, no "is this Claude", no session-id scraping, no hooks.
+  `title()` is in because it is plain OSC 0/2 screen state; interpreting it is layer 4.
+- **No rendering, selection, search or clipboard.** `row()` lends cells; the TUI draws. (Note:
+  `alacritty_terminal` *has* selection and search — we deliberately don't re-export them, so that
+  swapping the emulator stays possible.)
+- **No git, no config, no path policy.** Layer 1 takes a `cwd` and an env list and asks no questions.
+- **No daemonisation policy.** M1.5 provides `spawn_detached()` and a lock primitive; *when* to spawn
+  a host and how clients find it is layer 2.
+- **No concrete `Cell` type beyond a minimal attribute set** (text, fg, bg, bold, italic, underline,
+  inverse). Anything richer nails us to one emulator.
+
+---
+
+## Cross-platform risks
+
+| # | Risk | Windows | Unix | Fallback |
+|---|---|---|---|---|
+| 1 | **`INHERIT_CURSOR` blocks the pseudoconsole** until the startup DSR-CPR is answered. portable-pty sets it and answers nothing. | **Real, blocks M1.1** | N/A | Answer it (host-side screen, D3). Or fork to drop `0x1`. |
+| 2 | **Bit `0x8` is now `GLYPH_WIDTH_GRAPHEMES`, not `PASSTHROUGH_MODE`.** Setting it silently changes text measurement, no error. | Real footgun | N/A | Never set it. Delete the constant in any fork. |
+| 3 | **VT fidelity depends on which ConPTY services you**, and I could not confirm which inbox build first shipped post-#17510 passthrough. | Real, unquantified | N/A | D2b: ship the pinned NuGet `conpty.dll`+`OpenConsole.exe` pair. |
+| 4 | **ConPTY mediates the stream**, so byte logs are not faithful transcripts across a resize. | Real | N/A | D3: host-side screen is authoritative; never replay old bytes across a geometry change. |
+| 5 | **No `SIGWINCH`.** Resize is `ResizePseudoConsole`; the child learns via the console API. Node reads `process.stdout.columns`. | Should work, **unverified for Claude Code specifically** | Fine | Verify in M1.1. If a CLI misses resizes, re-notify explicitly — not a size jiggle. |
+| 6 | **No signals.** | Write `0x03` into the PTY, then `TerminateJobObject`. `GenerateConsoleCtrlEvent` needs console attachment and is unusable from a detached host. | `killpg` | — |
+| 7 | **Orphan containment.** | Job Object; `CREATE_BREAKAWAY_FROM_JOB` children escape; nesting limits if already inside someone's job | `setsid` + `killpg` | Accept the rare orphan. Do **not** build a `ps`-scan fallback. |
+| 8 | **`.cmd`/`.bat` shims.** npm installs `claude` as `claude.cmd`; portable-pty does its own quoting, not std's hardened path (CVE-2024-24576). | Real, week one | N/A | Resolve the shim ourselves, spawn `cmd.exe /c <resolved>` with our own quoting. M1.2. |
+| 9 | **Encoding.** ConPTY speaks UTF-8 VT, but a legacy child can emit the OEM codepage. | Possible | N/A | Lossy-decode at the emulator; assume nothing in layer 1 is valid UTF-8. |
+| 10 | **Single-instance lock.** `flock` doesn't exist. | `LockFileEx` | `flock` | One cross-platform helper. Nebula's `extern "C" fn flock` is a dead end. |
+| 11 | **Detaching the host** without popping a console window. | `DETACHED_PROCESS \| CREATE_NO_WINDOW` | `setsid` | Verify "close the launching terminal, session lives" explicitly in M1.5. |
+| 12 | **Runtime/data dirs.** `$XDG_RUNTIME_DIR` at mode `0700` has no Windows equivalent. | `%LOCALAPPDATA%`, ACLs not chmod | XDG | `directories` crate. The 0700 *security* property is layer 2's IPC-auth problem — flag it there. |
+| 13 | **IPC transport (layer 2, but it constrains us).** Rust std does not surface AF_UNIX on Windows; `tokio::net::UnixStream` is `cfg(unix)`. | Named pipes | Unix socket | Not our layer — but nothing in layer 1 may assume an fd. |
+| 14 | **WSL is not a Windows test.** `cargo test` in WSL exercises only the unix path. | — | — | CI must run native Windows, or every risk above hides. |
+| 15 | **portable-pty is stalled** (0.9.0, Feb 2025; ~18 months of unreviewed PRs). | Both | Both | Fork `pty/` (~3k lines, MIT) — which we likely do anyway for the job list — or switch to `alacritty_terminal::tty`, already in the tree. |
+| 16 | **`alacritty_terminal` breaks API every minor**, and its largest consumer (Zed) pins a fork by SHA. | Both | Both | Budget an afternoon per bump; pin a fork if it gets bad. M1.6 is the safety net. |
+
+---
+
+## What nebula does here that we should consider NOT doing
+
+1. **Don't put the emulator only in the client.** It forces you to hand-build everything a screen
+   would have given you: a second shadow vt100 parser just for cursor reports (`pty/cursor.rs`), a
+   306-line CSI scanner for DA1/DSR/kitty (`pty/kitty.rs`), an OSC scanner for the title
+   (`pty/title.rs`), another for progress (`pty/progress.rs`). Four hand-rolled byte scanners
+   standing in for one screen — and on Windows you'd need a fifth to answer ConPTY's own startup
+   handshake. (D3.)
+2. **Don't do `ps`-based process discovery.** `ps -axo pid=,ppid=,pgid=,stat=` parsed into a tree
+   before every kill, plus a `detached_job_under()` heuristic that treats a failed `ps` as "busy".
+   Unix-only, machine-wide scan for a per-session question. Job objects and process groups answer it
+   directly. Delete the idea.
+3. **Don't use `vt100` at all, and don't vendor-and-`[patch.crates-io]` anything.** Nebula vendors the
+   whole crate for a 15-line fix — which turns out to be the *same* fix as an upstream PR that has sat
+   unmerged since July 2026. That is the maintenance reality of vt100: you fork, and then you own
+   scrollback reads, reflow, `CSI f`, mouse encodings and several open panics. Separately,
+   `[patch.crates-io]` on a foundation crate rewrites the graph for every consumer and every tool.
+4. **Don't force `opt-level = 3` on all dependencies in dev builds to make attach fast.** That is a
+   symptom. The cause is replaying up to 1 MB of bytes through a parser on every session switch; the
+   cure is D3 + D5, not the profile.
+5. **Don't do the SIGWINCH "jiggle".** Resizing to `rows-1` and back to force a repaint costs a
+   visible redraw on every attach — and on Windows would trigger a conhost reflow.
+6. **Don't cap scrollback in bytes.** 1 MB of bytes is an unpredictable number of lines. Cap lines.
+7. **Don't hand-write terminal-query answering.** Once the screen is host-side, DSR/CPR/DA1 are reads.
+   Keep it internal — it is not a seam.
+8. **Don't build agent-specific output scanners into the PTY layer.** `pty/cloud.rs` scrapes a Claude
+   Cloud session id from the byte stream, with an `arm_cloud_scan()` that re-scans history. If layer 4
+   wants that it can subscribe to `SessionEvent::Output`. It does not belong under the PTY.
+9. **Don't over-tune output coalescing here.** Nebula's 5 ms hold anchored to the last flush is well
+   reasoned and we will land somewhere similar — but it should come from measurement after M1.4, not
+   be copied as a constant.
+10. **Don't let the client hold 10 000 rows × cols per attached session and then invent a memory
+    budget to claw it back** (`estimated_cells`, `drop_history`). One host-side screen per session
+    with a line cap is bounded by construction.
+
+---
+
+## Open questions for Josh
+
+1. **Is native Windows the target, or is WSL an acceptable Windows story?**
+   The biggest fork in the plan. If WSL is acceptable, D2/D2b/D6 and most of the risk table
+   evaporate, M1.2 disappears, and this becomes nebula's problem shape at maybe 40% of the cost —
+   but you lose Windows-native agent CLIs, Windows paths and Windows-hosted worktrees. If native
+   Windows is the point, M1.2 decides whether the project is viable and should be attacked early.
+   **Everything above assumes native Windows.**
+
+2. **Must sessions survive the *host* dying or being upgraded, or only the UI closing?**
+   "Only the UI" → D4 as written, simple. "Also the host" → per-session supervisor processes, which
+   on Windows means an extra IPC hop because `HPCON` can't be handed over. Roughly doubles this
+   layer. Needs an answer before M1.4.
+
+3. **How many concurrent live sessions should this comfortably hold?**
+   3–5, or 20+? A host-side emulator per live session (D3) is obviously right at 5 and worth
+   measuring at 20. Decides whether M1.4 needs an idle-session strategy.
+
+4. **Can two clients attach to one session at once?**
+   If yes: whose size wins on resize, and does one client's scroll affect the other? Small if decided
+   now, an awkward retrofit later.
+
+5. **Minimum Windows version, and are we willing to ship ~4 MB of Microsoft-redistributed ConPTY
+   beside the binary?** (D2b.) Saying no means VT fidelity varies silently with the user's OS build.
+
+6. **Does anything other than agent CLIs need to run in a pane?**
+   If it's only Claude Code / codex / cursor (VT-speaking Node apps), the emulator feature bar is low.
+   If plain shells, `vim`, `htop`, mouse and full-screen apps are first-class, the bar rises — and the
+   libghostty-vt question gets sharper sooner.

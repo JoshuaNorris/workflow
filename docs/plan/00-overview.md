@@ -1,0 +1,298 @@
+# Plan overview — reconciled
+
+Four layer plans were written in parallel on 2026-09-21 by agents that could not see each
+other's work. This document reconciles them: what is settled, where they disagreed, what the
+critical path is, and what is still blocked on Josh.
+
+Read this first. The layer docs are the detail:
+
+| | Layer | Doc | Lines |
+|---|---|---|---|
+| 1 | Foundation — PTY, emulation, supervision | [01-foundation.md](01-foundation.md) | 549 |
+| 2 | Daemon & state — IPC, store, git | [02-daemon.md](02-daemon.md) | 789 |
+| 3 | TUI — ratatui app, tree, panes, input | [03-tui.md](03-tui.md) | 892 |
+| 4 | Agent integration — harnesses, status, worktrees | [04-agents.md](04-agents.md) | 495 |
+
+---
+
+## Premises from the brief that turned out to be wrong
+
+Both were mine, and both were corrected by agents reading primary sources. Recorded here so
+nobody re-derives them.
+
+**1. "portable-pty doesn't pass the modern ConPTY flags."** False. It passes
+`INHERIT_CURSOR | RESIZE_QUIRK | WIN32_INPUT_MODE` (read directly from
+`wezterm/wezterm:pty/src/win/pseudocon.rs`), and the flag values in the brief were transposed.
+More to the point, **Microsoft deleted all three flags in 2024** — PR microsoft/terminal#17510
+removed `VtEngine`, making passthrough unconditional at roughly 20× throughput, and
+`WIN32_INPUT_MODE` is now negotiated in-band via `CSI ? 9001 h`. The flags are harmless no-ops.
+
+> **Live footgun:** bit `0x8` was reassigned to `PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES`, and
+> portable-pty still carries a dead `PSEUDOCONSOLE_PASSTHROUGH_MODE = 0x8` constant. Enabling
+> it to "modernise" the code silently changes text measurement, with no error.
+
+**2. "The emulator choice is vt100+vte versus libghostty-vt."** Both rejected — see below.
+
+---
+
+## Settled
+
+### Terminal emulation — `alacritty_terminal` 0.26 *(Layer 1 D1)*
+
+Neither option in the brief survives contact:
+
+- **`vt100`** is dormant 14 months with 21 open PRs and a single maintainer, and — decisively —
+  **published `vt100` has no API to read scrollback rows at all.** `scrollback_rows()` is itself
+  an unmerged PR; nebula only has it because they added it. We could not implement the `Screen`
+  seam on it. The DECSTBM fix nebula vendored is also still an open upstream PR (#33).
+- **`libghostty-vt`** is the best emulator and the wrong foundation *now*: its `build.rs` needs
+  **Zig 0.16.x on PATH and git-clones Ghostty during `cargo build`**, Windows static-link fixes
+  land after published 0.2.1, and its own C header says the API "is definitely going to change."
+  Its Windows CI is genuinely green, which was better than expected. Revisit when it stabilises.
+- **`alacritty_terminal` 0.26.0** is pure Rust, ships Windows as a target, and handles
+  top-anchored scroll regions correctly out of the box — the exact bug nebula hand-patched.
+  Real scrollback (`Line(i32)`, negative = history), reflow, OSC 8, kitty keyboard.
+  Costs: 0.x breaks on every minor, no VT serializer (we write ~200 lines of grid→VT dump for
+  persistence), and Zed pins a fork by SHA rather than tracking releases.
+
+### The emulator runs where the PTY is — not in the client *(Layer 1 D3, resolves Layer 3's fork)*
+
+Layer 3 raised client-side vs daemon-side as a cross-layer fork it couldn't settle alone.
+Layer 1 settles it: **daemon-side.** Nebula splits bytes (daemon) from parser (client), and that
+split forced four hand-rolled byte scanners — a second shadow vt100 parser for cursor reports, a
+306-line CSI scanner, OSC title, OSC progress. On Windows we'd need a fifth just to answer
+ConPTY's own startup handshake. Host-side emulation makes DSR/CPR/DA1 free, makes attach cheap,
+and deletes the SIGWINCH-jiggle hack.
+
+Consequence for Layer 2's protocol: the wire carries **screen snapshots and deltas, not raw bytes.**
+
+### IPC — named pipe + unix socket on tokio's own primitives *(Layer 2 D1, revised)*
+
+Still tokio, but **the original reason was wrong and has been retracted.** The first version of
+this plan said `interprocess` cannot set a Windows named-pipe DACL. It can, and more safely than
+tokio: `os::windows::local_socket::ListenerOptionsExt::security_descriptor()` fed by
+`SecurityDescriptor::deserialize(sddl)` is a safe path, where tokio's only route is
+`unsafe create_with_security_attributes_raw` plus hand-rolled
+`ConvertStringSecurityDescriptorToSecurityDescriptorW`/`LocalFree`.
+
+The honest reasons to still pick tokio: its "uniform API" benefit is largely illusory (cfg-gated
+single-variant enums, two different sealed traits for access control), it buys nothing on the unix
+half (it wraps tokio's UDS, and its `mode()` doesn't work on macOS anyway), and it is
+single-maintainer with a "passive" badge — where open issue #95 is a *failing test on the
+security-descriptor path itself*. The choice is also deferrable: `interprocess` can be taken as an
+SDDL helper only, while keeping tokio's transport.
+
+> **Security — must fix, not optional.** A Windows named pipe with the default security
+> descriptor grants **read access to Everyone** (verified verbatim from Microsoft's docs). On our
+> protocol that is every byte of every agent's terminal output. Fix is SDDL, about half a day.
+> The same doc warns that granting `FILE_GENERIC_WRITE` implies `FILE_CREATE_PIPE_INSTANCE` — a
+> write grant lets a client hijack the pipe name.
+>
+> **Scope caveat, marked as inference:** that another standard user cannot obtain a *write* handle
+> follows from the access-rights table but is never stated outright by Microsoft. Treat the read
+> exposure as confirmed and the write protection as unverified.
+
+### Status detection — Claude Code's HTTP hooks, not screen-scraping *(Layer 4 D1)*
+
+Verified live against Claude Code 2.1.278: `"type": "http"` hooks work. A local listener received
+POSTs for `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and `SessionEnd`, with our
+`Authorization: Bearer` header honoured. This deletes nebula's entire hook-installation problem —
+no script on disk, no shell, no Windows `.ps1`/`.sh` fork, no env-var guard. Nebula's
+`installer.rs` is 1,024 lines; ours should be under 100.
+
+Also verified: **`--settings` hooks merge with the user's own** (our Stop hook fired *and* Josh's
+`archive-flush.ps1` ran), so we use a per-session `--settings` file and never write to a file Josh
+owns. And **`--session-id <uuid>` works**, so we mint the id before launch and skip nebula's
+session-id discovery dance.
+
+`SessionStart` rejects HTTP hooks. We don't need it.
+
+### App architecture — `view` takes `&Model`, never `&mut` *(Layer 3 D2)*
+
+The diagnosis of nebula's 8,085-line `ui.rs`: its signature is `draw(f, app: &mut App)`, so the
+draw pass is also where hit-testing, scroll clamping and cursor placement get written back.
+Model/Msg/update/view with a plain `Vec<Effect>`, no framework; `view` returns a `LayoutReport`
+the loop applies afterwards. Plus overlays as trait objects in their own files (nebula has two
+parallel 17-arm matches over its `Overlay` enum), a 500-line-per-file CI check, and tests out of
+the module — 34,600 of `event_loop.rs`'s 35,398 lines are inline tests.
+
+### Smaller settled calls
+
+| Decision | Choice | Source |
+|---|---|---|
+| Pane widget | Write our own (~180 lines), not `tui-term` | L3 D3 |
+| Wire protocol | `[u32 LE len][payload]`, MessagePack, `WORKFLOW_WIRE=json` toggle | L2 D2 |
+| Persistence | Plain JSON, atomic rewrite, debounced, behind a `Store` trait — not SQLite | L2 D3 |
+| Single-instance | The listener *is* the lock; no separate lockfile dance | L2 D4 |
+| Git | Shell out to `git`, not `gix`/`git2` | L2 D5 |
+| Hook callback | Agent hooks hit our own CLI over the same pipe — no second HTTP listener | L2 D6 |
+| Process containment | Job Objects + `KILL_ON_JOB_CLOSE`; delete nebula's `ps`-sweep | L1 D6 |
+| Key events | Filter to `Press` — Windows emits `Release` unconditionally | L3 |
+
+`tui-term` is documented as a genuine fallback, not a dead end — the Layer 3 agent corrected
+itself on this: it *is* maintained (0.3.4, 2026-09-01) and is *not* hard-wired to vt100. The
+reasons to write our own are narrower — no width/continuation API, and it bakes the scroll offset
+into screen coordinates.
+
+### Library facts worth not re-deriving
+
+Verified against primary sources; several contradict the obvious assumption.
+
+- **`rmp-serde` encodes enum variants by NAME, not index** — read from its source; its own docs say
+  the opposite and upstream issue #327 admits the doc bug. Inserting or reordering protocol
+  variants is therefore safe, which for a protocol that will churn weekly is the whole argument
+  for it.
+- **`bincode` is disqualified outright** — RUSTSEC-2025-0141, unmaintained, no patched version.
+  `ciborium` is dormant (no release since Jan 2024).
+- **`git2` 0.21.0 *does* have full worktree CRUD** (`Repository::worktree()` wrapping
+  `git_worktree_add`). The case against it is cost, not capability — a `cc` build of libgit2 plus
+  unconditional `libz-sys` for a verb we get free from a subprocess we already require.
+  **`gix` genuinely cannot create worktrees** (confirmed four ways, including an open WIP PR by the
+  maintainer with `[ ] create` unticked).
+- **`first_pipe_instance` is self-cleaning** — instances vanish when the last handle closes,
+  including on process death. No stale artifact, unlike a unix socket. Windows' single-instance
+  story is *better* than unix's here, not worse.
+- **`DETACHED_PROCESS` alone** gives both no-window and survives-terminal-close;
+  `CREATE_NO_WINDOW` is documented as ignored alongside it. The usual both-flags incantation is
+  cargo cult.
+- **macOS cannot reliably `chmod` a unix socket**, so the `0700` parent directory is the entire
+  access-control story there. Linux abstract-namespace sockets have no permissions at all.
+- **AF_UNIX on Windows is dead for tokio** — issue #2201 is "no plans", and the mio and std PRs
+  both closed unmerged. Named pipes are not a preference.
+- **Loopback TCP is not a shortcut** — Rust's std cannot set a Windows file ACL at all, and
+  peer-PID is unusable for authorization on all three platforms.
+- **`redb` 4.3.0 is the escape hatch if JSON stops scaling**, not SQLite — pure Rust, stable file
+  format, Windows in CI, 4 open issues. `sled` and `fjall` ruled out.
+- **The `directories` crate's GitHub repo is archived** (moved to Codeberg) and imposes an XDG-ism
+  on Windows. Still recommended, but know what you're adopting.
+
+---
+
+## Answered by Josh — 2026-09-21
+
+1. **Native Windows.** Not WSL. All four plans stand as written; the ~40% saving is deliberately
+   declined so Claude Code keeps running as the existing `claude.cmd` install. *(L1 Q1)*
+2. **Sessions survive the UI closing only, not the daemon dying.** *(L1 Q2, L2 Q1)* — a daemon
+   restart leaves panes blank, as nebula's does. Layer 1 does **not** double; no grid→VT serializer
+   is needed for v1; Layer 2's store holds no scrollback.
+3. **Claude Code only.** *(L4 Q1)* — the harness table collapses to one entry and M4.6 (harness
+   config file) is cut from v1. Status detection is HTTP-hooks-only with no screen-scraping
+   fallback to build, since no second harness needs one.
+4. **Worktrees are first-class — but optional per project.** *(L2 Q4, L4 D6)* — this is **not**
+   Layer 4's D6 as written. See below.
+
+### Worktrees: first-class, but not mandatory
+
+Josh: *"there will be some projects where we will not use worktrees, so we need to allow for that."*
+
+So a session lives in **either** a worktree we created **or** the repo's own working directory,
+and the difference is visible all the way up:
+
+- **Tree shape.** The middle level is not always present. `project → worktree → session` and
+  `project → session` must both render, and rollup has to work across a ragged tree. Layer 3's D4
+  assumed a uniform three-level tree — this needs revisiting at M3.1.
+- **Cleanup asymmetry — the important one.** We may remove a worktree we created. We must **never**
+  remove, reset or prune the user's own working directory. Ownership has to be recorded on the
+  session at creation, not inferred later from the path.
+- **Layer 4 D6 ("we own them") holds only for the worktree case.** For a plain-cwd session we own
+  nothing: no branch creation, no cleanup, no reconcile.
+- **Layer 2's M2.4** keeps its full size (worktree discovery and reconcile are still needed), and
+  gains a nullable worktree on the session entity plus an explicit `created_by_us` flag.
+
+## Still open
+
+- **Do you see permission prompts, or bypass them?** *(L4 Q2)* — deferred by Josh, to settle while
+  building. Affects how much M4.2 demonstrates, not what gets built: the status machine handles
+  both paths. Revisit before M4.5 (status hardening), which is where the cost would land.
+
+### Recommendations on the rest, to decide without asking
+
+- **Pipe DACL at M2.1, not M2.6.** It's half a day and it's a data-exposure hole. The Layer 2 plan
+  puts it at M2.6 and calls it deferrable; I disagree — read exposure is confirmed, and the
+  mitigation is small enough that deferring it only risks forgetting it.
+- **No remote/ssh sessions in v1.** A yes would need a third transport designed now.
+- **Daemon does not outlive logoff.** Matches nebula.
+- **Ship the pinned ConPTY redistributable** (~4 MB, `conpty.dll` + `OpenConsole.exe`) beside the
+  binary. Saying no means VT fidelity varies silently by the user's Windows build. *(L1 D2b)*
+- **One indented tree, not Miller columns.** Nebula actually ships three columns; the tree is what
+  the README describes and what Josh asked for, and it's cheaper. *(L3 fork)*
+- **Do not adopt sessions we didn't launch.** Reintroduces every settings-clobber problem. *(L4)*
+
+---
+
+## Critical path
+
+`M*.0` in three separate plans is the same blocker: **there is no Rust toolchain on this machine.**
+No `cargo`, no `rustc`, no MSVC compiler (the `Visual Studio\2022` directory exists but is empty),
+no Zig. Git 2.53.0 is present; WSL2 Ubuntu is installed but stopped.
+
+Once that exists, the useful property of these plans is that **Layer 2 and Layer 3 can run for a
+while with no Layer 1 at all**:
+
+```
+M0  toolchain: rustup + MSVC Build Tools, workspace skeleton, CI matrix
+     │
+     ├── M2.1 transport + handshake + auto-spawn ──── M2.2 store ── M2.3 deltas ── M2.4 git
+     │         (no Layer 1 dependency)
+     │
+     ├── M3.0 something on screen (half a day) ── M3.1 tree ── M3.2 app skeleton
+     │
+     └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
+                                                            │
+                        M2.5 registry + PTY plane ──────────┘
+                        M3.3 pane widget ───────────────────┘
+                                  │
+                        M4.0 launch ── M4.1 hook channel ── M4.2 status machine ◄── the money demo
+```
+
+**M4.2 is the milestone that makes this feel like the product**: yellow while the agent works, red
+when it wants you, green when it finishes.
+
+Two things to do early because they are cheap and de-risk a lot:
+
+- **M3.0 is half a day and puts something on screen.** Do it first for morale.
+- **Spike the `Stop` hook payload before M4.2.** The live payload carries `"background_tasks":[]`.
+  If that enumerates live subagents, we can gate "turn finished" on the payload itself and delete
+  roughly 400 lines of subagent-tracking. Half a day to find out. *(L4)*
+
+---
+
+## Windows traps found, worth not rediscovering
+
+| Trap | Consequence | Source |
+|---|---|---|
+| `Event::Paste` never fires on Windows (crossterm reads `INPUT_RECORD`s, never ANSI input) | **Multi-line paste into an agent submits after line one.** Product-relevant. Exit: `termina` + `ratatui-termina`, gated at M3.4 | L3 |
+| `KeyEventKind::Release` emitted unconditionally on Windows | Every key fires twice unfiltered | L3 |
+| Windows Terminal never sets `COLORTERM` (MS issue open since 2021; fix PR closed unmerged 2026-09-02) | Any COLORTERM truecolor check reports "no" on our primary target | L3 |
+| `Command::new("claude")` fails on Windows — install is `claude.cmd` + an extensionless sh script; `CreateProcess` only appends `.exe` | We need our own PATH+PATHEXT resolution, absolute path handed to Layer 1 | L4 |
+| Command-hook shell is machine-dependent (ran under `/usr/bin/bash` here, eating backslash paths) | Same JSON behaves differently per box — HTTP hooks sidestep it | L4 |
+| ConPTY `INHERIT_CURSOR` blocks until something answers a DSR-CPR, and portable-pty answers nothing | Blocks M1.1 unless handled | L1 |
+| `HPCON` can't be handed to another process | Per-session supervisor processes are a unix-only idea; survivability must be at the data level | L1 |
+| `tokio::net::UnixStream` is `cfg(unix)`; no AF_UNIX in Rust std on Windows | Named pipes, and the `0700 runtime dir` auth model has no Windows equivalent | L1→L2 |
+| `process-wrap` 10.0 does Job Objects but doesn't compose with portable-pty (which spawns the child itself) | ~150 lines per platform are ours | L1 |
+
+Nebula has **zero** Windows support — no `cfg(windows)` anywhere in the crate, `sh -lic`,
+`nix::setsid`, and macOS/iTerm2 workarounds including a 2-second mode re-assert timer we should
+not port. Every item above is ours to solve with no prior art in the reference.
+
+---
+
+## Scale check
+
+What we are choosing not to inherit:
+
+| | nebula | proposed |
+|---|---|---|
+| Protocol version | 40 | 1 |
+| Request variants | 43 | 15 |
+| Entity types | 6 | 3 |
+| Store migrations | 27 (incl. columns for deleted features) | 0 — JSON |
+| Daemon crate | 20,142 lines | — |
+| TUI crate | ~17,500 production lines, 45 modules | — |
+| Hook installer | 1,024 lines | <100 |
+
+Layer 4 proposes **14 "never build"** and **5 "maybe later"** cuts. Headline: PR rows + issues
+modal (~6,000 lines), agent presets (~2,100 lines), cloud/ssh/tunnels, update checks,
+session-title sync, auto-title-by-prompt-injection (it spends your tokens to fill a UI label), the
+agent-facing `nebula worktree`/`spawn`/`open` CLI, background-session detection, Cursor/Pi/Muse
+harnesses, model catalogues, prompt history. **Nothing is applied — all of it is yours to approve.**
