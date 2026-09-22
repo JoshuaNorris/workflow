@@ -1,0 +1,15 @@
+# Project-local cargo settings. Cargo reads this for any command run from
+# inside the repo, so the aliases below work from the root or from a crate
+# directory, and they follow the repo rather than the machine.
+
+[alias]
+# `cargo start` — launch the TUI. The one command to remember.
+start = "run -p wf-tui"
+
+# `cargo start-release` — the same thing built optimised, for when a debug
+# build's redraw speed is the thing under suspicion rather than the code.
+start-release = "run -p wf-tui --release"
+
+# `cargo lint` — what has to pass before a commit: clippy over the tests and
+# the binary too, warnings fatal.
+lint = "clippy --all-targets --all-features -- -D warnings"
