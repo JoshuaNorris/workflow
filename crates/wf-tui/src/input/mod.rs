@@ -196,6 +196,16 @@ pub enum Action {
     NewTask,
     /// Say something to the selected session without taking its pane.
     Prompt,
+    /// Point the app at another folder. It stays pointed at it, restarts
+    /// included.
+    AddProject,
+    /// Take a project out of the list. Nothing on disk is touched — which is
+    /// the whole difference between this and putting a worktree away, and why
+    /// the two are worded as carefully as they are.
+    Forget,
+    /// Stop the background process and leave. The one way to end every session
+    /// deliberately rather than by closing what they are running in.
+    StopDaemon,
     /// Put the cursor on this node, unfolding whatever hides it.
     ///
     /// Not bindable — no chord produces it, so it never reaches the help
@@ -226,6 +236,9 @@ impl Action {
             Action::Jump => "jump to",
             Action::NewTask => "new task",
             Action::Prompt => "say something",
+            Action::AddProject => "add a project",
+            Action::Forget => "forget this project",
+            Action::StopDaemon => "stop everything and quit",
             Action::Select(_) => "jump to",
         }
     }

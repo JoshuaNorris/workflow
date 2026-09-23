@@ -51,6 +51,9 @@ pub struct App {
     /// told is on the pane, because it is per session.
     pending: Option<(u16, u16)>,
     resize_due: Option<Instant>,
+    /// Set by the one command that ends the daemon too. Read after the loop
+    /// returns, by whoever has an address to say it to.
+    stop_daemon: bool,
 }
 
 impl App {
@@ -63,7 +66,14 @@ impl App {
             io: None,
             pending: None,
             resize_due: None,
+            stop_daemon: false,
         }
+    }
+
+    /// Whether the app left by way of "stop everything", so the daemon is owed
+    /// a word before the process goes.
+    pub fn asked_to_stop_the_daemon(&self) -> bool {
+        self.stop_daemon
     }
 
     /// Where the daemon's requests go.
@@ -144,6 +154,10 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::Quit => return false,
+                Effect::StopDaemon => {
+                    self.stop_daemon = true;
+                    return false;
+                }
                 Effect::PaneWrite(data) => {
                     if let (Some(pane), Some(io)) = (&self.model.pane, &mut self.io) {
                         io.send(Request::Input {

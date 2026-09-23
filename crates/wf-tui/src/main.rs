@@ -67,14 +67,21 @@ async fn main() -> io::Result<()> {
         Theme::resolve(pref, detected, caps),
         caps,
     );
-    let outbox = link::spawn(link::address(), tx);
+    let address = link::address();
+    let outbox = link::spawn(address.clone(), tx);
     let mut app = App::new(model).with_outbox(Box::new(outbox));
     let result = run(&mut app, &mut terminal, &mut rx).await;
 
     let _ = leave(terminal.backend_mut());
     // Dropping the terminal hands the console its original modes back. The
-    // sessions are the daemon's and carry on without us.
+    // sessions are the daemon's and carry on without us — unless this is the
+    // one way out that takes them with it, which is said here rather than
+    // through the link task, because that task is not guaranteed another turn
+    // before the process goes.
     drop(terminal);
+    if app.asked_to_stop_the_daemon() {
+        let _ = link::shutdown(&address).await;
+    }
     result
 }
 

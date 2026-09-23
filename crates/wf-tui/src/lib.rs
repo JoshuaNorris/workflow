@@ -20,6 +20,7 @@
 //!   terminal can render.
 //! * [`term`] — the pane's screen seam, the screen the daemon sends, and the
 //!   widget that draws it.
+//! * [`launch`] — starting the background process when nothing answers.
 //! * [`link`] — the connection to the daemon, kept up on a task of its own.
 //! * [`pacer`] — how often a frame is allowed.
 //! * [`app`] — the loop that joins them, generic over the backend.
@@ -28,6 +29,7 @@
 pub mod app;
 pub mod harness;
 pub mod input;
+pub mod launch;
 pub mod link;
 pub mod model;
 pub mod msg;

@@ -10,9 +10,14 @@
 //! typed at nothing should go nowhere, and everything else the app asks for is
 //! asked again once the link is back — the snapshot that follows `Up`
 //! re-attaches the pane.
+//!
+//! **Nothing answering is not a dead end.** With no daemon there, one is
+//! started ([`crate::launch`]); with a daemon there that was built against a
+//! different wire, it is asked to stop and replaced. Both used to be a sentence
+//! in the pane telling you what to type in another terminal.
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::{self, Sender, UnboundedReceiver, UnboundedSender};
@@ -22,6 +27,7 @@ use wf_core::proto::{Event, Request};
 use wf_core::transport::{self, ClientStream};
 use wf_core::WIRE_FINGERPRINT;
 
+use crate::launch;
 use crate::msg::{LinkEvent, Msg};
 
 /// How long between attempts to reach a daemon that is not answering.
@@ -52,13 +58,45 @@ pub fn spawn(address: String, app: Sender<Msg>) -> LinkOutbox {
 }
 
 async fn run(address: String, app: Sender<Msg>, mut requests: UnboundedReceiver<Request>) {
+    // When we last started one, so a daemon that will not stay up is not
+    // started again on every retry.
+    let mut started: Option<Instant> = None;
+    // Whether we have already replaced a daemon for being built from different
+    // code. Twice means the one on disk is the wrong one, and starting a third
+    // would loop for ever.
+    let mut replaced = false;
     loop {
         let reason = match transport::connect(&address).await {
             Ok(stream) => match connected(stream, &app, &mut requests).await {
                 Ended::AppGone => return,
-                Ended::Lost(reason) => reason,
+                Ended::Lost(reason) => {
+                    replaced = false;
+                    reason
+                }
+                Ended::Stale if replaced => {
+                    "the daemon beside this app was built from different code; rebuild it".into()
+                }
+                Ended::Stale => {
+                    replaced = true;
+                    // Ours to replace: it is running our code from an older
+                    // build, and nothing can be said to it until it has gone.
+                    let _ = shutdown(&address).await;
+                    started = None;
+                    "replacing a daemon built from different code".into()
+                }
             },
-            Err(e) => unreachable_reason(&e),
+            Err(e) => {
+                let why = unreachable_reason(&e);
+                if launch::worth_trying(&why, started, Instant::now()) {
+                    started = Some(Instant::now());
+                    match launch::start() {
+                        Ok(pid) => format!("starting the background process ({pid})"),
+                        Err(e) => e.to_string(),
+                    }
+                } else {
+                    why
+                }
+            }
         };
         if app.send(Msg::Link(LinkEvent::Down(reason))).await.is_err() {
             return;
@@ -79,6 +117,20 @@ enum Ended {
     /// The app has stopped listening; so does the link.
     AppGone,
     Lost(String),
+    /// A daemon built against a different wire. There is nothing to say to it
+    /// and nothing to wait for; it is replaced.
+    Stale,
+}
+
+/// Ask whatever is listening to stop, and say nothing else.
+///
+/// Sent before any handshake, which is the point: the client that most needs to
+/// say this is one the daemon has just refused as incompatible. Whether it is
+/// heard cannot be known from here — the daemon answers by going away.
+pub async fn shutdown(address: &str) -> io::Result<()> {
+    let mut stream = transport::connect(address).await?;
+    codec::write(&mut stream, &Request::Shutdown).await?;
+    stream.shutdown().await
 }
 
 async fn connected(
@@ -125,11 +177,7 @@ async fn relay(
 ) -> Ended {
     match events.recv().await {
         Some(Ok(Event::Welcome { .. })) => {}
-        Some(Ok(Event::Incompatible { .. })) => {
-            return Ended::Lost(
-                "the daemon was built from different code; stop it and start it again".into(),
-            )
-        }
+        Some(Ok(Event::Incompatible { .. })) => return Ended::Stale,
         Some(Ok(other)) => return Ended::Lost(format!("unexpected greeting: {other:?}")),
         Some(Err(reason)) => return Ended::Lost(reason),
         None => return Ended::Lost("the daemon closed the connection".into()),

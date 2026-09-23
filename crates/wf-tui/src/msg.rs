@@ -47,6 +47,12 @@ pub enum Effect {
     PaneWrite(Vec<u8>),
     /// Anything else for the daemon.
     Send(Request),
+    /// Stop the daemon, then leave. Its own effect rather than a `Send` and a
+    /// `Quit`, because the request has to be *written* before the process goes
+    /// — and the loop cannot know that a request handed to the link task ever
+    /// reached the socket. The loop sends this one itself, synchronously, on
+    /// its way out.
+    StopDaemon,
     /// A named command for the harness, chosen from the jump list. The id is
     /// the harness's own; Layer 3 never looks inside it. Nothing carries these
     /// out yet — Layer 4 is what they are for — so the loop drops them, and the

@@ -12,7 +12,10 @@
 //!
 //! The harness's named actions sit in the same list, under a marker, because
 //! "the thing I want" is one question and answering it in two lists is worse
-//! than answering it in one.
+//! than answering it in one. So do the app's own rare ones — forgetting a
+//! project, stopping the background process — which have no key for the same
+//! reason: a thing you cannot undo should have to be read before it is chosen,
+//! and a list you type into is where reading happens.
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -39,7 +42,12 @@ enum Target {
     Node(u64),
     /// A named command, handed back to the harness.
     Harness(&'static str),
+    /// One of the app's own, dispatched like any key's.
+    App(Action),
 }
+
+/// The app's own commands, offered here rather than bound to a letter.
+const COMMANDS: &[Action] = &[Action::Forget, Action::StopDaemon];
 
 struct Candidate {
     /// What is matched against and shown: the name, plus where it lives, so two
@@ -93,6 +101,13 @@ impl Jump {
                 text: action.label.to_string(),
                 name_at: 0,
                 target: Target::Harness(action.id),
+            });
+        }
+        for &action in COMMANDS {
+            all.push(Candidate {
+                text: action.label().to_string(),
+                name_at: 0,
+                target: Target::App(action),
             });
         }
 
@@ -176,6 +191,7 @@ impl Jump {
                 fx.push(Effect::Harness(id));
                 OverlayOutcome::Close
             }
+            Target::App(action) => OverlayOutcome::Act(action),
         }
     }
 
@@ -347,7 +363,7 @@ impl Jump {
         // Windows worktree path spends a hundred characters getting to the
         // part that tells one session from another. The end is what you
         // typed and what you are reading.
-        let marker = matches!(candidate.target, Target::Harness(_));
+        let marker = !matches!(candidate.target, Target::Node(_));
         let skip = cut(&candidate.text, width, marker);
         if skip > 0 {
             spans.push(Span::styled(

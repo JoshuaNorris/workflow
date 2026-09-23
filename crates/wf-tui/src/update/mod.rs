@@ -10,6 +10,7 @@ mod daemon;
 mod mouse;
 mod overlay;
 mod pane;
+mod projects;
 mod tree;
 
 pub use agent::harness;

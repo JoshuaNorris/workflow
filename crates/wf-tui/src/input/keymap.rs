@@ -55,6 +55,12 @@ const DEFAULT: &[Binding] = &[
     // happens behind `/`.
     bind(KeyChord::char('n'), Action::NewTask),
     bind(KeyChord::char('p'), Action::Prompt),
+    // And the letter M2 adds. Pointing the app at a folder is the first thing
+    // anyone does with it and there is no arrow for it, which is the rule
+    // below; forgetting one and stopping the daemon are rare and irreversible
+    // enough to belong in the jump list instead, where they have to be read
+    // before they can be chosen.
+    bind(KeyChord::char('a'), Action::AddProject),
     // Esc is the only way out. `q` is a letter like any other, and letters are
     // reserved (Q5) — a fold-all key that quits by mistype is worse than one
     // more Esc.
