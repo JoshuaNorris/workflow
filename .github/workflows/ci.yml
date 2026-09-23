@@ -1,0 +1,64 @@
+# The M0 matrix: every push and pull request, checked on the two kinds of
+# machine this is meant to run on. The three commands are the same three that
+# have to be green before a commit here — `cargo fmt --check`, `cargo lint`
+# (the alias in .cargo/config.toml, so CI and a developer run one definition)
+# and `cargo test` — and nothing else. The two structural rules (no file over
+# 500 non-test lines, the terminal library named in two files only) are tests,
+# so running the suite runs them; if this file ever grows a bespoke step for
+# either, something has gone wrong.
+#
+# `windows-latest` is the runner that matters most and the one that hides the
+# least: WSL is not a Windows test, and the Windows traps in the plan overview
+# were all found on real Windows. `ubuntu-latest` is the first Linux this
+# project has ever been built on.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch makes the older run's answer irrelevant.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Backtraces from a failing test are the one thing a log needs and a local
+  # run already has.
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      # rustup reads rust-toolchain.toml: the channel and the two components,
+      # so the toolchain here is the one a developer gets.
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo lint
+
+      - name: Test
+        run: cargo test --workspace
