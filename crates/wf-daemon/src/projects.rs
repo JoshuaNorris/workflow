@@ -32,7 +32,7 @@ impl Daemon {
         let path = tidy(path)?;
         if !path.is_dir() {
             return Err(io::Error::other(format!(
-                "{} is a file, not a folder",
+                "{} is not a folder",
                 path.display()
             )));
         }
@@ -85,6 +85,10 @@ impl Daemon {
     /// cut, not a branch. Reclaiming a worktree is the verb that removes
     /// something, and it is a different one.
     pub fn forget_project(&self, project: EntityId) -> io::Result<()> {
+        // Held for the same reason the reconcile holds it: a sweep already
+        // inside `git worktree list` for this project would otherwise finish
+        // and put its rows back, under a project that no longer exists.
+        let _settling = self.checkout_lock();
         let worktrees: Vec<EntityId> = self.worktrees_of(project).iter().map(|w| w.id).collect();
         if self.with_world(|entities| {
             !entities
@@ -159,18 +163,33 @@ impl Daemon {
         // directory being gone is the more honest answer, and it is the answer
         // a person deleting it expects the app to have.
         let root_text = root.display().to_string();
-        let cuts: Vec<&Cut> = found
+        let live: Vec<&Cut> = found
             .iter()
             .filter(|c| !same_path(&row.path, &c.path) && !same_path(&root_text, &c.path))
             .filter(|c| c.path.exists())
             .collect();
         for gone in self.worktrees_of(project) {
-            if !cuts.iter().any(|c| same_path(&gone.path, &c.path)) {
+            if !live.iter().any(|c| same_path(&gone.path, &c.path)) {
                 self.drop_worktree(gone.id);
             }
         }
+
+        // **Only the repository itself takes in strangers.** Git lists the main
+        // checkout first, so that is how we know. A project registered *on* a
+        // linked worktree would otherwise grow a row for the main checkout and
+        // for every sibling worktree of the repository — the same directories
+        // appearing under two projects, once as ours and once as not, which is
+        // a tree that lies and a "put away" that is accepted from one row and
+        // refused from the other. Rows we cut ourselves are kept either way:
+        // they are in the list above, which is what decides removals.
+        if !found
+            .first()
+            .is_some_and(|main| same_path(&row.path, &main.path))
+        {
+            return;
+        }
         let known = self.worktrees_of(project);
-        for cut in cuts {
+        for cut in live {
             if known.iter().any(|w| same_path(&w.path, &cut.path)) {
                 continue;
             }

@@ -35,7 +35,8 @@ pub const VERSION: u32 = 1;
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Saved {
     pub version: u32,
-    /// The highest id handed out. Ids are never reused across restarts.
+    /// The last id handed out; the next one is this plus one. Ids are never
+    /// reused across restarts.
     #[serde(default)]
     pub next_id: u64,
     #[serde(default)]
@@ -109,16 +110,27 @@ impl Json {
         &self.path
     }
 
-    /// Write it out: a temporary file beside the real one, then a rename over
-    /// it. `fs::rename` replaces on Windows as well as on unix, so a reader
-    /// sees either the old document or the new one and never half of either.
+    /// Write it out: a temporary file beside the real one, flushed to the disk,
+    /// then a rename over the real one. `fs::rename` replaces on Windows as
+    /// well as on unix, so a reader sees either the old document or the new one
+    /// and never half of either.
+    ///
+    /// The flush is not ceremony. Without it the rename can land before the
+    /// bytes do, and a machine that loses power in between comes back to a
+    /// truncated document — which is unreadable, which means every project and
+    /// every `ours` flag is gone. That is the one loss in this file that cannot
+    /// be worked out again.
     fn write(&self, saved: &Saved) -> io::Result<()> {
+        use std::io::Write;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let text = serde_json::to_string_pretty(saved).map_err(io::Error::other)?;
         let tmp = self.path.with_extension("json.new");
-        std::fs::write(&tmp, text.as_bytes())?;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&tmp, &self.path)
     }
 
@@ -127,12 +139,22 @@ impl Json {
     /// hand-edited it into a syntax error should be able to see what they did.
     fn set_aside(&self, why: &str) {
         let spoiled = self.path.with_extension("json.unreadable");
-        let _ = std::fs::rename(&self.path, &spoiled);
-        crate::log(format_args!(
-            "could not read {} ({why}); it is now {} and this daemon starts empty",
-            self.path.display(),
-            spoiled.display()
-        ));
+        let moved = std::fs::rename(&self.path, &spoiled);
+        // Said exactly: a message naming a file that is not there sends someone
+        // looking for the wrong thing, and if the move failed the original is
+        // still where it was and the next save will go over it.
+        match moved {
+            Ok(()) => crate::log(format_args!(
+                "could not read {} ({why}); it is now {} and this daemon starts empty",
+                self.path.display(),
+                spoiled.display()
+            )),
+            Err(e) => crate::log(format_args!(
+                "could not read {} ({why}), and could not move it aside either ({e}); \
+                 this daemon starts empty and will write over it",
+                self.path.display()
+            )),
+        }
     }
 }
 

@@ -14,8 +14,8 @@
 //! "the thing I want" is one question and answering it in two lists is worse
 //! than answering it in one. So do the app's own rare ones — forgetting a
 //! project, stopping the background process — which have no key for the same
-//! reason: a thing you cannot undo should have to be read before it is chosen,
-//! and a list you type into is where reading happens.
+//! reason: both end whatever is running, neither is undone by doing it again,
+//! and a list you type into is where a thing gets read before it is chosen.
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};

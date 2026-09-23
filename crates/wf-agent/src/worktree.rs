@@ -135,25 +135,72 @@ pub fn create(repo: &Path, branch: &str) -> io::Result<Cut> {
     })
 }
 
-/// Every worktree git knows about, the main checkout included.
+/// Every worktree git knows about, **the main checkout first** — git documents
+/// that order, and the daemon relies on it to tell whether a project is the
+/// repository itself or one of its checkouts.
 ///
-/// This is also how a worktree cut by hand is adopted: the daemon lists them at
-/// startup and gives each one a row, marked as none of our business to remove.
+/// This is also how a worktree cut by hand is adopted: the daemon lists them
+/// every couple of seconds and gives each new one a row, marked as none of our
+/// business to remove.
+///
+/// **A checkout with no branch is still a checkout.** The first version of this
+/// only emitted one on a `branch` line, and porcelain writes `detached` instead
+/// of `branch` for a worktree whose HEAD is not on one — which is what `git
+/// rebase`, `git bisect` and `git checkout <sha>` all leave behind, i.e. normal
+/// agent work. The row then vanished from the list, the reconcile concluded the
+/// checkout was gone, and it killed the agent mid-rebase and forgot that the
+/// checkout was ours. So a record ends at the next `worktree` line, not at a
+/// `branch` line, and something without one is named after its HEAD.
 pub fn list(repo: &Path) -> io::Result<Vec<Cut>> {
     let out = git(repo, &["worktree", "list", "--porcelain"])?;
     let mut found = Vec::new();
-    let mut path: Option<PathBuf> = None;
+    let mut record = Record::default();
     for line in out.lines() {
         if let Some(rest) = line.strip_prefix("worktree ") {
-            path = Some(PathBuf::from(rest.trim()));
+            record.take(&mut found);
+            record.path = Some(PathBuf::from(rest.trim()));
         } else if let Some(rest) = line.strip_prefix("branch ") {
-            if let Some(path) = path.take() {
-                let branch = rest.trim().trim_start_matches("refs/heads/").to_string();
-                found.push(Cut { path, branch });
-            }
+            record.branch = Some(rest.trim().trim_start_matches("refs/heads/").to_string());
+        } else if let Some(rest) = line.strip_prefix("HEAD ") {
+            record.head = Some(rest.trim().chars().take(8).collect());
+        } else if line.trim() == "bare" {
+            // A bare repository is in the list and is not somewhere anything can
+            // run: no working directory, nothing to check out into.
+            record.bare = true;
         }
     }
+    record.take(&mut found);
     Ok(found)
+}
+
+/// One entry of `git worktree list --porcelain`, being read.
+#[derive(Default)]
+struct Record {
+    path: Option<PathBuf>,
+    branch: Option<String>,
+    head: Option<String>,
+    bare: bool,
+}
+
+impl Record {
+    /// Finish this entry and start the next. A checkout with no name of its own
+    /// is called after its HEAD, which is what git itself shows for one.
+    fn take(&mut self, found: &mut Vec<Cut>) {
+        let bare = std::mem::take(&mut self.bare);
+        let branch = self.branch.take();
+        let head = self.head.take();
+        let Some(path) = self.path.take() else { return };
+        if bare {
+            return;
+        }
+        let name = branch.or(head).unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into()
+        });
+        found.push(Cut { path, branch: name });
+    }
 }
 
 /// Put a worktree away. The caller has already ended anything running in it —

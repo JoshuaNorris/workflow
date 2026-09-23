@@ -133,8 +133,11 @@ fn a_session_is_not_remembered_because_its_process_is_not() {
 
     let saved: Saved = Json::at(&state).load();
     assert_eq!(saved.projects.len(), 1);
+    // The session was called `shell`, so its name is what would be in the file
+    // if sessions were written down. `Saved` having no field for them is not
+    // the assertion — somebody could add one.
     let text = std::fs::read_to_string(&state).expect("the saved tree");
-    assert!(!text.contains("Session"), "{text}");
+    assert!(!text.contains("shell"), "{text}");
     // And the counter is past the session's id, so the next daemon cannot hand
     // out an id a client is still holding on a fold.
     assert!(saved.next_id >= 2, "{saved:?}");
@@ -205,10 +208,78 @@ fn a_checkout_deleted_without_telling_git_loses_its_row_too() {
 }
 
 #[test]
+fn a_checkout_cut_between_two_sweeps_is_noticed_by_the_mtime_alone() {
+    // The other gate, on its own: nothing is missing from disk, so the only
+    // thing that can make this sweep look at git is the repository having been
+    // written to since the last one.
+    let at = scratch("mtime");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    let stamps = once(&daemon);
+    assert!(worktrees(&daemon, project).is_empty());
+
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../theirs"],
+    );
+    sweep(&daemon, stamps);
+    assert_eq!(worktrees(&daemon, project).len(), 1);
+}
+
+#[test]
+fn a_worktree_on_a_detached_head_keeps_its_row_and_its_session() {
+    // What `git rebase`, `git bisect` and `git checkout <sha>` all leave behind
+    // — which is to say, normal agent work. Porcelain writes `detached` where
+    // it would write `branch`, and the first version of the reconcile read that
+    // as "the checkout is gone": it killed the agent mid-rebase, dropped the
+    // row, and lost the fact that the checkout was ours to remove.
+    let at = scratch("detached");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../theirs"],
+    );
+    once(&daemon);
+    let before = worktrees(&daemon, project);
+    assert_eq!(before.len(), 1, "{before:?}");
+
+    git(&at.join("theirs"), &["checkout", "--quiet", "--detach"]);
+    once(&daemon);
+
+    let after = worktrees(&daemon, project);
+    assert_eq!(after.len(), 1, "it is still a checkout: {after:?}");
+    assert_eq!(after[0].id, before[0].id, "and the same row, not a new one");
+}
+
+#[test]
+fn a_project_on_a_linked_worktree_does_not_adopt_the_repository_it_came_from() {
+    // Git lists the main checkout first, which is how we know this project is
+    // not it. Without that, registering a worktree as a project grows rows for
+    // the main checkout and every sibling — the same directories under two
+    // projects, once as ours and once as not.
+    let at = scratch("linked");
+    let repo = repo(&at);
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../theirs"],
+    );
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&at.join("theirs")).expect("a project");
+    once(&daemon);
+    assert!(
+        worktrees(&daemon, project).is_empty(),
+        "{:?}",
+        worktrees(&daemon, project)
+    );
+}
+
+#[test]
 fn a_repository_nobody_has_touched_keeps_its_rows() {
-    // The gate cuts the other way too: a sweep that decides there is nothing to
-    // ask git about must leave every row where it is, not treat "did not ask"
-    // as "git said no".
+    // And a sweep that finds nothing new leaves every row where it is, rather
+    // than reading "nothing to do" as "git said no".
     let at = scratch("quiet");
     let repo = repo(&at);
     let daemon = Daemon::new();

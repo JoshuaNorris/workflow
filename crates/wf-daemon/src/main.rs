@@ -51,7 +51,7 @@ async fn main() -> ExitCode {
     let shell = Shell::detect();
     if let Err(e) = daemon.start_session(project, &shell.name(), &shell.spawn(&cwd)) {
         // Still worth serving: the client shows the project, and why the
-        // session is missing is a question for this terminal.
+        // session is missing is a question for the log.
         log(format_args!("could not start {}: {e}", shell.program));
     }
 
@@ -74,7 +74,7 @@ async fn main() -> ExitCode {
 /// Take a loopback port for agents to report on, and start listening.
 ///
 /// A daemon with no hook channel still works: agents launch, and their rows
-/// show what a process can show. It is worth one line in this terminal, though,
+/// show what a process can show. It is worth one line in the log, though,
 /// because the missing dot is otherwise a mystery.
 async fn hook_channel(daemon: &Arc<Daemon>) {
     match HookServer::bind().await {

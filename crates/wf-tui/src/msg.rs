@@ -49,9 +49,9 @@ pub enum Effect {
     Send(Request),
     /// Stop the daemon, then leave. Its own effect rather than a `Send` and a
     /// `Quit`, because the request has to be *written* before the process goes
-    /// — and the loop cannot know that a request handed to the link task ever
-    /// reached the socket. The loop sends this one itself, synchronously, on
-    /// its way out.
+    /// — and nothing can know that a request handed to the link task ever
+    /// reached the socket. The loop only records that it was asked; the binary
+    /// says it for itself once the loop has returned.
     StopDaemon,
     /// A named command for the harness, chosen from the jump list. The id is
     /// the harness's own; Layer 3 never looks inside it. Nothing carries these

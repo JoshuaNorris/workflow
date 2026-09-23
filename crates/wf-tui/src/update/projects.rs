@@ -21,7 +21,8 @@ pub fn add(m: &mut Model) {
         "add a project",
         vec![Field::new("folder — a path on this machine")],
         |values| {
-            let path = values.first().map(|p| unquote(p)).unwrap_or_default();
+            let typed = values.first().map(|p| unquote(p)).unwrap_or_default();
+            let path = here(&typed, std::env::current_dir().ok());
             // Nothing typed, nothing sent.
             (!path.is_empty()).then_some(Effect::Send(Request::AddProject { path }))
         },
@@ -44,10 +45,17 @@ pub fn forget(m: &mut Model) {
     // Says the part people are actually afraid of, first and plainly. The
     // neighbouring action in this same list removes a checkout from disk, so
     // "nothing is deleted" is the sentence that tells them apart.
+    //
+    // And then the part that is not free, which the first draft of this panel
+    // hid behind "add it again whenever you like": forgetting takes the rows
+    // with it, and a row is where *we cut this one* is written down. Re-adding
+    // the project finds the same checkouts and cannot tell whose they are, so
+    // it marks them all as not ours — and the app can no longer put them away.
     let question = format!(
         "Forget {name}? It goes off the list, and anything running in it ends. \
          Nothing on disk is touched — not the repository, not a checkout, not a branch. \
-         Add it again whenever you like."
+         Add it again whenever you like: the checkouts come back as rows, but no longer \
+         as ones this app may remove."
     );
     let confirm = Confirm::ask(
         "forget",
@@ -98,6 +106,24 @@ fn project_of(m: &Model) -> Option<EntityId> {
     None
 }
 
+/// A relative path, made absolute **here** — where the person typing it is.
+///
+/// The daemon is the one that resolves paths, and its working directory is
+/// wherever the app that started it was launched from, which may be a different
+/// session, a different day and a different folder. `..\sibling` typed into this
+/// form means the sibling of *this* window's folder, so it is settled on this
+/// side while the answer is still knowable.
+fn here(typed: &str, cwd: Option<std::path::PathBuf>) -> String {
+    let path = std::path::Path::new(typed);
+    if typed.is_empty() || path.is_absolute() {
+        return typed.to_string();
+    }
+    match cwd {
+        Some(cwd) => cwd.join(path).display().to_string(),
+        None => typed.to_string(),
+    }
+}
+
 /// A path as it arrives from a file manager: quoted, and sometimes with a
 /// stray newline from the clipboard. Both are the person's path, not a
 /// different one.
@@ -113,6 +139,32 @@ fn unquote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relative_path_is_settled_where_the_person_typing_it_is() {
+        // The daemon would otherwise resolve it against its own directory,
+        // which is wherever the app that started it was launched from — another
+        // session, another day, another folder.
+        let base = std::path::PathBuf::from("C:/code/app");
+        assert_eq!(
+            here("../other", Some(base.clone())),
+            base.join("../other").display().to_string()
+        );
+        // An absolute one is left exactly as typed.
+        let full = if cfg!(windows) {
+            "D:/srv/thing"
+        } else {
+            "/srv/thing"
+        };
+        assert_eq!(here(full, Some(base.clone())), full);
+        assert_eq!(here("", Some(base.clone())), "");
+        // A Windows path with a root and no drive is not absolute, and joining
+        // it onto the current directory is what gives it that drive and nothing
+        // else — which is exactly what `\srv\thing` means when someone types it.
+        if cfg!(windows) {
+            assert_eq!(here("/srv/thing", Some(base)), "C:/srv/thing");
+        }
+    }
 
     #[test]
     fn a_path_pasted_from_a_file_manager_arrives_unquoted() {

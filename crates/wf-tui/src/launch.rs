@@ -6,10 +6,11 @@
 //!
 //! **Detached, and with no window.** On Windows `DETACHED_PROCESS` alone gives
 //! both — the usual `CREATE_NO_WINDOW` alongside it is documented as ignored,
-//! and the pair is cargo cult (the overview's library findings). On unix a
-//! process group of its own does the same job: the daemon must survive the
-//! terminal the app is in being closed, because the sessions it holds are the
-//! whole point of it being a separate process.
+//! and the pair is cargo cult (the overview's library findings). That one is
+//! watched working. On unix the daemon gets a process group of its own, which
+//! is the documented way to keep it out of the terminal's hangup and Ctrl+C,
+//! but nobody has yet watched a daemon survive its terminal closing on Linux —
+//! this machine is Windows.
 //!
 //! **Its output goes to a file**, replaced on each start. A daemon nobody can
 //! see is a daemon whose complaints nobody can read, and "could not start
@@ -35,7 +36,13 @@ pub const COOL_OFF: Duration = Duration::from_secs(3);
 /// in the same directory, and picking up a different build of the daemon from
 /// somewhere else is exactly the mismatch the handshake exists to catch.
 pub fn program() -> io::Result<PathBuf> {
-    if let Some(set) = std::env::var_os("WORKFLOW_DAEMON").filter(|v| !v.is_empty()) {
+    named(std::env::var_os("WORKFLOW_DAEMON").filter(|v| !v.is_empty()))
+}
+
+/// The same, with the override handed in rather than read. Two tests want to
+/// ask this question without changing the environment out from under a third.
+fn named(explicit: Option<std::ffi::OsString>) -> io::Result<PathBuf> {
+    if let Some(set) = explicit {
         return Ok(PathBuf::from(set));
     }
     let me = std::env::current_exe()?;
@@ -138,11 +145,39 @@ mod tests {
 
     #[test]
     fn the_daemon_is_looked_for_beside_this_binary() {
-        // Which is where `cargo build` puts it, and where the test binary is
-        // not — so this asserts the shape of the answer, not that it is found.
-        match program() {
-            Ok(found) => assert!(found.is_file(), "{found:?}"),
-            Err(e) => assert!(e.to_string().starts_with("no daemon at"), "{e}"),
-        }
+        // Whether it is *there* depends on what has been built, so that is not
+        // what this asserts. Where we looked is the decision, and it is in both
+        // answers: the path we found, or the path in the complaint.
+        let beside = std::env::current_exe()
+            .expect("this test binary")
+            .parent()
+            .expect("its directory")
+            .to_path_buf();
+        let looked_in = match named(None) {
+            Ok(found) => found,
+            Err(e) => {
+                let said = e.to_string();
+                let at = said
+                    .strip_prefix("no daemon at ")
+                    .unwrap_or_else(|| panic!("{said}"));
+                PathBuf::from(at)
+            }
+        };
+        assert_eq!(looked_in.parent(), Some(beside.as_path()), "{looked_in:?}");
+        assert!(looked_in
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("wf-daemon")));
+    }
+
+    #[test]
+    fn an_explicit_daemon_wins_over_the_one_beside_us() {
+        // `WORKFLOW_DAEMON` is how the tests point at a build that is not
+        // beside them, so it has to actually take precedence — including over a
+        // daemon that really is beside us.
+        let named = named(Some("C:/somewhere/else/wf-daemon.exe".into()));
+        assert_eq!(
+            named.expect("the one we named"),
+            PathBuf::from("C:/somewhere/else/wf-daemon.exe")
+        );
     }
 }

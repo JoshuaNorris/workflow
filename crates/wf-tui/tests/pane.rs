@@ -249,7 +249,20 @@ fn without_a_pane_the_space_says_what_it_is_waiting_for() {
     app.send(Msg::Link(LinkEvent::Down("not running".into())));
     app.draw();
     assert!(app.shows("daemon: not running"), "{}", app.dump());
-    assert!(app.shows("cargo daemon"), "and how to start one");
+    assert!(app.shows("retrying"), "and that it is still trying");
+    // And not a word about starting one by hand: the app does that itself now
+    // (M2.1), and this panel is also what shows while it is doing it.
+    assert!(!app.shows("cargo daemon"), "{}", app.dump());
+
+    app.send(Msg::Link(LinkEvent::Down(
+        "starting the background process (123)".into(),
+    )));
+    app.draw();
+    assert!(
+        app.shows("starting the background process"),
+        "{}",
+        app.dump()
+    );
 }
 
 // -- the screen seam itself ------------------------------------------------

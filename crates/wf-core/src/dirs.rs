@@ -36,7 +36,16 @@ pub fn data_dir() -> PathBuf {
 
 /// This instance's own directory: the saved tree, the log, and `agents/`.
 pub fn instance_dir() -> PathBuf {
-    data_dir().join(clean(&instance()))
+    named_instance_dir(&instance())
+}
+
+/// The same, for an instance named rather than read from the environment.
+///
+/// The name comes from `WORKFLOW_INSTANCE`, which is to say from a person, and
+/// it becomes a directory name — so a `/` in it would quietly nest our files a
+/// level deeper than everything that looks for them.
+fn named_instance_dir(instance: &str) -> PathBuf {
+    data_dir().join(clean(instance))
 }
 
 /// The tree as it was last saved. Projects and the checkouts under them —
@@ -83,9 +92,16 @@ mod tests {
     }
 
     #[test]
-    fn the_instance_name_is_a_directory_name() {
-        // The name reaches a path, so whatever a person put in the variable has
-        // to survive being one.
-        assert_eq!(clean("m2-2 test/x"), "m2-2_test_x");
+    fn an_awkward_instance_name_is_still_one_directory() {
+        let dir = named_instance_dir("m2-2 test/x");
+        assert_eq!(
+            dir.parent(),
+            Some(data_dir().as_path()),
+            "one level down, not two: {dir:?}"
+        );
+        assert_eq!(
+            dir.file_name().map(|n| n.to_string_lossy().into_owned()),
+            Some("m2-2_test_x".to_string())
+        );
     }
 }

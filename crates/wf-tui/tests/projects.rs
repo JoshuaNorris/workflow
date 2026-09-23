@@ -11,9 +11,10 @@ mod harness;
 use harness::App;
 
 use wf_core::proto::{Entity, EntityId, Event, Project, Request, Session, Worktree};
+use wf_tui::input::keymap::Binding;
 use wf_tui::model::tree::Tree;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{Effect, Key, Model, Msg};
+use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Model, Msg};
 
 const PROJECT: EntityId = EntityId(1);
 const WORKTREE: EntityId = EntityId(2);
@@ -208,17 +209,29 @@ fn stopping_everything_is_confirmed_and_then_leaves() {
 }
 
 #[test]
-fn stopping_everything_is_not_on_a_key() {
-    // It ends every agent on the machine. It should not be one keystroke away,
-    // and the way to prove that is to ask the map.
-    let mut app = app();
-    for letter in ['s', 'x', 'k', 'q'] {
-        app.feed(&[Key::Char(letter)]);
-    }
+fn neither_of_the_two_that_end_things_is_on_a_key() {
+    // Forgetting a project ends every session in it; stopping the daemon ends
+    // every session there is. Neither should be one keystroke away, and the
+    // place that is true or false is the map, not a list of letters to try.
+    let map = Keymap::default();
     assert!(
-        !app.effects.iter().any(|e| matches!(e, Effect::StopDaemon)),
+        map.chords_for(Action::StopDaemon).is_empty(),
         "{:?}",
-        app.effects
+        map.chords_for(Action::StopDaemon)
+    );
+    assert!(
+        map.chords_for(Action::Forget).is_empty(),
+        "{:?}",
+        map.chords_for(Action::Forget)
+    );
+    // And they are still reachable, or the test above would be satisfied by
+    // deleting them.
+    let mut app = app();
+    choose(&mut app, "stop everything");
+    assert!(
+        app.overlay_shows("Stop the background process"),
+        "{}",
+        app.dump()
     );
 }
 
@@ -226,6 +239,28 @@ fn stopping_everything_is_not_on_a_key() {
 fn the_help_screen_lists_the_key_that_adds_a_project() {
     let mut app = app();
     app.feed(&[Key::Char('?')]);
-    assert!(app.overlay_shows("add a project"), "{}", app.dump());
-    assert!(app.overlay_line("add a project").contains('a'));
+    let line = app.overlay_line("add a project");
+    assert!(line.contains("a  add a project"), "{line:?}");
+}
+
+#[test]
+fn rebinding_the_add_key_changes_what_help_says() {
+    // The assertion above would pass on any binding at all, because the label
+    // it looks for contains an `a` of its own. This is the one that cannot.
+    let mut model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    model.keymap = Keymap::from(vec![
+        Binding {
+            chord: KeyChord::char('w'),
+            action: Action::AddProject,
+        },
+        Binding {
+            chord: KeyChord::char('?'),
+            action: Action::Help,
+        },
+    ]);
+    let mut app = App::with_model(model, 90, 30);
+    app.feed(&[Key::Char('?')]);
+    let line = app.overlay_line("add a project");
+    assert!(line.contains("w  add a project"), "{line:?}");
+    assert!(!line.contains("a  add a project"), "{line:?}");
 }

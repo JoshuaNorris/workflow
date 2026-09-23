@@ -78,8 +78,11 @@ async fn run(address: String, app: Sender<Msg>, mut requests: UnboundedReceiver<
                 }
                 Ended::Stale => {
                     replaced = true;
-                    // Ours to replace: it is running our code from an older
-                    // build, and nothing can be said to it until it has gone.
+                    // Ours to replace. The mismatch is symmetric — the daemon
+                    // may be from an older build or a newer one, and the
+                    // handshake cannot tell which — but either way nothing can
+                    // be said to it, and the binary beside this app is the one
+                    // we can start.
                     let _ = shutdown(&address).await;
                     started = None;
                     "replacing a daemon built from different code".into()

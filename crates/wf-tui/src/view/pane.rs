@@ -115,12 +115,13 @@ fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
     let (lines, role): (Vec<String>, Role) = match &m.link {
         Link::Connecting => (vec![format!("connecting to the daemon{dots}")], Role::Dim),
         Link::Up => (vec!["nothing attached".into()], Role::Dim),
+        // The reason is the whole message now. It used to be followed by
+        // "start it in another terminal with / cargo daemon", which stopped
+        // being true the moment the app started doing that itself — and would
+        // have been read one line under "starting the background process".
         Link::Down(reason) => (
             vec![
                 format!("daemon: {reason}"),
-                String::new(),
-                "start it in another terminal with".into(),
-                "  cargo daemon".into(),
                 String::new(),
                 format!("retrying{dots}"),
             ],
