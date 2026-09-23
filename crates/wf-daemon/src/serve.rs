@@ -220,6 +220,17 @@ impl Connection {
                 self.daemon.prompt(session, &text);
                 true
             }
+            Request::Resume { session } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let started = tokio::task::spawn_blocking(move || daemon.resume(session)).await;
+                    let _ = out
+                        .send(answer(started, |session| Event::Started { session }))
+                        .await;
+                });
+                true
+            }
             Request::Reclaim { worktree } => {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();

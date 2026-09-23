@@ -218,10 +218,11 @@ impl Daemon {
     }
 
     fn exited(&self, id: EntityId, code: Option<i32>) {
-        // The row stays — its last screen is worth reading — but nothing is
-        // listening for this one any more, and the file it was launched with is
-        // of no further use to anybody.
-        self.forget_agent(id);
+        // The row stays — its last screen is worth reading — and so does what
+        // we know about it, because the conversation can still be picked up
+        // again. What goes is the hook channel: the file it was launched with,
+        // and the token that would have let anything report on it.
+        self.retire_agent(id);
         self.set_status(id, EXITED);
         let _ = self.deltas.send(Event::Exited { session: id, code });
     }

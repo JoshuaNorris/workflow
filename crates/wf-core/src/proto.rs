@@ -119,6 +119,11 @@ pub enum Request {
         session: EntityId,
         text: String,
     },
+    /// Pick a session's conversation up again in a new one. Refused while the
+    /// old one is still running.
+    Resume {
+        session: EntityId,
+    },
     /// Put a worktree away: end its sessions, then remove the checkout. Refused
     /// for a worktree we did not create.
     Reclaim {

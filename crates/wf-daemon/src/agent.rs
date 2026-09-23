@@ -41,8 +41,11 @@ pub struct Agent {
     pub machine: Machine,
     /// The settings file it was launched with, ours to delete.
     pub settings: Option<PathBuf>,
-    /// The session id we minted for it — what a resume would use.
+    /// The session id we minted for it — what a resume uses.
     pub uuid: String,
+    /// The harness it was launched with, so picking it up again asks the same
+    /// program rather than the built-in one.
+    pub harness: Harness,
 }
 
 impl Daemon {
@@ -152,9 +155,88 @@ impl Daemon {
                 machine: Machine::new(),
                 settings,
                 uuid,
+                harness: *harness,
             },
         );
         Ok(id)
+    }
+
+    /// Pick a finished session's conversation up again, as a session of its
+    /// own.
+    ///
+    /// A new row rather than the old one restarted: rebinding a live pane to a
+    /// second process is Layer 2's `session_installs`, which is not built, and
+    /// a row whose screen quietly becomes a different process's is worse than
+    /// an honest second row. The old one keeps its last screen.
+    ///
+    /// If the transcript has been cleaned up in the meantime, the CLI says "no
+    /// conversation found" and exits — the row goes grey and the pane says why,
+    /// which is a better answer than anything this could invent.
+    pub fn resume(self: &Arc<Self>, session: EntityId) -> io::Result<EntityId> {
+        if self.session(session).is_some_and(|s| s.exit().is_none()) {
+            return Err(io::Error::other("that session is still running"));
+        }
+        let (uuid, harness) = {
+            let agents = self.agents.lock().expect("agents lock");
+            let agent = agents
+                .get(&session)
+                .ok_or_else(|| io::Error::other("nothing is known about that session"))?;
+            (agent.uuid.clone(), agent.harness)
+        };
+        let (parent, name) = self
+            .with_world(|entities| {
+                entities.iter().find_map(|e| match e {
+                    Entity::Session(s) if s.id == session => Some((s.parent, s.name.clone())),
+                    _ => None,
+                })
+            })
+            .ok_or_else(|| io::Error::other("no such session"))?;
+
+        let cwd = self.locate(parent)?.1;
+        let hooks = self.hooks.get().cloned();
+        let dir = self.state_dir();
+        let mut settings = None;
+        let started = self.start_session_with(parent, &name, |id| {
+            let file = match &hooks {
+                Some(server) => {
+                    let token = server.register(id.0);
+                    Some(Settings::write(&dir, id.0, &server.url(id.0), &token)?)
+                }
+                None => None,
+            };
+            settings = file.clone();
+            let plan = Plan {
+                session_id: uuid.clone(),
+                settings: file,
+                name: name.clone(),
+                permission_mode: Some(BYPASS.to_string()),
+                resume: true,
+                ..Plan::default()
+            };
+            let launch = harness.launch(&plan)?;
+            Ok(Spawn {
+                program: launch.program,
+                args: launch.args,
+                cwd: cwd.clone(),
+                env: Vec::new(),
+            })
+        })?;
+        let uuid = {
+            let mut agents = self.agents.lock().expect("agents lock");
+            // The old row keeps its screen but stops being the one that owns
+            // the conversation, so nothing can resume it twice.
+            agents.remove(&session).map(|a| a.uuid).unwrap_or(uuid)
+        };
+        self.agents.lock().expect("agents lock").insert(
+            started,
+            Agent {
+                machine: Machine::new(),
+                settings,
+                uuid,
+                harness,
+            },
+        );
+        Ok(started)
     }
 
     /// A report from an agent.
@@ -289,15 +371,28 @@ impl Daemon {
         Ok(())
     }
 
-    /// Stop listening for an agent, and take its settings file with it.
-    pub(crate) fn forget_agent(&self, id: EntityId) {
-        let agent = self.agents.lock().expect("agents lock").remove(&id);
+    /// Close an agent's hook channel: the token it reported with, and the file
+    /// that told it where. What we know about it stays, so the conversation can
+    /// still be picked up again.
+    pub(crate) fn retire_agent(&self, id: EntityId) {
         if let Some(server) = self.hooks.get() {
             server.forget(id.0);
         }
-        if let Some(path) = agent.and_then(|a| a.settings) {
+        let settings = self
+            .agents
+            .lock()
+            .expect("agents lock")
+            .get_mut(&id)
+            .and_then(|agent| agent.settings.take());
+        if let Some(path) = settings {
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    /// The same, and forget the session entirely. For a row that is going away.
+    pub(crate) fn forget_agent(&self, id: EntityId) {
+        self.retire_agent(id);
+        self.agents.lock().expect("agents lock").remove(&id);
     }
 
     /// The project an entity belongs to, and the directory it stands for.

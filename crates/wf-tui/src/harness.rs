@@ -158,6 +158,9 @@ const FALLBACK: StatusKind = StatusKind {
 /// thing in the app that cannot be undone.
 pub const RECLAIM: &str = "reclaim";
 
+/// Pick a finished session's conversation up again, in a session of its own.
+pub const RESUME: &str = "resume";
+
 pub const NEEDS_FEEDBACK: StatusId = "needs_feedback";
 pub const RUNNING: StatusId = "running";
 pub const FINISHED_UNREAD: StatusId = "finished_unread";
@@ -260,10 +263,16 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
     },
 ];
 
-const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[HarnessAction {
-    id: RECLAIM,
-    label: "put this worktree away",
-}];
+const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[
+    HarnessAction {
+        id: RESUME,
+        label: "pick this session up again",
+    },
+    HarnessAction {
+        id: RECLAIM,
+        label: "put this worktree away",
+    },
+];
 
 impl Harness for ClaudeCode {
     fn statuses(&self) -> &[StatusKind] {

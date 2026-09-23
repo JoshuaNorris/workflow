@@ -11,7 +11,7 @@
 
 use wf_core::proto::{EntityId, Request};
 
-use crate::harness::RECLAIM;
+use crate::harness::{RECLAIM, RESUME};
 use crate::model::tree::{NodeId, NodeKind};
 use crate::model::Model;
 use crate::msg::Effect;
@@ -74,9 +74,28 @@ pub fn prompt(m: &mut Model) {
 /// One is understood. An id from a harness whose other end we do not have is
 /// dropped, which is the same answer as before there was any other end at all.
 pub fn harness(m: &mut Model, id: &str) {
-    if id == RECLAIM {
-        reclaim(m);
+    match id {
+        RECLAIM => reclaim(m),
+        RESUME => resume(m),
+        // An id from a harness whose other end we do not have.
+        _ => {}
     }
+}
+
+/// Carry on where a session left off, in a session of its own. The daemon
+/// refuses while the old one is still running, which is the only case worth
+/// guarding and is guarded where the truth is.
+fn resume(m: &mut Model) {
+    let Some(session) = selected(m, NodeKind::Session) else {
+        return say(m, "pick up again", "Select a session first.");
+    };
+    let label = m.tree.node(m.tree.selected()).label.clone();
+    let confirm = Confirm::ask(
+        "pick up again",
+        format!("Carry on where {label} left off, in a session of its own?"),
+        Effect::Send(Request::Resume { session }),
+    );
+    m.overlays.push(Box::new(confirm));
 }
 
 /// Put a worktree away. Asks first, and refuses outright for a checkout we did

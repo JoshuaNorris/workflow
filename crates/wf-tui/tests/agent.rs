@@ -276,3 +276,21 @@ fn escape_closes_a_form_and_sends_nothing() {
     assert!(requests(&app).is_empty(), "{:?}", requests(&app));
     assert!(!app.quit_requested(), "and Esc did not leave the app");
 }
+
+#[test]
+fn a_session_can_be_picked_up_where_it_left_off() {
+    let mut app = app();
+    go_to(&mut app, "fix the tree");
+    wf_tui::update::harness(&mut app.model, wf_tui::harness::RESUME);
+    app.draw();
+    assert!(app.overlay_shows("Carry on where"), "{}", app.dump());
+
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Resume {
+            session: IN_A_WORKTREE,
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
