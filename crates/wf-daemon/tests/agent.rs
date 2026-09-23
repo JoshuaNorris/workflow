@@ -131,24 +131,43 @@ async fn report(at: &Started, event: &str, body: &str) {
     assert!(answer.contains("200"), "the agent was refused: {answer}");
 }
 
+/// **The socket is read on a task of its own, and whole events come over a
+/// channel.** The codec is not cancel-safe — the daemon's own client says so —
+/// so a `timeout` wrapped around a read is a read abandoned halfway through a
+/// frame, and every frame after it is nonsense. This cost a live run to find:
+/// the screen simply stopped arriving, the test sat out its patience, and the
+/// pane it printed at the end was the last thing it had understood.
 struct Client {
-    stream: ClientStream,
+    out: tokio::io::WriteHalf<ClientStream>,
+    events: tokio::sync::mpsc::Receiver<Event>,
     grid: Grid,
 }
 
 impl Client {
     async fn connect(name: &str) -> Client {
-        let mut stream = transport::connect(name).await.expect("connect");
+        let stream = transport::connect(name).await.expect("connect");
+        let (mut r, mut out) = tokio::io::split(stream);
         codec::write(
-            &mut stream,
+            &mut out,
             &Request::Hello {
                 fingerprint: WIRE_FINGERPRINT,
             },
         )
         .await
         .expect("hello");
+
+        let (tx, events) = tokio::sync::mpsc::channel::<Event>(256);
+        tokio::spawn(async move {
+            while let Ok(Some(event)) = codec::read::<_, Event>(&mut r).await {
+                if tx.send(event).await.is_err() {
+                    return;
+                }
+            }
+        });
+
         let mut client = Client {
-            stream,
+            out,
+            events,
             grid: Grid::blank(1, 1),
         };
         assert!(matches!(client.next().await, Event::Welcome { .. }));
@@ -157,9 +176,7 @@ impl Client {
     }
 
     async fn send(&mut self, req: Request) {
-        codec::write(&mut self.stream, &req)
-            .await
-            .expect("a request");
+        codec::write(&mut self.out, &req).await.expect("a request");
     }
 
     async fn attach(&mut self, session: EntityId) {
@@ -183,6 +200,34 @@ impl Client {
             )
     }
 
+    /// Whether `needle` turns up on the screen within `patience`.
+    ///
+    /// Not turning up is an answer here rather than a failure. A screen that
+    /// has stopped changing sends nothing at all, so this waits on events with
+    /// a deadline rather than assuming another one is coming.
+    async fn appears(&mut self, needle: &str, patience: Duration) -> bool {
+        timeout(patience, async {
+            while !self.text().contains(needle) {
+                if self.recv().await.is_none() {
+                    return false;
+                }
+            }
+            true
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// The next event, or `None` once the daemon has gone. Applies screens on
+    /// the way past, so the grid is always as fresh as the last thing read.
+    async fn recv(&mut self) -> Option<Event> {
+        let event = self.events.recv().await?;
+        if let Event::Screen(frame) = &event {
+            self.grid.apply(frame);
+        }
+        Some(event)
+    }
+
     /// Read until the screen shows `needle` at least `times` times.
     async fn until_shown(&mut self, needle: &str, times: usize) {
         timeout(PATIENCE, async {
@@ -201,24 +246,29 @@ impl Client {
     }
 
     async fn next(&mut self) -> Event {
-        let event = timeout(PATIENCE, codec::read::<_, Event>(&mut self.stream))
+        timeout(PATIENCE, self.recv())
             .await
             .expect("an event in time")
-            .expect("a readable frame")
-            .expect("the daemon is still there");
-        if let Event::Screen(frame) = &event {
-            self.grid.apply(frame);
-        }
-        event
+            .expect("the daemon is still there")
     }
 
     /// Wait until the session's row says `status`, and fail saying what it did
     /// say if it never does.
     async fn until_status(&mut self, session: EntityId, want: &str) {
+        self.until_status_within(session, want, PATIENCE).await
+    }
+
+    async fn until_status_within(&mut self, session: EntityId, want: &str, patience: Duration) {
         let mut seen = Vec::new();
-        timeout(PATIENCE, async {
+        timeout(patience, async {
             loop {
-                let rows = match self.next().await {
+                // Not through `next`, whose own patience is shorter than this
+                // one: a real agent can think for longer than a test usually
+                // waits for anything.
+                let Some(event) = self.recv().await else {
+                    std::future::pending().await
+                };
+                let rows = match event {
                     Event::Snapshot { entities } => entities,
                     Event::Upserted(entity) => vec![entity],
                     _ => continue,
@@ -236,7 +286,13 @@ impl Client {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("never said {want:?}; it said {seen:?}"));
+        .unwrap_or_else(|_| {
+            panic!(
+                "never said {want:?}; it said {seen:?}. The pane held:
+{}",
+                self.text()
+            )
+        });
     }
 }
 
@@ -382,4 +438,96 @@ async fn a_finished_session_carries_on_in_a_session_of_its_own() {
     // The old row keeps its screen and stops owning the conversation, so it
     // cannot be resumed twice into two sessions of the same id.
     assert!(at.daemon.resume(at.session).is_err());
+}
+
+/// The real thing, and the only test here that costs money.
+///
+/// Everything above proves the chain with a shell standing in for an agent. This
+/// one launches Claude Code itself, in a directory of its own, with a prompt
+/// that asks for a word back — and watches the row go yellow and then green
+/// without anything in the test knowing a hook from a PTY.
+///
+/// Ignored by default: it needs the CLI installed and logged in, it talks to the
+/// network, and it spends tokens. Run it deliberately:
+/// `cargo test -p wf-daemon --test agent -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "launches a real agent: needs Claude Code, the network, and tokens"]
+async fn a_real_agent_reports_for_itself() {
+    let patience = Duration::from_secs(180);
+    let name = transport::address(&format!("agent-real-{}", std::process::id()));
+    let listener = transport::bind(&name).expect("bind");
+    let daemon: Arc<Daemon> = Daemon::new();
+    let state = std::env::temp_dir().join(format!("workflow-real-{}", std::process::id()));
+    daemon.with_state_dir(state);
+
+    let (server, hooks, hook_listener) = HookServer::bind().await.expect("a loopback port");
+    daemon.with_hooks(Arc::clone(&server));
+    tokio::spawn(server.run(hook_listener));
+    tokio::spawn(agents(Arc::clone(&daemon), hooks));
+
+    // Somewhere harmless: agents here run unattended, so they are not pointed
+    // at a repository by a test.
+    let cwd = std::env::temp_dir().join(format!("workflow-real-work-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).expect("a working directory");
+    let project = daemon.add_project(&cwd);
+    let session = daemon
+        .start_agent(project, None, "Reply with the single word READY.".into())
+        .expect("claude launches");
+
+    let (stop, stopped) = oneshot::channel::<()>();
+    tokio::spawn(run(listener, Arc::clone(&daemon), async {
+        let _ = stopped.await;
+    }));
+    let mut client = Client::connect(&name).await;
+    client.attach(session).await;
+
+    // A directory the CLI has not seen before opens with a trust prompt, and
+    // nothing at all is reported until it is answered. Found by running this:
+    // the row sat idle and the pane held the question. Answer it the way a
+    // person would — it is the same keystrokes through the same path.
+    // Generous: this is a 237MB binary starting cold under a PTY, and on a
+    // machine with an antivirus in the way its first frame has taken over half
+    // a minute to arrive.
+    if client
+        .appears("trust this folder", Duration::from_secs(120))
+        .await
+    {
+        // Down, then Enter. **Both spellings of Down**: a full-screen TUI asks
+        // for application cursor keys, and the plain `ESC [ B` then means
+        // nothing to it — the first run of this test answered "No, exit" by
+        // accident and the session was gone in two seconds. The app's own
+        // encoder knows which spelling the child wants; a test holding raw
+        // bytes does not, so it tries both and checks that the answer moved.
+        for down in [&b"\x1b[B"[..], &b"\x1bOB"[..]] {
+            client
+                .send(Request::Input {
+                    session,
+                    data: down.to_vec(),
+                })
+                .await;
+            if client.appears("❯ Yes", Duration::from_secs(3)).await {
+                break;
+            }
+        }
+        assert!(
+            client.text().contains("❯ Yes"),
+            "the trust prompt would not move:\n{}",
+            client.text()
+        );
+        client
+            .send(Request::Input {
+                session,
+                data: b"\r".to_vec(),
+            })
+            .await;
+    }
+
+    client
+        .until_status_within(session, status::RUNNING, patience)
+        .await;
+    client
+        .until_status_within(session, status::FINISHED_UNREAD, patience)
+        .await;
+    println!("the agent said: {:?}", client.text().trim_end());
+    drop(stop);
 }

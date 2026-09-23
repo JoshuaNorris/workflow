@@ -294,3 +294,19 @@ fn a_session_can_be_picked_up_where_it_left_off() {
         requests(&app)
     );
 }
+
+#[test]
+fn a_request_that_could_not_be_carried_out_says_so() {
+    // A branch that will not cut, a worktree that will not go, a CLI that is
+    // not installed: all of it arrives this way, and a keypress that does
+    // nothing and says nothing is the worst answer available.
+    let mut app = app();
+    app.send(Msg::Daemon(Event::Error {
+        message: "claude is not on PATH; install it, or put it there".into(),
+    }));
+    app.draw();
+    assert!(app.overlay_shows("not on PATH"), "{}", app.dump());
+
+    app.feed(&[Key::Esc]);
+    assert!(!app.quit_requested(), "and dismissing it is not quitting");
+}

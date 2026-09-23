@@ -8,6 +8,7 @@ use wf_core::proto::{Event, Request};
 
 use crate::model::{Link, Model};
 use crate::msg::{Effect, LinkEvent};
+use crate::overlay::Confirm;
 
 use super::pane;
 
@@ -86,10 +87,18 @@ pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
                 pane::exited(m, code);
             }
         }
-        // The handshake is the link task's business, and the one error the
-        // daemon sends today — attaching a session it no longer has — is
-        // followed by the `Removed` that explains it.
-        Event::Welcome { .. } | Event::Incompatible { .. } | Event::Error { .. } => {}
+        // Something the app asked for did not happen: a branch that would not
+        // cut, a worktree that would not go, a CLI that is not installed. These
+        // used to be dropped, which was defensible when the only one meant
+        // "attaching a session that has just gone" and the `Removed` behind it
+        // explained itself. Now a keypress can fail, and a keypress that does
+        // nothing and says nothing is the worst answer available.
+        Event::Error { message } => {
+            m.overlays
+                .push(Box::new(Confirm::say("that did not work", message)));
+        }
+        // The handshake is the link task's business.
+        Event::Welcome { .. } | Event::Incompatible { .. } => {}
     }
 }
 

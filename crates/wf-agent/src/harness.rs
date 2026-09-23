@@ -192,11 +192,66 @@ fn search(program: &str) -> Option<PathBuf> {
     for dir in std::env::split_paths(&path) {
         for candidate in candidates(&dir, program) {
             if runnable(&candidate) {
-                return Some(candidate);
+                return Some(through_shim(candidate));
             }
         }
     }
     None
+}
+
+/// Follow an npm shim to the program it actually runs.
+///
+/// **This is the second half of the Windows launcher trap, and it cost a live
+/// run to find.** Resolving `claude` to `claude.cmd` is not enough: a batch file
+/// cannot be executed directly, so Windows runs it through `cmd.exe /c <command
+/// line>` — and `cmd` strips the outer quotes off a line that begins with one
+/// and does not end with one, which is every launch that has arguments. The
+/// path then breaks at its first space and the session dies instantly with
+/// `'C:\Program' is not recognized as an internal or external command`.
+///
+/// The shim itself says where to go. npm writes a single line naming the real
+/// program relative to `%dp0%` — for Claude Code an ordinary `.exe`, which
+/// `CreateProcess` runs with no shell, no quoting and no `cmd` in between. That
+/// is the launch we want anyway; the shim was never more than a signpost.
+#[cfg(windows)]
+fn through_shim(path: PathBuf) -> PathBuf {
+    let is_batch = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if !is_batch {
+        return path;
+    }
+    let Ok(script) = std::fs::read_to_string(&path) else {
+        return path;
+    };
+    let Some(dir) = path.parent() else {
+        return path;
+    };
+    // Every quoted `%dp0%`-relative path in the file, last first: npm puts the
+    // program on the last line that names one.
+    let pointed_at = script
+        .split('"')
+        .filter_map(|token| {
+            let rest = token
+                .strip_prefix("%dp0%")
+                .or_else(|| token.strip_prefix("%~dp0"))?;
+            let real = dir.join(rest.trim_start_matches(['\\', '/']).replace('\\', "/"));
+            // Only something Windows can start on its own. A shim that runs a
+            // script through an interpreter needs an argv we are not building
+            // here, and the batch file — quoting hazard and all — is still a
+            // better answer than a path nothing can execute.
+            let startable = real
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com"));
+            (startable && real.is_file()).then_some(real)
+        })
+        .next_back();
+    pointed_at.unwrap_or(path)
+}
+
+#[cfg(not(windows))]
+fn through_shim(path: PathBuf) -> PathBuf {
+    path
 }
 
 /// What to try in one directory, in order.
@@ -342,6 +397,40 @@ mod tests {
         let e = resolve("wf-no-such-program-anywhere").expect_err("nothing to find");
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
         assert!(e.to_string().contains("PATH"), "{e}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shim_is_followed_to_the_program_it_runs() {
+        // What `claude.cmd` looks like on this machine, in miniature. Following
+        // it is what keeps `cmd.exe` — and its quote stripping — out of the
+        // launch entirely.
+        let dir = std::env::temp_dir().join(format!("wf-shim-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("a temp directory");
+        let real = bin.join("thing.exe");
+        std::fs::write(&real, b"not really a program").expect("the target");
+        let shim = dir.join("thing.cmd");
+        std::fs::write(
+            &shim,
+            r#"@ECHO off
+SETLOCAL
+CALL :find_dp0
+"%dp0%\bin\thing.exe"   %*
+"#,
+        )
+        .expect("the shim");
+
+        assert_eq!(through_shim(shim.clone()), real);
+
+        // A shim pointing at something Windows cannot start on its own is left
+        // alone: the batch file is still the better answer.
+        let script = dir.join("scripted.cmd");
+        std::fs::write(&script, r#""%dp0%\bin\thing.js" %*"#).expect("the shim");
+        std::fs::write(bin.join("thing.js"), b"//").expect("the target");
+        assert_eq!(through_shim(script.clone()), script);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
