@@ -119,14 +119,14 @@ Honest costs:
   (`alacritty_terminal = { git = "…/zed-industries/alacritty", rev = "4c12966…" }`). That is the
   honest signal about reuse ergonomics, and we should assume we may end up doing the same.
 - **No VT serializer.** vt100's `contents_formatted()` is the one thing it has that this doesn't.
-  We need screen→VT bytes for persistence and restore-on-attach (D5, M1.7), so we write our own
+  We need screen→VT bytes for persistence and restore-on-attach (D5, now R2), so we write our own
   ~200-line dumper over `Grid`. We own it; it is testable against M1.6's fixtures.
 - Pins `windows-sys ^0.59` against a current 0.61 → a duplicate `windows-sys` in the tree. Cosmetic.
 
 **Cost of being wrong:** if `alacritty_terminal`'s API churn or Alacritty-shaped ergonomics become
 intolerable, the exits are (a) pin a fork like Zed does, or (b) swap to `libghostty-vt` behind the
 `Screen` trait once it tags 1.0. Both are bounded **only if M1.6 (the conformance harness) exists
-first** — so M1.6 is not optional and must not slip past M1.4. Choosing vt100 instead would have
+first** — so M1.6 is not optional. Choosing vt100 instead would have
 meant forking immediately and inheriting a dead upstream; choosing libghostty-vt would have meant a
 Zig toolchain and a network fetch in the build of the layer everything else sits on. Being wrong
 about either of those is worse than being wrong about this.
@@ -253,7 +253,7 @@ to disk periodically and on clean shutdown. A host crash loses the processes but
 
 **Cost of being wrong:** if losing running agents on a host upgrade is intolerable, we need (b) —
 which moves the PTY and the `Screen` into a separate binary and adds a transport. Large. Flagged as
-**Open question 2**; settle before M1.4.
+**Open question 2**; settling it is what decides whether the restore series is ever picked up.
 
 ### D5 — Session state representation
 
@@ -336,12 +336,8 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   *~5 days (the dumper is the extra day or two). Depends on M1.0; can run in parallel with M1.1/M1.2
   against recorded logs.*
 
-- **M1.4 — `Session`: PTY + screen + supervision in one object.**
-  Spawn, write, resize, subscribe, snapshot, terminate. Host-side query answering (DSR/CPR/DA1) off
-  the screen, replacing M1.1's hard-coded reply. Detect and surface `CSI ? 9001 h`.
-  Demonstrable: a `wfd` test binary starts a session, the launching terminal is closed, a second
-  invocation reattaches and shows the correct screen *and* scrollback.
-  *~1 week. Depends on M1.2, M1.3.*
+*(M1.4 was here. Most of it exists — it was pulled forward at M3.5 — and what is left of it is in
+**the restore series** below, with M1.7.)*
 
 - **M1.5 — Detached host process + single-instance lock.**
   Spawn the host detached (unix `setsid`; Windows `DETACHED_PROCESS | CREATE_NO_WINDOW`, with no
@@ -349,19 +345,55 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   (`LockFileEx`/`flock`, `fs4`-shaped), stale-lock recovery, platform dirs via `directories`.
   Demonstrable: close the launching terminal — session still alive; a second launch finds the first
   rather than starting a rival.
-  *~3 days. Depends on M1.4.*
+  *~3 days. Depends on M1.2, M1.3 — it said M1.4, which has moved to the restore series. Overlaps
+  L2's M2.1, which owns auto-spawn and the single-instance question from the other side; whichever
+  is built first should be the one that keeps it.*
 
 - **M1.6 — Conformance harness.**
   Recorded byte-log fixtures from real agent CLIs on *both* platforms (Claude Code, codex, plus
   `vim`/`htop` on unix and PowerShell on Windows), with golden screen renders. Must include the
   top-anchored-DECSTBM case explicitly, since that is the one that broke nebula and it is the
   regression test for any future emulator swap.
-  *~4 days, then ongoing. Depends on M1.3. **Do not defer past M1.4.** *
+  *~4 days, then ongoing. Depends on M1.3. **Was "do not defer past M1.4"; read it now as: do not
+  defer past the point where something depends on the emulator being right.** That point has
+  passed — the pane, the scrollback and the progress scanner all rest on it, and there are no
+  recorded fixtures behind any of them.*
 
-- **M1.7 — Snapshot persistence.** *(cuttable)*
-  Periodic and on-shutdown `Screen::dump()` + metadata to the data dir; restore on host start.
-  Restores transcript, not processes.
-  *~3 days. Depends on M1.4, M1.5. Cut this first if scope needs cutting.*
+*(M1.7 was here; it is **R2** in the restore series below.)*
+
+---
+
+## The restore series — revisit later
+
+M1.4 and M1.7 came out of the M1 line on 2026-09-23. They are kept together because they are one
+question asked twice — **how exactly does a session come back?** — and because the answer to it is
+currently "it does not have to": sessions survive the UI closing, not the daemon dying (the
+overview, Josh's answer 2). Nothing on the critical path waits on either.
+
+They are a series rather than a cut. The moment that answer changes — a daemon you can restart
+without losing every pane, or an upgrade that does not cost you four running agents — both come
+back, in this order, and the work is real.
+
+- **R1 — `Session` as one object, and reattach fidelity.** *(was M1.4)*
+  Spawn, write, resize, subscribe, snapshot, terminate; host-side query answering (DSR/CPR/DA1) off
+  the screen; detect and surface `CSI ? 9001 h`.
+  **Most of this is built already** and was never a Layer 1 milestone in practice: `wf-daemon`'s
+  `session.rs` spawns, writes, resizes, subscribes and terminates, `wf-screen` answers the queries
+  host-side (M3.5), and a second client reattaching to a live session with its screen and scrollback
+  intact is a test that passes today (M3.5, M3.6). What is genuinely left is the `CSI ? 9001 h`
+  detection, and the reattach guarantee holding across a *daemon* restart rather than a client one —
+  which is the part that depends on the answer above.
+  *Was ~1 week; what remains is a day or two, plus whatever R2 asks for.*
+
+- **R2 — Snapshot persistence.** *(was M1.7, already marked cuttable there)*
+  Periodic and on-shutdown `Screen::dump()` + metadata to the data dir; restore on daemon start.
+  Restores the transcript, not the processes. Needs the grid→VT dumper that M1.3 still owes — the
+  emulator has no serializer of its own (L1 D1), which is the one real cost in here.
+  *~3 days, plus the dumper.*
+
+**What would bring them back:** any of — the daemon needing to be restartable in place; wanting a
+pane to survive a `cargo build` of the daemon itself; or a session count where losing them all to a
+restart stops being an inconvenience and starts being a reason not to restart.
 
 ---
 
@@ -513,8 +545,8 @@ pub trait Screen: Send {
    Cloud session id from the byte stream, with an `arm_cloud_scan()` that re-scans history. If layer 4
    wants that it can subscribe to `SessionEvent::Output`. It does not belong under the PTY.
 9. **Don't over-tune output coalescing here.** Nebula's 5 ms hold anchored to the last flush is well
-   reasoned and we will land somewhere similar — but it should come from measurement after M1.4, not
-   be copied as a constant.
+   reasoned and we will land somewhere similar — but it should come from measurement against real
+   sessions, not be copied as a constant.
 10. **Don't let the client hold 10 000 rows × cols per attached session and then invent a memory
     budget to claw it back** (`estimated_cells`, `drop_history`). One host-side screen per session
     with a line cap is bounded by construction.
@@ -533,11 +565,12 @@ pub trait Screen: Send {
 2. **Must sessions survive the *host* dying or being upgraded, or only the UI closing?**
    "Only the UI" → D4 as written, simple. "Also the host" → per-session supervisor processes, which
    on Windows means an extra IPC hop because `HPCON` can't be handed over. Roughly doubles this
-   layer. Needs an answer before M1.4.
+   layer. **Answered "only the UI"** (overview, 2026-09-23), which is why M1.4 and M1.7 are now the
+   restore series rather than milestones.
 
 3. **How many concurrent live sessions should this comfortably hold?**
    3–5, or 20+? A host-side emulator per live session (D3) is obviously right at 5 and worth
-   measuring at 20. Decides whether M1.4 needs an idle-session strategy.
+   measuring at 20. Decides whether sessions need an idle strategy — L2's M2.6 owns the reaping.
 
 4. **Can two clients attach to one session at once?**
    If yes: whose size wins on resize, and does one client's scroll affect the other? Small if decided

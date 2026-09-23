@@ -259,6 +259,18 @@ and the difference is visible all the way up:
 - **Layer 2's M2.4** keeps its full size (worktree discovery and reconcile are still needed), and
   gains a nullable worktree on the session entity plus an explicit `created_by_us` flag.
 
+### Moved out of the line — the restore series *(2026-09-23)*
+
+**M1.4 and M1.7 are no longer M1 milestones.** They ask the same question twice — how exactly does
+a session come back? — and the answer is currently "it does not have to", because sessions survive
+the UI closing and not the daemon dying (Josh's answer 2, below). Most of M1.4 was built anyway,
+thinly, when M3.5 pulled a daemon forward; M1.7 was marked cuttable where it stood.
+
+They are **R1 and R2** in [01-foundation.md](01-foundation.md), kept together with what would bring
+them back: a daemon you can restart in place, a pane that survives rebuilding the daemon itself, or
+a session count where losing them all to a restart stops being an inconvenience. A cut would have
+thrown away the reasoning; a series keeps it.
+
 ## Still open
 
 Nothing from the original list. The last of it was answered while Layer 4 was being built:
@@ -301,7 +313,7 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      │         └── M3.3 pane widget ✔ done (local scaffold: alacritty_terminal + portable-pty)
      │               └── M3.4 typing + paste ✔ done (backend: termina)
      │
-     └── M1.1 spawn under ConPTY ── M1.2 unix PTY ── M1.3 emulator ── M1.4 persistence
+     └── M1.1 spawn under ConPTY ── M1.2 Windows hardening ── M1.3 emulator ✔ (thin)
                                                             │
                         M2.5 registry + PTY plane ──────────┘
                         M3.5 pane on a real session ✔ done ─┘
