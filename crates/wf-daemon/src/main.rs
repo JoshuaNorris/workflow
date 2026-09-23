@@ -56,7 +56,7 @@ async fn main() -> ExitCode {
     }
 
     log(format_args!(
-        "pid {} listening on {name}, serving {} ({} remembered in {})",
+        "pid {} listening on {name}, serving {} — {} project(s), kept in {}",
         std::process::id(),
         cwd.display(),
         daemon.projects().len(),
