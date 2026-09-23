@@ -269,14 +269,21 @@ impl Overlay for Jump {
         let room = inner.height.saturating_sub(1) as usize;
         for (offset, &index) in self.hits.iter().skip(self.scroll).take(room).enumerate() {
             let selected = self.scroll + offset == self.cursor;
-            lines.push(self.row(index, selected, theme));
+            lines.push(self.row(index, selected, theme, caps, inner.width));
         }
         frame.render_widget(Paragraph::new(lines), inner);
     }
 }
 
 impl Jump {
-    fn row(&self, index: usize, selected: bool, theme: &Theme) -> Line<'static> {
+    fn row(
+        &self,
+        index: usize,
+        selected: bool,
+        theme: &Theme,
+        caps: Caps,
+        width: u16,
+    ) -> Line<'static> {
         let candidate = &self.all[index];
         let hit = fuzzy::score(&candidate.text, &self.query);
         let at = hit.map(|m| m.at).unwrap_or_default();
@@ -294,7 +301,18 @@ impl Jump {
             if selected { "> " } else { "  " }.to_string(),
             theme.style(Role::Accent),
         )];
-        for (byte, ch) in candidate.text.char_indices() {
+        // Cut from the *front*, not the back. These are paths, and a
+        // Windows worktree path spends a hundred characters getting to the
+        // part that tells one session from another. The end is what you
+        // typed and what you are reading.
+        let skip = cut(&candidate.text, width);
+        if skip > 0 {
+            spans.push(Span::styled(
+                caps.pick('…', '~').to_string(),
+                theme.style(Role::Dim),
+            ));
+        }
+        for (byte, ch) in candidate.text.char_indices().skip(skip) {
             // A matched character is bold; the ancestry in front of the name
             // stays muted so the name itself is what the eye lands on.
             let mut style = if byte < candidate.name_at {
@@ -312,4 +330,12 @@ impl Jump {
         }
         Line::from(spans)
     }
+}
+
+/// How many characters off the front of a candidate have to go for the rest
+/// to fit in `width`. Zero when it already does.
+fn cut(text: &str, width: u16) -> usize {
+    // The caret in front, and the ellipsis that replaces what is cut.
+    let room = (width as usize).saturating_sub(3);
+    text.chars().count().saturating_sub(room)
 }

@@ -109,10 +109,19 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
         let hint = (HATCH.name(), LOCKED_HINT);
         (vec![badge, Span::raw("  ")], vec![hint])
     } else {
+        let hints = hints(m);
+        // Leave the first hint its room before the selection takes any.
+        // A Windows worktree path is long enough to fill the line on its
+        // own, and a footer that is nothing but the thing you are already
+        // looking at has stopped being a footer.
+        let reserved = hints
+            .first()
+            .map_or(0, |(k, w)| k.chars().count() + 1 + w.chars().count() + 2);
+        let room = (area.width as usize).saturating_sub(reserved + 1);
         let mut spans = vec![Span::styled(" ", m.theme.style(Role::Dim))];
-        spans.extend(selection_spans(m));
+        spans.extend(selection_spans(m, room));
         spans.push(Span::raw("  "));
-        (spans, hints(m))
+        (spans, hints)
     };
 
     // Hints are dropped whole rather than clipped: a line ending in "q qui"
@@ -137,7 +146,10 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn selection_spans(m: &Model) -> Vec<Span<'static>> {
+/// What is selected, in at most `room` columns. The label is what gives way:
+/// its kind and its status are short and fixed, and they are the parts you
+/// cannot work out by looking at the row the cursor is on.
+fn selection_spans(m: &Model, room: usize) -> Vec<Span<'static>> {
     let rows = m.tree.rows();
     let Some(row) = rows.get(m.tree.selected_index()) else {
         return Vec::new();
@@ -147,13 +159,20 @@ fn selection_spans(m: &Model) -> Vec<Span<'static>> {
         NodeKind::Worktree => "worktree",
         NodeKind::Session => "session",
     };
+    let status = row.status.map(|id| m.harness.status(id));
+    let fixed = kind.chars().count()
+        + 1
+        + status.map_or(0, |s| 2 + s.label.chars().count())
+        + if row.rolled_up { 6 } else { 0 };
     let mut spans = vec![
         Span::styled(kind, m.theme.style(Role::Dim)),
         Span::raw(" "),
-        Span::styled(row.label.clone(), m.theme.style(Role::Text)),
+        Span::styled(
+            shorten(&row.label, room.saturating_sub(fixed), m),
+            m.theme.style(Role::Text),
+        ),
     ];
-    if let Some(id) = row.status {
-        let kind = m.harness.status(id);
+    if let Some(kind) = status {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(kind.label, m.theme.style(kind.role)));
         if row.rolled_up {
@@ -161,4 +180,21 @@ fn selection_spans(m: &Model) -> Vec<Span<'static>> {
         }
     }
     spans
+}
+
+/// The tail of a label that will not fit, since the tail of a path is the
+/// part that identifies it. Measured in characters, not columns: this is one
+/// line of chrome at the very bottom, and over-cutting a CJK name here costs
+/// a blank column while under-cutting one costs nothing at all.
+fn shorten(label: &str, room: usize, m: &Model) -> String {
+    let len = label.chars().count();
+    if len <= room {
+        return label.to_string();
+    }
+    if room <= 1 {
+        return String::new();
+    }
+    let ellipsis = m.caps.pick('…', '~');
+    let tail: String = label.chars().skip(len - (room - 1)).collect();
+    format!("{ellipsis}{tail}")
 }
