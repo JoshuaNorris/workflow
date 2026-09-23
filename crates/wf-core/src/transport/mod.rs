@@ -42,7 +42,7 @@ pub fn already_running() -> io::Error {
 
 /// Letters, digits, `-` and `_` only: the name ends up in a pipe name or a
 /// file name, and neither wants a user name's spaces or backslashes.
-fn clean(name: &str) -> String {
+pub(crate) fn clean(name: &str) -> String {
     name.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {

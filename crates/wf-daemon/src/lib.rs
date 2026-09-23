@@ -1,14 +1,16 @@
 //! The background process: it holds the sessions, and clients connect to it.
 //!
-//! This is the thin slice of Layer 2 that M3.5 pulled forward — enough for the
-//! TUI to show a real session that outlives it, and nothing else. What it has:
-//! the local socket open to this user alone, a handshake, the tree as a
-//! snapshot and then changes, and sessions whose screens are emulated here and
-//! sent as they change. What it does not have yet is recorded against M3.5 in
-//! `docs/plan/03-tui.md`: adding projects, worktrees, persistence, auto-start.
+//! What it has: the local socket open to this user alone, a handshake, the tree
+//! as a snapshot and then changes, sessions whose screens are emulated here and
+//! sent as they change, the projects and checkouts a person manages, and a file
+//! the next daemon reads to find them again.
 //!
 //! * [`agent`] — supervised sessions: starting one, hearing from it, talking
 //!   to it, and putting its worktree away. Layer 4 used, never defined.
+//! * [`projects`] — the rows a person manages: adding a project, forgetting
+//!   one, and what git says is under it.
+//! * [`reconcile`] — git having the last word on that, every two seconds.
+//! * [`store`] — what survives the daemon.
 //! * [`shell`] — which program a session runs.
 //! * [`session`] — one child under a PTY, with its screen beside it.
 //! * [`daemon`] — the world: entities, sessions, and the stream of changes.
@@ -16,9 +18,12 @@
 
 pub mod agent;
 pub mod daemon;
+pub mod projects;
+pub mod reconcile;
 pub mod serve;
 pub mod session;
 pub mod shell;
+pub mod store;
 
 use std::future::Future;
 use std::io;
@@ -58,14 +63,15 @@ pub async fn agents(daemon: Arc<Daemon>, mut hooks: Hooks) {
     }
 }
 
-/// Accept clients until `stop` resolves, then close every connection and end
-/// every session — what a client sees of a daemon exiting, whether or not the
-/// process goes with it.
+/// Accept clients until `stop` resolves — or until a client asks the daemon to
+/// stop — then close every connection and end every session, which is what a
+/// client sees of a daemon exiting whether or not the process goes with it.
 pub async fn run(mut listener: Listener, daemon: Arc<Daemon>, stop: impl Future<Output = ()>) {
     tokio::pin!(stop);
     let mut clients = JoinSet::new();
     loop {
         tokio::select! {
+            () = daemon.stopped() => break,
             conn = listener.accept() => match conn {
                 Ok(stream) => {
                     clients.spawn(serve::serve(stream, daemon.clone()));

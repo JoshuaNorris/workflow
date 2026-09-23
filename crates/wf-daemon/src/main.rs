@@ -1,19 +1,21 @@
-//! `wf-daemon`: listen, hold the sessions, serve until Ctrl+C.
+//! `wf-daemon`: listen, hold the sessions, serve until asked to stop.
 //!
-//! Started by hand, in a terminal of its own, until auto-start (L2 M2.1)
-//! lands: `cargo daemon`. Adding projects is not built yet either, so it holds
-//! one project — the directory it was started in — with a shell in it, any
-//! worktree it already has, and whatever agents are started from the UI.
+//! Normally started by the app itself (L2 M2.1), which spawns it detached and
+//! points its output at a log file. `cargo daemon` still starts one by hand in
+//! a terminal of its own, which is the better place to be while working on the
+//! daemon itself: the same lines go to the terminal instead.
+//!
+//! It holds the projects it was shown last time, the directory it was started
+//! in if that is not already one of them, whatever checkouts git says are under
+//! any of them, a shell, and whatever agents are started from the app.
 
-use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use wf_agent::hooks::HookServer;
-use wf_agent::worktree;
-use wf_core::proto::{Entity, EntityId, Worktree as WorktreeRow};
-use wf_core::transport;
-use wf_daemon::{agents, bind_error, log, run, Daemon, Shell};
+use wf_core::{dirs, transport};
+use wf_daemon::store::Json;
+use wf_daemon::{agents, bind_error, log, reconcile, run, Daemon, Shell};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -33,9 +35,17 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let daemon = Daemon::new();
-    let project = daemon.add_project(&cwd);
-    adopt_worktrees(&daemon, project, &cwd);
+    let state = dirs::state_file();
+    let daemon = Daemon::with_store(Arc::new(Json::at(&state)));
+    // Idempotent: a daemon started twice in the same place finds the project it
+    // made last time rather than making a second one.
+    let project = match daemon.add_project(&cwd) {
+        Ok(project) => project,
+        Err(e) => {
+            log(format_args!("cannot serve {}: {e}", cwd.display()));
+            return ExitCode::FAILURE;
+        }
+    };
     hook_channel(&daemon).await;
 
     let shell = Shell::detect();
@@ -46,36 +56,19 @@ async fn main() -> ExitCode {
     }
 
     log(format_args!(
-        "pid {} listening on {name}, serving {}",
+        "pid {} listening on {name}, serving {} ({} remembered in {})",
         std::process::id(),
-        cwd.display()
+        cwd.display(),
+        daemon.projects().len(),
+        state.display()
     ));
+    tokio::spawn(reconcile::reconcile(Arc::clone(&daemon)));
     run(listener, daemon, async {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await;
     log(format_args!("stopped"));
     ExitCode::SUCCESS
-}
-
-/// Worktrees this repository already has get a row each, marked as none of our
-/// business to remove — whoever cut them by hand is still using them.
-fn adopt_worktrees(daemon: &Arc<Daemon>, project: EntityId, cwd: &Path) {
-    let root = worktree::root(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    let Ok(found) = worktree::list(&root) else {
-        return;
-    };
-    for cut in found.iter().filter(|c| c.path != root) {
-        daemon.insert_worktree(|id| {
-            Entity::Worktree(WorktreeRow {
-                id,
-                project,
-                name: cut.branch.clone(),
-                path: cut.path.display().to_string(),
-                ours: false,
-            })
-        });
-    }
 }
 
 /// Take a loopback port for agents to report on, and start listening.

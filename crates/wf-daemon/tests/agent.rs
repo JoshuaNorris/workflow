@@ -80,7 +80,7 @@ async fn start_in(test: &str, cwd: &std::path::Path, harness: Harness) -> Starte
     tokio::spawn(server.run(hook_listener));
     tokio::spawn(agents(Arc::clone(&daemon), hooks));
 
-    let project = daemon.add_project(cwd);
+    let project = daemon.add_project(cwd).expect("a project");
     let session = daemon
         .start_agent_with(&harness, project, None, "watch this row".into())
         .expect("an agent");
@@ -556,7 +556,7 @@ async fn a_real_agent_reports_for_itself() {
     // at a repository by a test.
     let cwd = std::env::temp_dir().join(format!("workflow-real-work-{}", std::process::id()));
     std::fs::create_dir_all(&cwd).expect("a working directory");
-    let project = daemon.add_project(&cwd);
+    let project = daemon.add_project(&cwd).expect("a project");
     // Claude Code, as the app launches it, plus `-p`. Its own `--help` says the
     // workspace trust dialog is skipped when it is not interactive, and the
     // spike showed hooks fire in this mode exactly as they do in the other.

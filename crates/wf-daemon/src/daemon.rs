@@ -4,27 +4,31 @@
 //! Every change is made and broadcast under the one lock, and a subscriber
 //! takes its snapshot and joins the broadcast under that same lock — so a
 //! client can neither miss a change nor see one twice.
+//!
+//! The half of it that outlives the process — projects and the checkouts under
+//! them — goes to a [`Store`](crate::store::Store) as it changes. Sessions do
+//! not: they die with the daemon that started them.
 
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use tokio::sync::broadcast;
 
 use wf_agent::hooks::HookServer;
-use wf_core::proto::{Entity, EntityId, Event, Project, Session as SessionRow};
+use wf_core::proto::{Entity, EntityId, Event, Session as SessionRow};
 use wf_core::status;
 
 use crate::agent::Agent;
 use crate::session::{Session, SessionEvent, Spawn};
+use crate::store::{Nowhere, Saved, Store};
 
-/// Where per-session files go unless a daemon is told otherwise.
+/// Where per-session files go unless a daemon is told otherwise: beside the
+/// saved tree, under this instance's own directory. Ours alone, and never a
+/// directory Claude Code owns (L4 D4).
 fn default_state_dir() -> PathBuf {
-    std::env::var_os("WORKFLOW_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("workflow-agents")
+    wf_core::dirs::instance_dir().join("agents")
 }
 
 /// How many changes a slow client may fall behind before it is sent a fresh
@@ -56,6 +60,24 @@ pub struct Daemon {
     /// daemons in one process — which is what the tests are — cannot write over
     /// each other's.
     state: Mutex<PathBuf>,
+    /// What the next daemon will find. Written as it changes.
+    store: Arc<dyn Store>,
+    /// Held across "take a snapshot, write it out", so that two changes at once
+    /// cannot write their snapshots in the wrong order and leave the file
+    /// describing the older of the two.
+    saving: Mutex<()>,
+    /// Held across "change a checkout on disk, then change its row".
+    ///
+    /// Git's answer and the rows are two records of one thing, and between
+    /// cutting a worktree and giving it a row there is a moment when git knows
+    /// about a checkout that has none. The reconcile would adopt it — a second
+    /// row for the same directory, marked as not ours — so it waits here
+    /// instead. Reclaiming has the same gap the other way round.
+    checkouts: Mutex<()>,
+    /// Set when a client has asked the daemon to stop. [`run`](crate::run)
+    /// watches it. A stored permit rather than a wake-up, so an ask that
+    /// arrives before anyone is listening is still heard.
+    stopping: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -65,15 +87,57 @@ struct World {
 }
 
 impl Daemon {
+    /// A daemon that remembers nothing between runs. What the tests want, and
+    /// what a second daemon inside one process has to be.
     pub fn new() -> Arc<Daemon> {
+        Daemon::with_store(Arc::new(Nowhere))
+    }
+
+    /// A daemon that picks up where the last one left off: the projects it was
+    /// shown and the checkouts under them, with ownership of each intact — the
+    /// one fact that cannot be worked out again later.
+    pub fn with_store(store: Arc<dyn Store>) -> Arc<Daemon> {
+        let saved = store.load();
+        let mut world = World {
+            entities: Vec::new(),
+            next_id: saved.next_id,
+        };
+        world
+            .entities
+            .extend(saved.projects.into_iter().map(Entity::Project));
+        world
+            .entities
+            .extend(saved.worktrees.into_iter().map(Entity::Worktree));
         Arc::new(Daemon {
-            world: Mutex::new(World::default()),
+            world: Mutex::new(world),
             sessions: Mutex::new(HashMap::new()),
             deltas: broadcast::Sender::new(BACKLOG),
             agents: Mutex::new(HashMap::new()),
             hooks: OnceLock::new(),
             state: Mutex::new(default_state_dir()),
+            store,
+            saving: Mutex::new(()),
+            checkouts: Mutex::new(()),
+            stopping: tokio::sync::Notify::new(),
         })
+    }
+
+    /// Held while a checkout on disk and its row are being brought into line.
+    /// Everything that changes either takes it first.
+    pub(crate) fn checkout_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.checkouts.lock().expect("checkout lock")
+    }
+
+    /// Ask the daemon to stop. What a client sends when it has been rebuilt and
+    /// the daemon it found has not, and what "stop the background process" in
+    /// the app does.
+    pub fn stop(&self) {
+        self.stopping.notify_one();
+    }
+
+    /// Resolves when someone has asked it to stop.
+    pub async fn stopped(&self) {
+        self.stopping.notified().await;
     }
 
     /// Where per-session files live — the settings file each agent is launched
@@ -91,21 +155,6 @@ impl Daemon {
     /// Serve hook callbacks on this listener. Called once, at startup.
     pub fn with_hooks(&self, server: Arc<HookServer>) {
         let _ = self.hooks.set(server);
-    }
-
-    /// A project for a directory, named after its last component.
-    pub fn add_project(&self, path: &Path) -> EntityId {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
-        self.insert(|id| {
-            Entity::Project(Project {
-                id,
-                name,
-                path: path.display().to_string(),
-            })
-        })
     }
 
     /// Start `what` as a session called `name` under `parent`.
@@ -276,19 +325,61 @@ impl Daemon {
         self.remove(id);
     }
 
-    fn insert(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
-        let mut world = self.world.lock().expect("world lock");
-        world.next_id += 1;
-        let entity = make(EntityId(world.next_id));
-        let id = entity.id();
-        world.entities.push(entity.clone());
-        let _ = self.deltas.send(Event::Upserted(entity));
+    /// Anything new, persisted half or not.
+    ///
+    /// A session is not written down — its process is not coming back — but the
+    /// id it took is, because a client holds ids on its folds and its selection
+    /// and a restarted daemon that handed the same one out again would move
+    /// someone's cursor onto a row they never chose.
+    pub(crate) fn insert(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
+        let id = {
+            let mut world = self.world.lock().expect("world lock");
+            world.next_id += 1;
+            let entity = make(EntityId(world.next_id));
+            let id = entity.id();
+            world.entities.push(entity.clone());
+            let _ = self.deltas.send(Event::Upserted(entity));
+            id
+        };
+        self.persist();
         id
     }
 
-    fn remove(&self, id: EntityId) {
-        let mut world = self.world.lock().expect("world lock");
-        world.entities.retain(|e| e.id() != id);
-        let _ = self.deltas.send(Event::Removed(id));
+    pub(crate) fn remove(&self, id: EntityId) {
+        let keep = {
+            let mut world = self.world.lock().expect("world lock");
+            let keep = world
+                .entities
+                .iter()
+                .find(|e| e.id() == id)
+                .is_some_and(outlives_us);
+            world.entities.retain(|e| e.id() != id);
+            let _ = self.deltas.send(Event::Removed(id));
+            keep
+        };
+        if keep {
+            self.persist();
+        }
     }
+
+    /// Write the world's persisted half out.
+    ///
+    /// The snapshot is taken **after** the saving lock is held, never before:
+    /// two changes at once then write in the order they took their snapshots,
+    /// and the file cannot end up describing the older of the two.
+    pub(crate) fn persist(&self) {
+        let _ordered = self.saving.lock().expect("saving lock");
+        let saved = {
+            let world = self.world.lock().expect("world lock");
+            Saved::of(world.next_id, &world.entities)
+        };
+        self.store.save(&saved);
+    }
+}
+
+/// Whether this is one of the things the next daemon should find. Projects and
+/// the checkouts under them are; sessions are not, because their processes go
+/// when the daemon does.
+fn outlives_us(entity: &Entity) -> bool {
+    matches!(entity, Entity::Project(_) | Entity::Worktree(_))
 }

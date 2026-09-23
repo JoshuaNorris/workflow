@@ -54,7 +54,7 @@ where
         }
     });
 
-    if handshake(&mut requests, &out).await {
+    if handshake(&daemon, &mut requests, &out).await {
         Connection {
             daemon,
             out: out.clone(),
@@ -74,9 +74,18 @@ where
 }
 
 /// The first request must be a `Hello` from a client built against the same
-/// wire. Anything else ends the connection.
-async fn handshake(requests: &mut mpsc::Receiver<Request>, out: &mpsc::Sender<Event>) -> bool {
+/// wire — or a `Shutdown`, which is the one thing a client we are about to
+/// refuse still needs to be able to say. Anything else ends the connection.
+async fn handshake(
+    daemon: &Arc<Daemon>,
+    requests: &mut mpsc::Receiver<Request>,
+    out: &mpsc::Sender<Event>,
+) -> bool {
     match requests.recv().await {
+        Some(Request::Shutdown) => {
+            daemon.stop();
+            false
+        }
         Some(Request::Hello { fingerprint }) if fingerprint == WIRE_FINGERPRINT => {
             let pid = std::process::id();
             out.send(Event::Welcome { pid }).await.is_ok()
@@ -231,6 +240,42 @@ impl Connection {
                 });
                 true
             }
+            // Registering a folder canonicalises it and asks git what is under
+            // it; forgetting one ends what is running in it. Neither belongs on
+            // the thread that answers everyone else.
+            Request::AddProject { path } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let added =
+                        tokio::task::spawn_blocking(move || add_project(&daemon, &path)).await;
+                    let _ = out
+                        .send(answer(added, |project| Event::Added { project }))
+                        .await;
+                });
+                true
+            }
+            Request::Forget { project } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let done =
+                        tokio::task::spawn_blocking(move || daemon.forget_project(project)).await;
+                    // The row going away is the news, and every client hears
+                    // that already.
+                    if let Err(message) = trouble(done) {
+                        let _ = out.send(Event::Error { message }).await;
+                    }
+                });
+                true
+            }
+            // Everything stops: the connections, the sessions, the process. The
+            // client that asked is about to lose this connection, which is the
+            // answer.
+            Request::Shutdown => {
+                self.daemon.stop();
+                false
+            }
             Request::Reclaim { worktree } => {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();
@@ -262,6 +307,23 @@ impl Connection {
             }
         }
     }
+}
+
+/// Register a folder, and say so when there was nothing to do.
+///
+/// The daemon's own `add_project` is idempotent — a daemon restarted in a
+/// directory it already knows must find its project rather than grow a second
+/// one. A person pressing "add a project" on one that is already there has
+/// asked a different question, and deserves the answer to it.
+fn add_project(daemon: &Arc<Daemon>, path: &str) -> io::Result<EntityId> {
+    let path = std::path::Path::new(path);
+    if daemon.project_at(path).is_some() {
+        return Err(io::Error::other(format!(
+            "{} is already in the list",
+            path.display()
+        )));
+    }
+    daemon.add_project(path)
 }
 
 /// What to send back for a job that ran somewhere else: what it made, or why

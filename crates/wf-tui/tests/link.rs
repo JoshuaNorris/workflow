@@ -256,7 +256,7 @@ impl Daemon {
         let listener = transport::bind(address).expect("bind");
         let daemon: Arc<wf_daemon::Daemon> = wf_daemon::Daemon::new();
         let cwd = std::env::current_dir().unwrap();
-        let project = daemon.add_project(&cwd);
+        let project = daemon.add_project(&cwd).expect("a project");
         let shell = if cfg!(windows) {
             wf_daemon::Shell {
                 program: "cmd.exe".into(),

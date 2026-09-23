@@ -90,6 +90,9 @@ impl Daemon {
 
         if let Some(branch) = branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
             let (_, repo) = self.locate(project)?;
+            // Cut it and give it a row without the reconcile getting between
+            // the two and adopting a checkout that is already ours.
+            let _settling = self.checkout_lock();
             let cut = worktree::create(&repo, branch)?;
             let path = cut.path.display().to_string();
             parent = self.insert_entity(|id| {
@@ -392,6 +395,7 @@ impl Daemon {
         }
 
         let (_, repo) = self.locate(project)?;
+        let _settling = self.checkout_lock();
         worktree::remove(&repo, &path)?;
         self.remove_entity(id);
         Ok(())

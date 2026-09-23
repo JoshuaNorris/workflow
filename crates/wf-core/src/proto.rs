@@ -129,6 +129,26 @@ pub enum Request {
     Reclaim {
         worktree: EntityId,
     },
+    /// Register a folder as a project. It stays registered until it is
+    /// forgotten, daemon restarts included.
+    AddProject {
+        path: String,
+    },
+    /// Take a project out of the list, with its checkouts' rows and whatever is
+    /// running in it. **Nothing on disk is touched** — that is what makes this
+    /// a different verb from `Reclaim`.
+    Forget {
+        project: EntityId,
+    },
+    /// Stop the daemon and everything it holds.
+    ///
+    /// Sent by a client that has been rebuilt and found a daemon that has not,
+    /// and by a person asking for it outright. It is answered before the
+    /// handshake as well as after, because a client the daemon has just refused
+    /// as incompatible is exactly the one that needs to say it — and a unit
+    /// variant named on the wire (L2 D2) survives a wire that has moved on
+    /// around it.
+    Shutdown,
 }
 
 /// Daemon to client.
@@ -162,6 +182,11 @@ pub enum Event {
     /// client mistakes someone else's new row for its own.
     Started {
         session: EntityId,
+    },
+    /// The same, for a project: the client that asked for it gets its cursor
+    /// put on it, and nobody else's cursor moves.
+    Added {
+        project: EntityId,
     },
     /// A session's child has gone. Its last screen stays.
     Exited {

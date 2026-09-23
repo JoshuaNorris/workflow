@@ -28,7 +28,7 @@ fn start(test: &str, shell: Shell) -> (String, oneshot::Sender<()>) {
     let listener = transport::bind(&name).expect("bind");
     let daemon: Arc<Daemon> = Daemon::new();
     let cwd = std::env::current_dir().unwrap();
-    let project = daemon.add_project(&cwd);
+    let project = daemon.add_project(&cwd).expect("a project");
     daemon
         .start_session(project, &shell.name(), &shell.spawn(Path::new(&cwd)))
         .expect("spawn");
@@ -329,4 +329,82 @@ async fn a_client_from_another_build_is_told_so_and_let_go() {
         matches!(after, Ok(Ok(None)) | Ok(Err(_))),
         "and the connection closes"
     );
+}
+
+#[tokio::test]
+async fn a_folder_is_added_over_the_wire_and_the_second_ask_says_it_is_already_there() {
+    let (name, _stop) = start("add", interactive());
+    let mut client = Client::connect(&name).await;
+    client.send(Request::Subscribe).await;
+    let folder = std::env::temp_dir().join(format!("wf-add-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.display().to_string();
+
+    client
+        .send(Request::AddProject { path: path.clone() })
+        .await;
+    let added = timeout(PATIENCE, async {
+        loop {
+            match client.next().await {
+                Event::Added { project } => return project,
+                Event::Error { message } => panic!("{message}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the project is added");
+
+    client.send(Request::AddProject { path }).await;
+    let told = timeout(PATIENCE, async {
+        loop {
+            match client.next().await {
+                Event::Error { message } => return message,
+                Event::Added { .. } => panic!("it made a second one"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("an answer");
+    assert!(told.contains("already in the list"), "{told}");
+
+    // And forgetting it takes the row away for everyone watching.
+    client.send(Request::Forget { project: added }).await;
+    timeout(PATIENCE, async {
+        loop {
+            if let Event::Removed(id) = client.next().await {
+                if id == added {
+                    return;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the row goes");
+}
+
+#[tokio::test]
+async fn a_client_can_ask_the_daemon_to_stop_before_it_has_even_said_hello() {
+    // The case this exists for: a client built against a newer wire has just
+    // been refused, and the only thing left it can usefully say is "stop".
+    let name = transport::address(&format!("shutdown-{}", std::process::id()));
+    let listener = transport::bind(&name).expect("bind");
+    let daemon: Arc<Daemon> = Daemon::new();
+    let cwd = std::env::current_dir().unwrap();
+    let project = daemon.add_project(&cwd).expect("a project");
+    daemon
+        .start_session(project, "shell", &interactive().spawn(Path::new(&cwd)))
+        .expect("spawn");
+    let served = tokio::spawn(run(listener, daemon, std::future::pending()));
+
+    let mut stream = transport::connect(&name).await.unwrap();
+    codec::write(&mut stream, &Request::Shutdown).await.unwrap();
+
+    timeout(PATIENCE, served)
+        .await
+        .expect("it stops")
+        .expect("without panicking");
+    // And the socket is free for the daemon that replaces it.
+    transport::bind(&name).expect("the name is free again");
 }

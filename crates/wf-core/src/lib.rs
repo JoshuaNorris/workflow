@@ -6,12 +6,14 @@
 //!   draws what it is sent.
 //! * [`status`] — the status strings a session row may carry.
 //! * [`codec`] — length-prefixed MessagePack frames (L2 D2).
+//! * [`dirs`] — where our own files live, per instance.
 //! * [`transport`] — the local socket: a named pipe on Windows, a unix socket
 //!   elsewhere, each open to this user alone (L2 D1).
 //!
 //! Nothing here knows about a terminal, a PTY, or a UI.
 
 pub mod codec;
+pub mod dirs;
 pub mod proto;
 pub mod screen;
 pub mod status;
