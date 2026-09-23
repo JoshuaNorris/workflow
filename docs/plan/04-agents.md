@@ -314,6 +314,9 @@ one, or rows start calling themselves `<task-notification>`.
 - **Resume makes a new row rather than restarting the old one.** Rebinding a live pane to a second
   process is Layer 2's `session_installs`, which is not built; a row whose screen quietly becomes a
   different process's is worse than an honest second row.
+- **Attaching to a session marks it read.** That is the mechanism behind "done, seen": looking at
+  a finished session is what stops it being news. It is a small change to the M3 attach path, and
+  the only place the daemon's own handling of a request touches the status machine.
 - **The daemon has one timer, at 60s,** for releasing a `Stop` held on subagents that never
   reported back. Everything else is an event. A held stop is released after 30 minutes — nebula's
   number, and the right order of magnitude.
@@ -387,7 +390,9 @@ a worktree away says that uncommitted work goes with it, which it always did.
 
 - **The live end-to-end test is `#[ignore]`d.** It needs the CLI installed and logged in, it talks
   to the network, and it spends tokens. `cargo test -p wf-daemon --test agent -- --ignored` runs
-  it.
+  it, and it passed on 2026-09-23: real Claude Code launched under our PTY, reported on the URL in
+  the file we wrote it, and the row went yellow and then green in under six seconds, with nothing
+  in the test knowing a hook from a screen.
 - **No badge shows how freely a session may act.** Every payload carries `permission_mode` and the
   row has room for a tag, but with every agent launched the same way it would distinguish nothing.
   The moment a launch can choose, it is worth adding.
@@ -412,6 +417,9 @@ a worktree away says that uncommitted work goes with it, which it always did.
   from the standard library's hash seed, which is OS-seeded but shares entropy between successive
   draws in a thread. For a 128-bit bearer token over loopback that lives as long as one session,
   that is the right amount of machinery; it is one file to replace if that judgement changes.
+- **A detached worktree is never adopted.** Startup reads `git worktree list --porcelain` and only
+  takes the entries that name a branch, so a checkout sitting on a bare commit gets no row at all.
+  Silent, and rare enough to leave until the reconcile that M2.4 owes.
 - **Nothing has watched the interactive first launch succeed.** The live test runs the CLI
   non-interactively precisely because the trust prompt cannot be answered reliably by a test, so
   what is proven against the real CLI is the hook channel, the status machine and the wire — not
