@@ -929,28 +929,109 @@ Not done, with reasons:
   region with a top margin into history. Codex's inline viewport will show little scrollback until
   Layer 1 deals with it.
 
-**M3.7 — Overlays: the frame, plus help and jump.** *(1–2 days; depends: M3.2; can run parallel to
-M3.5)*
-The `Overlay` trait, the stack, Esc / click-outside / hardwired-close in one place. Two real
-overlays: **Help**, generated from the action table so it cannot drift; and **Jump**, a fuzzy filter
-over all sessions that moves the cursor. Jump is the one nebula overlay that is core rather than
-accretion — past ~20 sessions the tree stops being navigable by arrow keys.
-**Works:** `?` shows accurate keys, `/` jumps to any session by typing part of its name.
+**M3.7 — Overlays, theme, the Layer 4 seam and hardening.** ✔ **DONE 2026-09-23 — M3.7
+through M3.10, built as one** *(depends: M3.2, M3.5)*
 
-**M3.8 — Theme and terminal capability.** *(half a day; depends: M3.2)*
-Role-based `Theme`, dark and light palettes, `theme = dark|light|auto`, truecolor/256 detection with
-a config override, the ASCII glyph fallback for conhost. **Works:** readable on a white Windows
-Terminal profile and in conhost with a raster font. Pull this earlier if colours look wrong during
-M3.1–M3.3.
+The plan had four entries here. They were built together on Josh's call, because three of them
+turn out to be the same change seen from different sides — **the app stopped hardcoding what it
+knows and started reading it back.** Help reads the keymap, the legend reads the harness, the
+palette reads the terminal. Splitting them would have meant editing `view/` three times and
+writing the help screen against a status table that was about to move.
 
-**M3.9 — The Layer 4 seam.** *(1 day; depends: M3.5 + Layer 4's harness trait)*
-Status kinds become harness-supplied data (id, label, rank, role, glyph) instead of a Layer-3 enum.
-Session rows carry harness-supplied badges. **Works:** a new agent type contributes its own status
-vocabulary without editing any file under `view/`.
+What each of the four was, and what it became:
 
-**M3.10 — Hardening.** *(ongoing)*
-Resize under load, very narrow terminals, terminal-reset recovery, the panic path, long Windows
-paths in the tree, a 200-row tree, a pane streaming 10MB.
+| Plan | Built |
+|---|---|
+| M3.7 Overlays: frame, help, jump | As written, plus a front-cutting jump row and paste-into-filter |
+| M3.8 Theme and terminal capability | As written, plus 16-colour and monochrome palettes, and `WORKFLOW_ASCII` made true |
+| M3.9 The Layer 4 seam | As written, with no Layer 4 to implement it — proved by a harness in `tests/` instead |
+| M3.10 Hardening | Made a fixed list, done once, rather than left ongoing |
+
+**Works, as built:** `?` shows every key there is, grouped by what it does, with the mouse and a
+legend of what the dots mean, and it scrolls on a terminal too short for it. `/` filters every
+session — including ones folded out of sight — by typing part of a name, unfolds whatever was
+hiding the one you pick, and scrolls the tree to it. Both close on Esc, on the hatch, and on a
+click outside. `WORKFLOW_THEME=light` is readable on a white profile; unset, the terminal is asked
+and answers for itself. `WORKFLOW_ASCII=1` now produces a frame that is actually ASCII, borders
+included. `cargo test` is 246 tests across the workspace, 80 of them new, in four new files:
+`tests/help.rs`, `tests/jump.rs`, `tests/seam.rs` and `tests/stress.rs`, plus `tests/theme.rs`.
+
+Decisions made while building:
+
+- **Everything on the footer is read out of the keymap now.** It was a hardcoded list that
+  happened to match, and the help screen caught it: rebind fold-all and the footer went on saying
+  `v/z`. The footer still *chooses* which hints are worth the columns — that is layout, and it is
+  its business — but never which keys they are on.
+- **`?` and `/` get past the bare-letter rule (Q5)** because neither is a letter. The rule exists
+  so a mistyped session name cannot fold the tree or quit; punctuation cannot be mistyped into.
+- **An overlay finishing can ask for an action.** `OverlayOutcome::Act(Action)` pops the overlay
+  and runs the action through the same dispatch every key goes through, so jump needs no path of
+  its own into the model. `Action::Select(key)` is the one action no chord produces, which is also
+  why it never reaches the help screen.
+- **Closing is decided in three places and implemented in none of them.** Esc is the overlay's own
+  `Close`; the hatch clears the stack in `update`; a click outside is tested in `update/mouse.rs`
+  against the rect the last frame reported. No overlay can forget to.
+- **An overlay is told its rect after the frame, not during it.** `Overlay::measured` is Rule 1 for
+  overlays: `draw` has `&self` and cannot record anything, so a list that needs to know how many
+  rows it got learns it from the loop, the same way the pane learns its size.
+- **The jump list is a snapshot, over every node rather than every row.** A daemon delta arriving
+  mid-search must not reorder what is under the cursor; and a session folded three levels deep is
+  exactly the one the arrows cannot reach, so it has to be in the list although it has no row.
+- **Its own matcher, not a crate.** Tens of items, not thousands. Every position the query's first
+  character occurs is tried and the best run wins — greedy-from-the-left alone spends the `t` of
+  `the` on `lighT` and highlights the wrong thing.
+- **Jump rows cut from the left.** A Windows worktree path spends a hundred characters getting to
+  the part that tells one session from another. The footer's label learned the same thing, and
+  learned to give a hint its room first.
+- **Dark or light: the override always wins.** Detection is the part that can be wrong, and a
+  terminal that does not answer, answers late, or answers a colour that is neither is the normal
+  case. `COLORFGBG` is read for free; otherwise OSC 11 goes out once, in `enter`, with a 120ms
+  deadline — before the reader thread starts, because its filter would throw the reply away.
+- **Colour depth downgrades only on an explicit signal.** `NO_COLOR`, `TERM=dumb|linux`, or
+  `WORKFLOW_COLOR`. Anything unrecognised keeps the 256 palette, because guessing low on a capable
+  terminal is a visible regression and guessing high is what the override is for.
+- **The monochrome palette is the proof the app never leans on colour alone.** Terminal foreground
+  throughout, reverse video for the selection, every status still carrying its glyph. If it reads
+  there, the colour is decoration everywhere else.
+- **Borders got a role of their own.** They were borrowing `Dim`, which also means "finished
+  session"; on a light palette the grey a rule wants and the grey a finished session wants are not
+  the same grey.
+- **The harness seam has one implementation and will have one**, since Josh answered Claude Code
+  only. Built anyway, because Layer 4's status machine lands next and the cost of it reaching into
+  `view/` once is permanent. `tests/seam.rs` is what makes it real: a harness defined outside the
+  crate, sharing no status id with Claude Code, driving the dot, the rollup order, the footer's
+  wording, the badges, the pane notice, the help legend and the jump list. Hardcode a status in
+  `view/` and it goes red.
+- **`Effect::Harness(id)` is the return path for a named action.** Nothing carries one out yet;
+  the built-in harness offers none, so the only way to produce one is to supply a harness, and
+  whoever does that supplies the other end.
+- **Hardening is a list, not a posture.** A dozen awkward terminal sizes down to 0×0 with each
+  overlay open, 200 rows walked end to end and folded and jumped into, a window dragged while a
+  session prints, ten thousand lines through the pane, an empty tree answering every key, and a
+  click on every cell of the screen.
+
+Not done, with reasons:
+
+- **Nobody has looked at a light terminal or a conhost window yet.** The palettes and the ASCII
+  frame are asserted against the buffer, which catches an indexed colour reaching a 16-colour
+  terminal and a glyph with no fallback reaching an ASCII frame. It cannot catch "this grey is
+  hard to read". Still owed, with the M3.4 and M3.6 mouse pass.
+- **Automatic dark/light is untested against a real terminal.** The parsing and the luma threshold
+  are unit-tested; the round trip is not, because it needs a terminal. If Windows Terminal turns
+  out not to answer OSC 11 under termina's VT input, `WORKFLOW_THEME` is the answer and the code
+  already falls back to it silently.
+- **Terminal-reset recovery**, from M3.10's list. A child that resets the host terminal out from
+  under us is a real case and is not handled; it wants a redraw-everything path that does not
+  exist yet.
+- **The panic path is covered by the hook from M3.0 and nothing more.** No test drives a panic
+  mid-frame.
+- **No settings file.** `WORKFLOW_THEME`, `WORKFLOW_COLOR` and `WORKFLOW_ASCII` join
+  `WORKFLOW_MOUSE` and `WORKFLOW_SHELL`. M3.8 said "a config override"; the overview cut a config
+  file from v1, so an environment variable is the override there is.
+- **Truecolor is detected and unused.** The palettes are indexed on purpose (D7). The detection
+  earns its place as the answer to "is 256 safe", not as a third palette.
+
+**M3.8–3.10 — folded into M3.7 above.**
 
 ---
 
