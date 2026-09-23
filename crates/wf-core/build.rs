@@ -8,7 +8,12 @@
 
 use std::fs;
 
-const WIRE: &[&str] = &["src/proto.rs", "src/screen.rs", "src/codec.rs"];
+const WIRE: &[&str] = &[
+    "src/proto.rs",
+    "src/screen.rs",
+    "src/codec.rs",
+    "src/status.rs",
+];
 
 fn main() {
     // FNV-1a: a fixed, dependency-free hash. `DefaultHasher` is not promised to

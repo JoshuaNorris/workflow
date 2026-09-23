@@ -31,6 +31,10 @@ pub struct Worktree {
     pub project: EntityId,
     pub name: String,
     pub path: String,
+    /// Whether we cut this one. **Recorded at creation, never inferred from
+    /// the path** (the overview's cleanup asymmetry): we may put away a
+    /// checkout we made, and must never touch one the user works in.
+    pub ours: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -99,6 +103,27 @@ pub enum Request {
         from: u64,
         count: u16,
     },
+    /// Start an agent. `parent` is a project — meaning its own working
+    /// directory — or a worktree under one.
+    Start {
+        parent: EntityId,
+        /// A branch to cut a worktree for first, or `None` to work where
+        /// `parent` already is. Both shapes are first-class (overview).
+        branch: Option<String>,
+        /// The first thing to ask it. Empty starts it at its own prompt.
+        prompt: String,
+    },
+    /// Say something to a live session without attaching to it. Layer 4 spells
+    /// it for the child; the client sends words.
+    Prompt {
+        session: EntityId,
+        text: String,
+    },
+    /// Put a worktree away: end its sessions, then remove the checkout. Refused
+    /// for a worktree we did not create.
+    Reclaim {
+        worktree: EntityId,
+    },
 }
 
 /// Daemon to client.
@@ -126,6 +151,12 @@ pub enum Event {
         epoch: u32,
         from: u64,
         lines: Vec<Line>,
+    },
+    /// What a `Start` produced, after the `Upserted` that introduced it — so
+    /// the client that asked can select the session it just made, and no other
+    /// client mistakes someone else's new row for its own.
+    Started {
+        session: EntityId,
     },
     /// A session's child has gone. Its last screen stays.
     Exited {

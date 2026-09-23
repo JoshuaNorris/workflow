@@ -1,0 +1,343 @@
+//! What a harness is, and how a launch is spelled.
+//!
+//! Every launch behaviour is **data** — which flag carries the model, whether
+//! resume is a flag or a subcommand — so that adding a CLI never needs a new
+//! match arm (L4 D5, and the one thing nebula's `harness.rs` gets exactly
+//! right). What nebula wraps around that idea is cut: no per-CLI model
+//! catalogue (they rot in weeks; let the user type a string and validate
+//! nothing), no `ModelSpec`/`EffortSpec`/`ResumeSpec` types for four flags, and
+//! no config merging, because Josh answered "Claude Code only" and the overview
+//! cut M4.6 with it.
+//!
+//! **Be honest about the limit:** launching is data; *status* is not. A harness
+//! with no hook dialect gets process-level status only. There is one dialect
+//! and one harness, and the seam is written so a second is additive.
+//!
+//! The load-bearing part on this machine is [`resolve`]. `Command::new("claude")`
+//! does not work on Windows: the npm install is `claude.cmd` beside an
+//! extensionless shell script that `CreateProcess` cannot run, and Windows only
+//! ever appends `.exe`. So Layer 4 walks `PATH` itself, respects `PATHEXT`, and
+//! hands Layer 1 an absolute path — which is also what keeps a shell out of the
+//! launch path entirely.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// A CLI we can launch and supervise.
+#[derive(Clone, Copy, Debug)]
+pub struct Harness {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Resolved through `PATH` at launch, never handed to a shell.
+    pub program: &'static str,
+    /// `None` on any of these means the CLI cannot do that thing, and the
+    /// matching field of a [`Plan`] is dropped rather than guessed at.
+    pub session_id_flag: Option<&'static str>,
+    pub settings_flag: Option<&'static str>,
+    pub name_flag: Option<&'static str>,
+    pub model_flag: Option<&'static str>,
+    pub effort_flag: Option<&'static str>,
+    pub permission_mode_flag: Option<&'static str>,
+    pub resume_flag: Option<&'static str>,
+    /// Whether a positional prompt may follow a `--` separator. Without it the
+    /// first prompt has to be typed in after the session is up.
+    pub positional_prompt: bool,
+}
+
+/// The only harness v1 has.
+pub const CLAUDE_CODE: Harness = Harness {
+    id: "claude",
+    label: "Claude Code",
+    program: "claude",
+    session_id_flag: Some("--session-id"),
+    settings_flag: Some("--settings"),
+    name_flag: Some("--name"),
+    model_flag: Some("--model"),
+    effort_flag: Some("--effort"),
+    permission_mode_flag: Some("--permission-mode"),
+    resume_flag: Some("--resume"),
+    positional_prompt: true,
+};
+
+/// Permission modes worth naming. Josh runs agents unattended (answered
+/// 2026-09-23), so [`BYPASS`] is what this app launches with; the status
+/// machine handles either, and the difference is per launch rather than per
+/// build.
+pub const BYPASS: &str = "bypassPermissions";
+pub const ACCEPT_EDITS: &str = "acceptEdits";
+
+/// Flags that **skip hooks entirely**, which silently blinds the status dot.
+/// Nothing offers them today; the list exists because the day something does,
+/// the symptom is a grey row nobody can explain.
+pub const BLINDING: &[&str] = &["--bare", "--safe-mode"];
+
+/// What to launch, in the caller's terms rather than in flags.
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    /// The UUID we minted. Ours from before the process starts (L4 D3).
+    pub session_id: String,
+    /// The per-session settings file carrying the hook channel (L4 D4).
+    pub settings: Option<PathBuf>,
+    /// What the row is called. The CLI is told, so its own title agrees.
+    pub name: String,
+    /// The first thing to ask it. Empty leaves it at its prompt.
+    pub prompt: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission_mode: Option<String>,
+    /// Continue the session with `session_id` rather than start it.
+    pub resume: bool,
+}
+
+/// An argv, resolved: an absolute program, and the arguments for it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Launch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+impl Harness {
+    /// Build the argv. Fails only when the program cannot be found.
+    pub fn launch(&self, plan: &Plan) -> io::Result<Launch> {
+        let program = resolve(self.program)?;
+        let mut args: Vec<String> = Vec::new();
+
+        let mut flag = |name: Option<&str>, value: Option<&str>| {
+            if let (Some(name), Some(value)) = (name, value) {
+                if !value.is_empty() {
+                    args.push(name.to_string());
+                    args.push(value.to_string());
+                }
+            }
+        };
+        if plan.resume {
+            flag(self.resume_flag, Some(&plan.session_id));
+        } else {
+            flag(self.session_id_flag, Some(&plan.session_id));
+        }
+        flag(self.settings_flag, plan.settings.as_deref().and_then(text));
+        flag(self.name_flag, Some(&plan.name));
+        flag(self.model_flag, plan.model.as_deref());
+        flag(self.effort_flag, plan.effort.as_deref());
+        flag(self.permission_mode_flag, plan.permission_mode.as_deref());
+
+        // After a separator, so a prompt that begins with a dash is a prompt
+        // rather than an unknown flag. Checked against the CLI: it takes the
+        // separator, and the prompt through it.
+        if self.positional_prompt && !plan.prompt.trim().is_empty() {
+            args.push("--".to_string());
+            args.push(plan.prompt.clone());
+        }
+        Ok(Launch { program, args })
+    }
+
+    /// Whether this CLI is on the machine at all.
+    pub fn installed(&self) -> bool {
+        resolve(self.program).is_ok()
+    }
+}
+
+/// A settings path as an argument.
+fn text(p: &Path) -> Option<&str> {
+    p.to_str()
+}
+
+/// How long a resolution is trusted. Minutes, not for ever: nvm moves the shim
+/// between node versions, and a path cached at boot outlives the file.
+const CACHE: Duration = Duration::from_secs(300);
+
+fn cache() -> &'static Mutex<HashMap<String, (PathBuf, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (PathBuf, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Find `program` on `PATH`, as the operating system would — except that on
+/// Windows we do the part `CreateProcess` will not.
+pub fn resolve(program: &str) -> io::Result<PathBuf> {
+    if program.contains('/') || program.contains('\\') {
+        let path = PathBuf::from(program);
+        return path
+            .is_file()
+            .then_some(path)
+            .ok_or_else(|| missing(program));
+    }
+    if let Some((path, at)) = cache().lock().expect("resolve cache").get(program) {
+        if at.elapsed() < CACHE {
+            return Ok(path.clone());
+        }
+    }
+    let found = search(program).ok_or_else(|| missing(program))?;
+    cache()
+        .lock()
+        .expect("resolve cache")
+        .insert(program.to_string(), (found.clone(), Instant::now()));
+    Ok(found)
+}
+
+fn missing(program: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{program} is not on PATH; install it, or put it there"),
+    )
+}
+
+fn search(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for candidate in candidates(&dir, program) {
+            if runnable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// What to try in one directory, in order.
+#[cfg(windows)]
+fn candidates(dir: &Path, program: &str) -> Vec<PathBuf> {
+    // Only ever with an extension. The extensionless `claude` beside the shim
+    // is a shell script, and running it is what fails with "is not recognized
+    // as an internal or external command" — the trap this function exists for.
+    let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+    pathext
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(|ext| dir.join(format!("{program}{}", ext.to_ascii_lowercase())))
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn candidates(dir: &Path, program: &str) -> Vec<PathBuf> {
+    vec![dir.join(program)]
+}
+
+#[cfg(windows)]
+fn runnable(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(not(windows))]
+fn runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> Plan {
+        Plan {
+            session_id: "11111111-2222-4333-8444-555555555555".into(),
+            settings: Some(PathBuf::from("C:/state/hooks.json")),
+            name: "fix the tree".into(),
+            prompt: "fix the tree".into(),
+            permission_mode: Some(BYPASS.into()),
+            ..Plan::default()
+        }
+    }
+
+    /// A harness whose program is certainly there, so the spelling can be
+    /// tested on a machine with no Claude Code on it.
+    fn local() -> Harness {
+        let mut harness = CLAUDE_CODE;
+        harness.program = if cfg!(windows) { "cmd" } else { "sh" };
+        harness
+    }
+
+    fn args(harness: &Harness, plan: &Plan) -> Vec<String> {
+        harness.launch(plan).expect("a program that exists").args
+    }
+
+    #[test]
+    fn the_argv_says_who_we_are_and_where_the_hooks_go() {
+        let args = args(&local(), &plan());
+        let at = |flag: &str| {
+            args.iter()
+                .position(|a| a == flag)
+                .map(|i| args[i + 1].clone())
+        };
+        assert_eq!(
+            at("--session-id").as_deref(),
+            Some("11111111-2222-4333-8444-555555555555")
+        );
+        assert_eq!(at("--settings").as_deref(), Some("C:/state/hooks.json"));
+        assert_eq!(at("--name").as_deref(), Some("fix the tree"));
+        assert_eq!(at("--permission-mode").as_deref(), Some(BYPASS));
+    }
+
+    #[test]
+    fn the_prompt_goes_last_and_behind_a_separator() {
+        let args = args(&local(), &plan());
+        assert_eq!(&args[args.len() - 2..], ["--", "fix the tree"]);
+    }
+
+    #[test]
+    fn a_prompt_that_looks_like_a_flag_is_still_a_prompt() {
+        let mut plan = plan();
+        plan.prompt = "--help me instead".into();
+        let args = args(&local(), &plan);
+        assert_eq!(args.last().map(String::as_str), Some("--help me instead"));
+        assert_eq!(args[args.len() - 2], "--");
+    }
+
+    #[test]
+    fn nothing_empty_reaches_the_argv() {
+        let mut plan = plan();
+        plan.prompt = "   ".into();
+        plan.settings = None;
+        plan.name = String::new();
+        let args = args(&local(), &plan);
+        assert!(!args.contains(&"--".to_string()), "{args:?}");
+        assert!(!args.contains(&"--settings".to_string()), "{args:?}");
+        assert!(!args.contains(&"--name".to_string()), "{args:?}");
+    }
+
+    #[test]
+    fn resuming_uses_the_id_we_minted_rather_than_starting_a_new_one() {
+        let mut plan = plan();
+        plan.resume = true;
+        let args = args(&local(), &plan);
+        assert!(args.contains(&"--resume".to_string()), "{args:?}");
+        assert!(!args.contains(&"--session-id".to_string()), "{args:?}");
+    }
+
+    #[test]
+    fn a_harness_that_cannot_do_a_thing_simply_does_not_say_it() {
+        let mut harness = local();
+        harness.name_flag = None;
+        harness.positional_prompt = false;
+        let args = args(&harness, &plan());
+        assert!(!args.contains(&"--name".to_string()), "{args:?}");
+        assert!(!args.contains(&"fix the tree".to_string()), "{args:?}");
+    }
+
+    #[test]
+    fn resolving_finds_something_every_machine_has() {
+        let found = resolve(if cfg!(windows) { "cmd" } else { "sh" }).expect("a shell exists");
+        assert!(found.is_absolute(), "{found:?}");
+        assert!(found.is_file(), "{found:?}");
+        if cfg!(windows) {
+            let name = found.file_name().unwrap_or_default().to_string_lossy();
+            assert!(name.contains('.'), "windows needs an extension: {name}");
+        }
+    }
+
+    #[test]
+    fn a_program_nobody_has_says_so_in_words() {
+        let e = resolve("wf-no-such-program-anywhere").expect_err("nothing to find");
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert!(e.to_string().contains("PATH"), "{e}");
+    }
+
+    #[test]
+    fn a_path_is_taken_as_given() {
+        let shell = resolve(if cfg!(windows) { "cmd" } else { "sh" }).expect("a shell");
+        let again = resolve(&shell.to_string_lossy()).expect("the same file by path");
+        assert_eq!(shell, again);
+    }
+}

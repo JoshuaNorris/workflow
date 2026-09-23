@@ -1,0 +1,30 @@
+//! Layer 4: what turns a terminal pane into a supervised coding agent.
+//!
+//! Layers 1–3 move bytes, draw them and store them. This one gives them
+//! meaning: how to launch the harness CLI, what it is doing right now, the
+//! worktree it works in, and how to say something to it while it runs.
+//!
+//! * [`harness`] — what a harness is, and how its argv is built. One entry,
+//!   because Josh answered "Claude Code only" (L4 Q1), so the config file that
+//!   would merge more of them (M4.6) is cut.
+//! * [`hooks`] — the channel the agent reports on: a per-session settings file
+//!   with HTTP hooks in it, and the loopback listener they POST to.
+//! * [`status`] — a pure state machine over those reports. No I/O, no clock of
+//!   its own: the one part of this layer that must be testable to the corner.
+//! * [`worktree`] — cutting and reclaiming the checkout a task works in.
+//! * [`rand`] — session ids and hook tokens.
+//!
+//! **What this layer never does:** read the screen. Nothing here has access to
+//! a grid, and nothing here parses a transcript. If Layer 4 needs something the
+//! screen knows, Layer 1 turns it into a typed event first — which is what
+//! [`status::Machine::progress`] takes.
+
+pub mod harness;
+pub mod hooks;
+pub mod rand;
+pub mod status;
+pub mod worktree;
+
+pub use harness::{Harness, Launch, Plan, CLAUDE_CODE};
+pub use hooks::{HookEvent, HookServer, Settings};
+pub use status::Machine;

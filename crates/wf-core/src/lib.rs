@@ -4,6 +4,7 @@
 //! * [`screen`] — a session's screen as it travels: rows of cells, sent when
 //!   they change. The emulator runs in the daemon (L1 D3); a client only ever
 //!   draws what it is sent.
+//! * [`status`] — the status strings a session row may carry.
 //! * [`codec`] — length-prefixed MessagePack frames (L2 D2).
 //! * [`transport`] — the local socket: a named pipe on Windows, a unix socket
 //!   elsewhere, each open to this user alone (L2 D1).
@@ -13,6 +14,7 @@
 pub mod codec;
 pub mod proto;
 pub mod screen;
+pub mod status;
 pub mod transport;
 
 /// Both ends compare this in the handshake. It is a hash of the files that
