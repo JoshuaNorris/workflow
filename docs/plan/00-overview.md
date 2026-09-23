@@ -261,9 +261,15 @@ and the difference is visible all the way up:
 
 ## Still open
 
-- **Do you see permission prompts, or bypass them?** *(L4 Q2)* — deferred by Josh, to settle while
-  building. Affects how much M4.2 demonstrates, not what gets built: the status machine handles
-  both paths. Revisit before M4.5 (status hardening), which is where the cost would land.
+Nothing from the original list. The last of it was answered while Layer 4 was being built:
+
+5. **Agents run unattended.** *(L4 Q2, answered 2026-09-23)* — sessions launch with permission
+   prompts off, so "stopped, wants you" is rare: it is left to the agent asking a question outright
+   or sitting idle. Two consequences, both taken: the guard against a stale "someone is waiting"
+   notice matters much less, and knowing when a turn is *genuinely* finished matters more, because
+   a long unattended run with subagents behind it is exactly where a premature green dot costs
+   something. It is a value on each launch rather than a fork in the design, so a session that
+   wants prompts on is a field away.
 
 ### Recommendations on the rest, to decide without asking
 
@@ -303,11 +309,14 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
                            03-tui.md's M3.5 says what is left of each)
                           └── M3.6 scrollback + mouse ✔ done (M1.3's line numbers pulled forward)
                                   │
-                        M4.0 launch ── M4.1 hook channel ── M4.2 status machine ◄── the money demo
+                        M4.0 launch ✔ ── M4.1 hook channel ✔ ── M4.2 status machine ✔
+                                  └── M4.3 worktrees ✔ ── M4.4 prompts ✔ ── M4.5 hardening ✔
 ```
 
-**M4.2 is the milestone that makes this feel like the product**: yellow while the agent works, red
-when it wants you, green when it finishes.
+**M4.2 was the milestone that makes this feel like the product**, and it landed on 2026-09-23 with
+the rest of Layer 4 around it: yellow while the agent works, red when it wants you, green when it
+finishes. What that took, and the three things that only showed up against the real CLI, is
+recorded against M4.0–M4.5 in [04-agents.md](04-agents.md).
 
 ### M0 — the CI matrix, and the only piece of M0 still outstanding
 
@@ -333,9 +342,11 @@ Two things to do early because they are cheap and de-risk a lot:
   2026-09-22** — `wf-tui` draws, resizes and quits in Windows Terminal. The workspace it created
   (`crates/*`, `reference` excluded, ratatui pinned once in `[workspace.dependencies]`) is the
   M0/M1.0/M2.0 skeleton as well; only the CI matrix is left of M0.
-- **Spike the `Stop` hook payload before M4.2.** The live payload carries `"background_tasks":[]`.
-  If that enumerates live subagents, we can gate "turn finished" on the payload itself and delete
-  roughly 400 lines of subagent-tracking. Half a day to find out. *(L4)*
+- ~~**Spike the `Stop` hook payload before M4.2.**~~ **Done 2026-09-23, and the answer was no.**
+  `background_tasks` is always empty: a `Stop` arrived carrying an empty list while two subagents
+  were demonstrably still running. But `SubagentStart` and `SubagentStop` are hooks in their own
+  right and both carry an `agent_id`, so the gate is a set of live ids — twenty lines, and better
+  evidence than the payload would have been. `spikes/subagent-probe` holds the run. *(L4)*
 
 ---
 
@@ -348,6 +359,8 @@ Two things to do early because they are cheap and de-risk a lot:
 | `KeyEventKind::Release` emitted unconditionally on Windows | Every key fires twice unfiltered | L3 |
 | Windows Terminal never sets `COLORTERM` (MS issue open since 2021; fix PR closed unmerged 2026-09-02) | Any COLORTERM truecolor check reports "no" on our primary target | L3 |
 | `Command::new("claude")` fails on Windows — install is `claude.cmd` + an extensionless sh script; `CreateProcess` only appends `.exe` | We need our own PATH+PATHEXT resolution, absolute path handed to Layer 1 | L4 |
+| **And resolving to the `.cmd` is only half a fix.** A batch file runs through `cmd.exe /c <command line>`, and `cmd` strips the outer quotes off a line that starts with one and does not end with one — which is every launch with arguments. The path breaks at its first space: `'C:\Program' is not recognized`. **Follow the npm shim to the real program instead** (it names a `%dp0%`-relative `.exe` on one line); then there is no `cmd` in the launch at all | Found live at M4.0, after the shell-based tests all passed | L4 |
+| A full-screen agent TUI asks for application cursor keys, so Down is `ESC O B`, not `ESC [ B` | Anything sending raw keys to one — a test, a script — answers the wrong item on a menu. The app's own encoder (M3.4) is right; nothing else is | L4 |
 | Command-hook shell is machine-dependent (ran under `/usr/bin/bash` here, eating backslash paths) | Same JSON behaves differently per box — HTTP hooks sidestep it | L4 |
 | ConPTY `INHERIT_CURSOR` blocks until something answers a DSR-CPR, and portable-pty answers nothing | Blocks M1.1 unless handled | L1 |
 | `HPCON` can't be handed to another process | Per-session supervisor processes are a unix-only idea; survivability must be at the data level | L1 |

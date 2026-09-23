@@ -1014,6 +1014,13 @@ Decisions made while building:
   shipped app today — only in `tests/seam.rs`. The wiring is the point: Layer 4 fills them in
   without `view/` changing.
 
+  > **Since, at M4 (2026-09-23):** `actions` is no longer inert — the harness offers "put this
+  > worktree away" and "pick this session up again", and the jump list runs them. The seam held:
+  > `view/` was not edited for either. The status table grew a `failed` row and the ids moved to
+  > `wf-core`, because three crates now have to agree on the spelling of "running"; the rank,
+  > label, colour and glyph stayed here, where drawing is. `badges` and `pane_notice` are still
+  > empty, and the plan entry for M4 says what would fill them.
+
 **Found by review, after the first four commits.** Two agents went over this — one for correctness,
 one for whether the entry above is true — and between them found five defects worth the name. They
 are listed because the shape of them is the useful part:

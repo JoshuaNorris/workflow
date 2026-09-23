@@ -107,6 +107,14 @@ and skip nebula's entire subagent-set machine. I have not confirmed what populat
 **this is the highest-value unknown in the layer** and should be a half-day experiment (run a
 session that spawns a subagent, capture the Stop payload) before writing any gating code.
 
+> **Answered 2026-09-23, and it changed the plan. `background_tasks` is always empty** — a `Stop`
+> arrived with an empty list and a last message saying two subagents were still running, so the
+> cheap gate does not exist and `Stop → Done` was never shipped naive. **`SubagentStart` and
+> `SubagentStop` are hooks in their own right, each carrying an `agent_id`**, so the gate is a set
+> of live ids: insert on start, remove on stop, and a `Stop` arriving while the set is non-empty is
+> held rather than believed. Nebula needs ~400 lines here because it reconstructs that set from one
+> side; we are handed both. The run is in `spikes/subagent-probe`.
+
 The `Notification` caveat is also real and worth writing down now: Claude sends
 `permission_prompt` from a **timer**, only once a dialog has sat untouched, so one can land
 *after* the user already answered and would pin a row red for the rest of the turn. Nebula guards
@@ -210,50 +218,129 @@ prompt is just an argv element.
 
 ## Milestones
 
-**M4.0 — Harness definition + launch** *(small, ~2 days)*
-Depends on: Layer 1 `SpawnSpec`.
-Ends with: `HarnessDef` struct + built-in Claude Code row; program resolution that actually finds
-`claude` on Windows (see risks); argv construction (model, effort, permission-mode, positional
-prompt); an installed-check. **Works:** launch Claude Code in a chosen directory from our daemon,
-on Windows and on Linux, and see it running in a pane.
+**M4.0–M4.5 — the whole layer, built as one.** ✔ **DONE 2026-09-23** *(depends: the daemon M3.5
+pulled forward, and M3.7's harness seam)*
 
-**M4.1 — Session identity + the hook channel** *(small, ~2 days)*
-Depends on: M4.0; Layer 2 must expose a loopback HTTP endpoint and a per-session token.
-Ends with: we mint the session UUID; we write a per-session `--settings` JSON with HTTP hooks; the
-daemon receives typed `HookEvent`s on `/hooks/<agent-id>`.
-**Works:** launch Claude Code, type something, and watch `UserPromptSubmit` and `Stop` land in the
-daemon log with the right agent id.
+Six entries, built together on Josh's call. They are one change seen from six sides: a launch
+nobody can watch is not worth having, a status machine with nothing to launch cannot be tested, and
+the two halves of "put a task away" — cutting the worktree and reclaiming it — are the same
+knowledge about who owns a checkout. Splitting them would have meant three passes over the same
+three files and a status machine written against a launch that did not exist yet.
 
-**M4.2 — The status machine** *(medium, ~3 days)*
-Depends on: M4.1; Layer 3 to render a dot.
-Ends with: pure, clock-injected state machine (no I/O, unit-testable — nebula got this right);
-five states; naive `Stop → Done`; PTY-exit and `StopFailure` → Failed/Gone.
-**Works: launch Claude Code in a worktree, give it a task, and the row goes yellow while it works,
-red when it asks permission, green when it finishes.** This is the product.
+| Plan | Built |
+|---|---|
+| M4.0 Harness definition + launch | As written, and then twice as far: finding `claude` on Windows needed following the npm shim, not only `PATHEXT` |
+| M4.1 Session identity + the hook channel | As written |
+| M4.2 The status machine | As written, **minus "naive `Stop → Done`"** — the spike came first, so the subagent gate was built with the machine rather than bolted on after it |
+| M4.3 Worktree lifecycle | As written, plus the ownership flag the overview asked for, and adoption at startup |
+| M4.4 Send a prompt to a live session | As written |
+| M4.5 Status hardening | All four parts: subagent gating, the late-notice grace, cancel detection via OSC 9;4, and resume |
+| M4.6 Harness config file | Cut, as the overview said. The table is still data; there is one row in it |
 
-**M4.3 — Worktree lifecycle** *(medium, ~3 days)*
-Depends on: Layer 2 persistence for the worktree rows.
-Ends with: create (sibling path, `origin/HEAD` base, `--no-track`, existing-branch fallback),
-adopt externally-created worktrees, remove (force + retry + `worktree prune`, and **kill the
-session first on Windows** — see risks).
-**Works:** "new task" cuts a branch + worktree, launches an agent in it, and "done" reclaims it.
+**Works, as built:** `n` on a project asks for a branch and a first instruction, cuts a worktree
+beside the repository, launches Claude Code in it and puts the cursor on the new row. Leave the
+branch blank and it works in the project's own directory instead, and nothing there is ever ours to
+clean up. The row goes yellow while the agent works, red when it wants you, green when it finishes,
+grey when it stops, and a colour of its own when the model errors the turn out. `p` sends a follow
+-up to the selected session without taking its pane. The jump list offers "put this worktree away",
+which asks first, ends what is running in it, and refuses outright for a checkout we did not cut;
+and "pick this session up again", which carries on the same conversation in a session of its own.
+`cargo test` is 334 tests across the workspace, 34 of them new.
 
-**M4.4 — Send a prompt to a live session** *(small, ~1 day)*
-Depends on: Layer 1 PTY write, Layer 3 for the input box.
-**Works:** type a prompt in the sessions list and it lands in the selected agent without focusing
-its pane.
+**The spike, first, and what it changed.** The overview asked for half a day on one unknown before
+M4.2 was written, and it was worth every minute — `spikes/subagent-probe` has the run. Two answers:
 
-**M4.5 — Status hardening** *(medium, ~4 days, and the least predictable)*
-Depends on: M4.2 plus the `background_tasks` spike (D2).
-Ends with: subagent gating (whichever mechanism the spike picks), late-`permission_prompt` grace,
-cancel detection via OSC 9;4, resume (`--resume <our uuid>`) including "what if the transcript is
-gone".
-**Works:** a session that spawns five subagents does not go green until they're all done; pressing
-Esc mid-turn does not leave a stuck yellow dot.
+- **`background_tasks` is always empty.** The ten-line gate the plan hoped for does not exist. A
+  `Stop` arrived carrying an empty list and a last message that said, in words, that two subagents
+  were still running. A naive `Stop → green` would have lied on the first real turn.
+- **`SubagentStart` and `SubagentStop` are hooks in their own right, and both carry an `agent_id`.**
+  So the gate is a set of live ids — about twenty lines, and better evidence than the payload would
+  have been. Nebula spends ~400 lines here because it is reconstructing that set from one side of
+  it; we are handed both.
 
-**M4.6 — Harness config file** *(small, ~1 day — gated on Q1)*
-Ends with: `harnesses` map in config merged over the built-in table; a second harness defined
-without recompiling. **Skip entirely if the answer to Q1 is "only Claude Code."**
+A third finding changed a smaller decision: **a subagent finishing comes back as a
+`UserPromptSubmit` nobody typed**, carrying a `<task-notification>` body. Treating a prompt as "the
+session is working again" stays right. Naming a row from a prompt is only right for the *first*
+one, or rows start calling themselves `<task-notification>`.
+
+**Decisions made while building:**
+
+- **The hook transport contradiction is resolved in favour of the tested one.** The overview
+  settled HTTP hooks (L4 D1) and also carried L2 D6, which says hooks shell out to our own CLI over
+  the existing pipe and there is no second listener. Both cannot be true. The HTTP path was
+  verified live twice, costs a ~150-line listener with no process spawn per event, and deletes the
+  shell question entirely; D6's cost — a process spawn per hook, several per turn — is the one
+  number that file said it would measure rather than assume. HTTP wins; D6 stands as the fallback
+  it describes.
+- **An agent's id is its row's id.** The hook URL carries the session row's own number, so a report
+  needs no correlating and no session-id discovery. That is what minting the id ourselves buys, and
+  it is why the row has to exist before the argv does — hence `start_session_with`, which takes a
+  closure that spells the launch once the id is known.
+- **The status ids moved to `wf-core`.** Three crates have to agree on the spelling of "running";
+  two of them had it as a literal. What a status *means* — its rank, colour, glyph and label — is
+  still the harness's table in Layer 3, and the daemon still never looks inside one.
+- **`failed` is a status of its own,** above "needs you" in the rollup. "Your agent is rate-limited"
+  and "your agent is waiting for you" are not the same news, and the second one is answerable.
+- **Cancelling is caught by the emulator, not by a hook,** because no hook fires when someone
+  presses Esc. `wf-screen` now scans `OSC 9;4` out of the byte stream — a 100-line state machine,
+  not a search, because the sequence can split across two reads. Layer 4 is handed `busy: bool` and
+  still never sees a grid.
+- **A cancelled turn is marked as read.** You pressed Esc, so you were looking; a green "done, and
+  nobody has seen it" dot would be a lie about the only person involved.
+- **Putting a worktree away is not on a key.** It is the one thing in the app that cannot be undone,
+  so it is in the jump list, it asks first, and `y` answers it — not Enter, which is the key people
+  press to get through a dialog.
+- **Resume makes a new row rather than restarting the old one.** Rebinding a live pane to a second
+  process is Layer 2's `session_installs`, which is not built; a row whose screen quietly becomes a
+  different process's is worse than an honest second row.
+- **The daemon has one timer, at 60s,** for releasing a `Stop` held on subagents that never
+  reported back. Everything else is an event. A held stop is released after 30 minutes — nebula's
+  number, and the right order of magnitude.
+
+**Found by running it against the real thing.** The shell-standing-in tests all passed while the
+real CLI would not start at all. Three findings, each of which cost a live run:
+
+1. **Following the shim is not optional on Windows.** Resolving `claude` to `claude.cmd` is half a
+   fix. A batch file cannot be executed directly, so Windows runs it through `cmd.exe /c <command
+   line>` — and `cmd` strips the outer quotes off a line that begins with one and does not end with
+   one, which is *every* launch that has arguments. The path then breaks at its first space:
+   `'C:\Program' is not recognized as an internal or external command`, and the session is gone in
+   two seconds. The shim says where to go — npm writes a single `%dp0%`-relative line naming the
+   real program, which for Claude Code is an ordinary `.exe`. Follow it, and `CreateProcess` starts
+   it with no shell, no quoting and no `cmd` anywhere.
+2. **A directory the CLI has not seen before opens with a trust prompt**, and nothing is reported
+   until it is answered — the row sits idle and the pane holds the question. **This is every new
+   worktree**, since each one is a new directory, so it is the first thing a person will meet after
+   "new task". `--help` confirms it is interactive-only: the dialog is skipped when stdout is not a
+   TTY, which is exactly what our PTY is not. We leave it alone. The alternatives are worse: the
+   only way to pre-trust a directory is to write to a file Claude Code owns, which D4 exists to
+   forbid, and the only way to answer it for you is to read the screen, which this layer exists to
+   avoid. The pane is where a person would look anyway.
+3. **A full-screen TUI asks for application cursor keys.** The live test answered "No, exit" by
+   accident, because it sent `ESC [ B` for Down where the child wanted `ESC O B`. The app's own
+   encoder gets this right (M3.4); a test holding raw bytes had to learn it.
+
+**Not done, with reasons:**
+
+- **The live end-to-end test is `#[ignore]`d.** It needs the CLI installed and logged in, it talks
+  to the network, and it spends tokens. `cargo test -p wf-daemon --test agent -- --ignored` runs
+  it.
+- **No badge shows how freely a session may act.** Every payload carries `permission_mode` and the
+  row has room for a tag, but with every agent launched the same way it would distinguish nothing.
+  The moment a launch can choose, it is worth adding.
+- **Nobody has watched Claude Code actually emit `OSC 9;4`.** The scanner is unit-tested to the
+  corner and the plan says the CLI emits progress, but this machine has not been shown doing it.
+  If it turns out not to, cancel detection is the one part of M4.5 that quietly does nothing, and
+  the symptom is a yellow dot after Esc — the exact thing it was written to prevent. Worth ten
+  minutes with a byte log the next time a session is up.
+- **`StopFailure`, `PermissionRequest` and `Notification` have never been seen live.** A headless
+  run with no permission prompts fires none of them. They are parsed from what the docs and the
+  plan say, and the `Notification` reading is deliberately liberal — an unrecognised one is
+  ignored, because a dot that stays yellow is a smaller lie than one that goes red for nothing.
+- **Nothing resumes after the daemon restarts.** Sessions survive the UI closing, not the daemon
+  dying (overview, Josh's answer 2), so this is the decision holding rather than an omission.
+- **A worktree we cut is not reconciled against git.** Removing one by hand behind the daemon's
+  back leaves a row that nothing sweeps up; that is Layer 2's M2.4, which is still owed.
 
 ---
 
@@ -468,7 +555,11 @@ answer includes Codex, the table stays and Codex needs its own hook dialect (~3 
 someday" should be treated as "only Claude Code"; the table is easy to add later and the seam above
 is designed so that's true.
 
-**Q2 — Do you want to see permission prompts, or skip them?**
+**Q2 — Do you want to see permission prompts, or skip them?** — **answered 2026-09-23: skip them.**
+Sessions launch with `bypassPermissions`, so `Waiting` is left to the agent asking a question
+outright or sitting idle. The late-notification grace matters less for it and the subagent gate
+matters more, which is how M4.5 was prioritised. It is a value per launch, not a fork in the
+design.
 If sessions launch with `--permission-mode bypassPermissions`, `Waiting` almost never happens and
 the red dot loses most of its value — the product becomes "yellow vs green". If you want the red
 dot to be the point, sessions must run with prompts on, which means M4.5's late-notification grace
@@ -491,5 +582,6 @@ with no PTY, no emulator, no scraping — a much simpler product for "fire off a
 it's done", but no live screen to look at or type into. If you want a "background task" mode
 eventually, say so now; it changes whether Layer 1 is on the critical path for every feature.
 
-**Q6 — `background_tasks` spike: worth half a day before M4.2?**
+**Q6 — `background_tasks` spike: worth half a day before M4.2?** — **answered: yes, and it was the
+half-day that paid for itself.** See D2 above.
 Per D2, the answer decides whether subagent gating is ten lines or four hundred. I'd do it first.
