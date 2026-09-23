@@ -124,6 +124,19 @@ impl Session {
         let _ = writer.write_all(bytes).and_then(|()| writer.flush());
     }
 
+    /// End the child now.
+    ///
+    /// Dropping the session does this too, but dropping it is not enough on its
+    /// own: a client that is attached holds a reference of its own, so the last
+    /// one may not go for another frame or two — and on Windows a live
+    /// process's working directory cannot be removed at all, which is exactly
+    /// what reclaiming a worktree is about to try.
+    pub fn kill(&self) {
+        if let Ok(mut killer) = self.killer.lock() {
+            let _ = killer.kill();
+        }
+    }
+
     /// Text for the child, wrapped as a bracketed paste.
     ///
     /// A paste rather than typing, and **without** the Enter: every agent TUI

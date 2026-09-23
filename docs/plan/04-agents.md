@@ -107,13 +107,19 @@ and skip nebula's entire subagent-set machine. I have not confirmed what populat
 **this is the highest-value unknown in the layer** and should be a half-day experiment (run a
 session that spawns a subagent, capture the Stop payload) before writing any gating code.
 
-> **Answered 2026-09-23, and it changed the plan. `background_tasks` is always empty** — a `Stop`
+> **Answered 2026-09-23, and it changed the plan. `background_tasks` is empty on `Stop`** — one
 > arrived with an empty list and a last message saying two subagents were still running, so the
 > cheap gate does not exist and `Stop → Done` was never shipped naive. **`SubagentStart` and
 > `SubagentStop` are hooks in their own right, each carrying an `agent_id`**, so the gate is a set
 > of live ids: insert on start, remove on stop, and a `Stop` arriving while the set is non-empty is
 > held rather than believed. Nebula needs ~400 lines here because it reconstructs that set from one
 > side; we are handed both. The run is in `spikes/subagent-probe`.
+>
+> **Corrected after review:** the field is *not* useless — on `SubagentStop` it carries the whole
+> list, ids and all, taken before the one stopping is removed. The machine prefers that list to its
+> own tally whenever one arrives, so a `SubagentStart` we never saw heals on the next stop instead
+> of holding a row yellow until the quiet timeout. The first write-up of this said "always empty",
+> which the captured log beside it refutes.
 
 The `Notification` caveat is also real and worth writing down now: Claude sends
 `permission_prompt` from a **timer**, only once a dialog has sat untouched, so one can land
@@ -245,27 +251,40 @@ grey when it stops, and a colour of its own when the model errors the turn out. 
 -up to the selected session without taking its pane. The jump list offers "put this worktree away",
 which asks first, ends what is running in it, and refuses outright for a checkout we did not cut;
 and "pick this session up again", which carries on the same conversation in a session of its own.
-`cargo test` is 334 tests across the workspace, 34 of them new.
+`cargo test` is 351 tests across the workspace, 98 of them new — the suite was 253 at M3.7 — and
+one more that is ignored by default because it spends money. Anything the daemon refuses says so in
+a panel rather than going quiet, which it did not until a review asked what happens when a branch
+will not cut.
 
 **The spike, first, and what it changed.** The overview asked for half a day on one unknown before
 M4.2 was written, and it was worth every minute — `spikes/subagent-probe` has the run. Two answers:
 
-- **`background_tasks` is always empty.** The ten-line gate the plan hoped for does not exist. A
-  `Stop` arrived carrying an empty list and a last message that said, in words, that two subagents
-  were still running. A naive `Stop → green` would have lied on the first real turn.
+- **`background_tasks` is empty on `Stop`** — carrying an empty list while its own last message
+  said two subagents were still running. The ten-line gate the plan hoped for does not exist, and a
+  naive `Stop → green` would have lied on the first real turn. (It is *not* empty everywhere: see
+  the third finding.)
 - **`SubagentStart` and `SubagentStop` are hooks in their own right, and both carry an `agent_id`.**
   So the gate is a set of live ids — about twenty lines, and better evidence than the payload would
   have been. Nebula spends ~400 lines here because it is reconstructing that set from one side of
   it; we are handed both.
 
-A third finding changed a smaller decision: **a subagent finishing comes back as a
+- **On `SubagentStop`, `background_tasks` is a full list** — every subagent still live, ids and
+  all, snapshotted before the one stopping is taken out. Found on the second reading of the same
+  log, after a review called out the overreach in the sentence above. The machine now prefers that
+  list to its own tally, which is what makes a dropped hook heal on the next one rather than hold a
+  row yellow for half an hour.
+
+A fourth finding changed a smaller decision: **a subagent finishing comes back as a
 `UserPromptSubmit` nobody typed**, carrying a `<task-notification>` body. Treating a prompt as "the
 session is working again" stays right. Naming a row from a prompt is only right for the *first*
 one, or rows start calling themselves `<task-notification>`.
 
 **Decisions made while building:**
 
-- **The hook transport contradiction is resolved in favour of the tested one.** The overview
+- **The hook transport contradiction is resolved in favour of the tested one.** *(The HTTP path is
+  demonstrated by `spikes/subagent-probe/captured.log` and by the daemon's own tests; the claim
+  that `--settings` hooks merge with the user's own, and that `SessionStart` refuses HTTP hooks,
+  come from the 2026-09-21 session that wrote this plan and have no artifact in the repo.)* The overview
   settled HTTP hooks (L4 D1) and also carried L2 D6, which says hooks shell out to our own CLI over
   the existing pipe and there is no second listener. Both cannot be true. The HTTP path was
   verified live twice, costs a ~150-line listener with no process spawn per event, and deletes the
@@ -277,8 +296,10 @@ one, or rows start calling themselves `<task-notification>`.
   it is why the row has to exist before the argv does — hence `start_session_with`, which takes a
   closure that spells the launch once the id is known.
 - **The status ids moved to `wf-core`.** Three crates have to agree on the spelling of "running";
-  two of them had it as a literal. What a status *means* — its rank, colour, glyph and label — is
-  still the harness's table in Layer 3, and the daemon still never looks inside one.
+  all three had it as a literal. What a status *means* — its rank, colour, glyph and label — is
+  still the harness's table in Layer 3, and the daemon still never looks inside one. (The first
+  pass moved two of the three and left Layer 3's table spelling its own; a review caught it, and a
+  coincidence that held is now a dependency that cannot drift.)
 - **`failed` is a status of its own,** above "needs you" in the rollup. "Your agent is rate-limited"
   and "your agent is waiting for you" are not the same news, and the second one is answerable.
 - **Cancelling is caught by the emulator, not by a hook,** because no hook fires when someone
@@ -320,6 +341,48 @@ real CLI would not start at all. Three findings, each of which cost a live run:
    accident, because it sent `ESC [ B` for Down where the child wanted `ESC O B`. The app's own
    encoder gets this right (M3.4); a test holding raw bytes had to learn it.
 
+**Found by review, before any of it was called finished.** Two agents went over the code and the
+entry above — one for defects, one for whether this document is true. Between them, eight things
+worth the name, all fixed here rather than recorded as known:
+
+- **The status machine was never told the process had ended.** `exited()` existed, was tested, and
+  had no caller: the daemon set the row to `terminated` and left the machine thinking it was
+  working. So attaching to a session that had finished and then died repainted it "done, seen", a
+  late progress byte could paint it green, and a held `Stop` released by the timer half an hour
+  later made a dead row bright green. One call, plus a `Gone` guard on every other entry point.
+- **Reclaiming a worktree did not kill what was running in it** while any client was attached: the
+  only kill was `Session::drop`, and an attached client holds a reference of its own. On Windows
+  that is the whole difference between removing a checkout and not. It is an explicit `kill()` now.
+- **Cancelling a turn with a subagent out left the row yellow for ever.** The progress guard asked
+  "is the subagent set empty?" when the question is "was there a `Stop` to hold?" — and a cancel
+  fires neither a `Stop` nor a `SubagentStop`, so nothing ever cleared it. The exact bug the signal
+  was added to prevent, pinned as correct by its own test.
+- **The hook listener read without limit before authenticating.** No timeout on a connection, no
+  cap on the request line, no cap on concurrent connections: one local process could hold tasks and
+  buffers open indefinitely, all before the token was checked. Now on a clock, with the head capped
+  and a POST required.
+- **`resume` leaked a token and its settings file** when a launch failed, where `start_agent`
+  unwinds carefully. And **a daemon shutdown left every live agent's settings file behind**,
+  contradicting the sentence in this document about nothing of ours outliving a session.
+- **Following the npm shim could resolve to `node.exe` and drop the script.** Claude Code ships a
+  real binary so it does not bite today, but the standard shim for a JS package names the
+  interpreter *and* the script, and node sits beside the shims on this machine — so the launch would
+  have become `node --session-id …` and died with nothing anyone could act on.
+- **A finished session would have gone red a minute later.** Claude's idle notice arrives about
+  sixty seconds after a turn ends and the "wants a person" reading is deliberately liberal, so
+  every finished row would have been repainted "needs you" — erasing the one signal this is for.
+  A turn that has ended is idle, not blocked.
+- **The test that proves the subagent gate passed with the gate removed.** It asked whether
+  "running" was ever seen, and the prompt at the top of the turn says that much on its own. It
+  asserts what the row *settled* on now, and it was checked by breaking the gate on purpose and
+  watching it fail.
+
+Also from the review, and also fixed: the ids Layer 3 spells are the wire's own now rather than a
+coincidence; a `Stop` after a `StopFailure` no longer talks a broken turn into a finished one; the
+form cannot index an empty field list; a burst of errors replaces one panel rather than stacking;
+the OSC scanner no longer loses a sequence after a doubled escape; and the confirmation for putting
+a worktree away says that uncommitted work goes with it, which it always did.
+
 **Not done, with reasons:**
 
 - **The live end-to-end test is `#[ignore]`d.** It needs the CLI installed and logged in, it talks
@@ -341,6 +404,18 @@ real CLI would not start at all. Three findings, each of which cost a live run:
   dying (overview, Josh's answer 2), so this is the decision holding rather than an omission.
 - **A worktree we cut is not reconciled against git.** Removing one by hand behind the daemon's
   back leaves a row that nothing sweeps up; that is Layer 2's M2.4, which is still owed.
+- **Ownership does not survive a daemon restart.** Nothing is persisted (M2.2 is unbuilt), and
+  startup adoption marks everything it finds as *not* ours — correctly, since it cannot tell. So a
+  worktree this app cut yesterday cannot be put away from the app today. The safe direction, and
+  the one that needs the store rather than a guess.
+- **The token is not from a cryptographic generator.** `rand.rs` says so about itself: it draws
+  from the standard library's hash seed, which is OS-seeded but shares entropy between successive
+  draws in a thread. For a 128-bit bearer token over loopback that lives as long as one session,
+  that is the right amount of machinery; it is one file to replace if that judgement changes.
+- **Nothing has watched the interactive first launch succeed.** The live test runs the CLI
+  non-interactively precisely because the trust prompt cannot be answered reliably by a test, so
+  what is proven against the real CLI is the hook channel, the status machine and the wire — not
+  the interactive launch a person actually meets.
 
 ---
 

@@ -11,9 +11,10 @@
 //! name. Binding one to a key would need an `Action` that carries an id, and
 //! nothing wants that yet.
 //!
-//! The ids here are the ones the wire carries (`wf_core::status`), because two
-//! crates have to agree on the spelling; the rank, label, colour and glyph are
-//! this side's, because they are what drawing needs.
+//! The ids here **are** the ones the wire carries — `wf_core::status`, taken by
+//! name rather than spelled again — because two crates have to agree on them
+//! and an agreement by coincidence is not one. The rank, label, colour and
+//! glyph are this side's, because they are what drawing needs.
 //!
 //! **There is one implementation and there will be one implementation**, because
 //! Josh answered "Claude Code only" for v1 (overview Q, L4 Q1). The seam is here
@@ -23,6 +24,8 @@
 //! second vocabulary from outside the crate and asserts the whole UI follows
 //! it — the only way to know the boundary holds while only one side of it is
 //! real.
+
+use wf_core::status;
 
 use crate::theme::Role;
 
@@ -161,14 +164,18 @@ pub const RECLAIM: &str = "reclaim";
 /// Pick a finished session's conversation up again, in a session of its own.
 pub const RESUME: &str = "resume";
 
-pub const NEEDS_FEEDBACK: StatusId = "needs_feedback";
-pub const RUNNING: StatusId = "running";
-pub const FINISHED_UNREAD: StatusId = "finished_unread";
-pub const FINISHED: StatusId = "finished";
-pub const FAILED: StatusId = "failed";
-pub const TERMINATED: StatusId = "terminated";
-pub const DISCONNECTED: StatusId = "disconnected";
-pub const FRESH: StatusId = "fresh";
+// **Taken from the wire's own vocabulary, not spelled again here.** These were
+// literals that happened to match the daemon's, which is the kind of agreement
+// that holds right up until it does not: a drift renders every session as the
+// harness's idlest status, silently, and nothing anywhere would have said so.
+pub const NEEDS_FEEDBACK: StatusId = status::NEEDS_FEEDBACK;
+pub const RUNNING: StatusId = status::RUNNING;
+pub const FINISHED_UNREAD: StatusId = status::FINISHED_UNREAD;
+pub const FINISHED: StatusId = status::FINISHED;
+pub const FAILED: StatusId = status::FAILED;
+pub const TERMINATED: StatusId = status::TERMINATED;
+pub const DISCONNECTED: StatusId = status::DISCONNECTED;
+pub const FRESH: StatusId = status::FRESH;
 
 /// Claude Code, the only harness v1 has.
 pub struct ClaudeCode;

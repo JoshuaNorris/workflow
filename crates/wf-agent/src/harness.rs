@@ -243,10 +243,42 @@ fn through_shim(path: PathBuf) -> PathBuf {
             let startable = real
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("com"));
-            (startable && real.is_file()).then_some(real)
+            (startable && !is_interpreter(&real) && real.is_file()).then_some(real)
         })
         .next_back();
     pointed_at.unwrap_or(path)
+}
+
+/// Whether following a shim to this program would lose the argument that makes
+/// it do anything.
+///
+/// The npm shim for a package with no native binary reads
+/// `"%dp0%\node.exe"  "%dp0%\node_modules\<pkg>\cli.js" %*`, and on this machine
+/// `node.exe` really does sit beside the shims — so the naive rule "take the
+/// last `%dp0%`-relative executable" resolves to the interpreter and drops the
+/// script, and the launch becomes `node.exe --session-id …`, which node refuses
+/// with nothing anybody can act on. Claude Code ships a real binary today; the
+/// shim it ships tomorrow, or the second harness, may not.
+#[cfg(windows)]
+fn is_interpreter(path: &Path) -> bool {
+    const INTERPRETERS: &[&str] = &[
+        "node",
+        "python",
+        "python3",
+        "pythonw",
+        "deno",
+        "bun",
+        "ruby",
+        "perl",
+        "php",
+        "pwsh",
+        "powershell",
+        "wscript",
+        "cscript",
+    ];
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|stem| INTERPRETERS.contains(&stem.as_str()))
 }
 
 #[cfg(not(windows))]
@@ -429,6 +461,24 @@ CALL :find_dp0
         std::fs::write(&script, r#""%dp0%\bin\thing.js" %*"#).expect("the shim");
         std::fs::write(bin.join("thing.js"), b"//").expect("the target");
         assert_eq!(through_shim(script.clone()), script);
+
+        // And the shape that nearly caught us: npm's shim for a package with no
+        // native binary names the interpreter *and* the script, and node.exe
+        // really does sit beside the shims on this machine. Following it to
+        // node alone would drop the script and launch `node --session-id …`.
+        std::fs::write(bin.join("node.exe"), b"not really node").expect("an interpreter");
+        let interpreted = dir.join("interpreted.cmd");
+        std::fs::write(
+            &interpreted,
+            "IF EXIST \"%dp0%\\bin\\node.exe\" (\r\n  SET \"_prog=%dp0%\\bin\\node.exe\"\r\n)\r\n\
+             \"%_prog%\"  \"%dp0%\\bin\\thing.js\" %*\r\n",
+        )
+        .expect("the shim");
+        assert_eq!(
+            through_shim(interpreted.clone()),
+            interpreted,
+            "an interpreter is not the program"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

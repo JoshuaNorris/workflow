@@ -75,9 +75,12 @@ impl Form {
         self.fields.iter().map(|f| f.value.clone()).collect()
     }
 
-    fn field(&mut self) -> &mut Field {
+    /// The field the keyboard is in. `None` only for a form with no fields,
+    /// which nothing builds — but indexing a `Vec` on the strength of that is
+    /// how a panic gets into a UI.
+    fn field(&mut self) -> Option<&mut Field> {
         let at = self.at.min(self.fields.len().saturating_sub(1));
-        &mut self.fields[at]
+        self.fields.get_mut(at)
     }
 
     fn move_to(&mut self, delta: isize) -> OverlayOutcome {
@@ -96,7 +99,9 @@ impl Form {
             .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
             .filter(|c| !c.is_control())
             .collect();
-        self.field().value.push_str(&clean);
+        if let Some(field) = self.field() {
+            field.value.push_str(&clean);
+        }
         OverlayOutcome::Consumed
     }
 }
@@ -108,7 +113,9 @@ impl Overlay for Form {
 
     fn on_key(&mut self, chord: KeyChord, fx: &mut Vec<Effect>) -> OverlayOutcome {
         if chord.mods.ctrl && chord.key == Key::Char('u') {
-            self.field().value.clear();
+            if let Some(field) = self.field() {
+                field.value.clear();
+            }
             return OverlayOutcome::Consumed;
         }
         if !chord.mods.is_none() && !chord.mods.shift {
@@ -125,7 +132,9 @@ impl Overlay for Form {
             Key::Tab | Key::Down => self.move_to(1),
             Key::Up => self.move_to(-1),
             Key::Backspace => {
-                self.field().value.pop();
+                if let Some(field) = self.field() {
+                    field.value.pop();
+                }
                 OverlayOutcome::Consumed
             }
             Key::Char(c) => {

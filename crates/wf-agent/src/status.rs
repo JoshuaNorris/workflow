@@ -17,12 +17,18 @@
 //! **The hard part, and what the spike changed.** `Stop` fires when the
 //! *foreground* turn ends, but subagents keep running behind it — a naive
 //! `Stop → green` says "done" with five of them still working. The plan hoped
-//! the `Stop` payload would enumerate them; it does not, it is always empty
-//! (see `spikes/subagent-probe`). What it does have is `SubagentStart` and
-//! `SubagentStop` as hooks in their own right, each carrying an `agent_id`. So
-//! we hold a set of live ids, and a `Stop` arriving while it is non-empty is
-//! **held** rather than believed. Nebula spends ~400 lines here because it is
-//! reconstructing that set from one side; we are handed both.
+//! the `Stop` payload would enumerate them in `background_tasks`; **on `Stop`
+//! that field is empty even when two subagents are demonstrably running**, so
+//! the cheap gate does not exist (see `spikes/subagent-probe`).
+//!
+//! What does exist is better: `SubagentStart` and `SubagentStop` are hooks in
+//! their own right, each carrying an `agent_id`, and **`SubagentStop` carries a
+//! full `background_tasks` list** — a snapshot of everything still live, taken
+//! before the one stopping is removed. So we hold a set of live ids, prefer the
+//! agent's own list to our count whenever it sends one, and a `Stop` arriving
+//! while the set is non-empty is **held** rather than believed. Nebula spends
+//! ~400 lines here because it is reconstructing that set from one side; we are
+//! handed both, and a running total we can check ourselves against.
 //!
 //! **The late notice.** Claude sends a permission notification from a *timer*,
 //! once a dialog has sat untouched — so one can land after the person already
@@ -147,6 +153,13 @@ impl Machine {
                 {
                     return;
                 }
+                // A turn that has ended is idle, not blocked. Claude sends an
+                // idle notice about a minute after a turn finishes, and letting
+                // it through would repaint every finished session red a minute
+                // later — erasing the one signal this product is built around.
+                if self.state == State::Done {
+                    return;
+                }
                 self.state = State::Waiting;
             }
             HookEvent::SubagentStart { id } => {
@@ -159,8 +172,17 @@ impl Machine {
                 self.subagents.insert(id.clone());
                 self.working(now);
             }
-            HookEvent::SubagentStop { id } => {
+            HookEvent::SubagentStop { id, live } => {
                 self.subagents.remove(id);
+                // The agent's own list wins where it gave one. Ours is built
+                // from events, and an event that never arrived — a start we
+                // missed, a stop dropped — would otherwise hold the row yellow
+                // until the quiet timeout. This is the cross-check the spike
+                // found: `background_tasks` is useless on `Stop` and complete
+                // here.
+                if let Some(live) = live {
+                    self.subagents = live.iter().cloned().collect();
+                }
                 if self.subagents.is_empty() && self.held.is_some() {
                     self.held = None;
                     self.finish(false);
@@ -169,6 +191,14 @@ impl Machine {
             HookEvent::Stopped { last_message } => {
                 if last_message.is_some() {
                     self.last_message = last_message.clone();
+                }
+                // A turn that failed stays failed. If a `Stop` follows a
+                // `StopFailure` — nobody has seen the pair live, and the
+                // ordering is the CLI's business — believing the second would
+                // turn "rate limited" into "finished", which is the wrong half
+                // of the truth to keep.
+                if self.state == State::Failed {
+                    return;
                 }
                 if self.subagents.is_empty() {
                     self.finish(false);
@@ -192,12 +222,23 @@ impl Machine {
     ///
     /// Marked read, deliberately: you cancelled it, so you were looking.
     pub fn progress(&mut self, busy: bool, now: Instant) -> bool {
+        if self.state == State::Gone {
+            return false;
+        }
         let before = self.status();
         match (busy, self.state) {
             (true, State::Fresh | State::Done) => self.working(now),
-            // Held for subagents, so foreground idleness says nothing.
-            (false, State::Working) if self.held.is_none() && self.subagents.is_empty() => {
-                self.finish(true)
+            // **A held `Stop` is the only thing that makes foreground idleness
+            // meaningless**, and it is what this used to test for indirectly by
+            // asking whether any subagent was live. The difference matters on
+            // the one path this signal exists for: cancel a turn with a
+            // subagent out and no hook fires at all — no `Stop` to hold, no
+            // `SubagentStop` to empty the set — so a set-based guard left the
+            // row yellow for ever, which is the exact bug this was written to
+            // prevent. The subagents go with the turn that was cancelled.
+            (false, State::Working) if self.held.is_none() => {
+                self.subagents.clear();
+                self.finish(true);
             }
             _ => {}
         }
@@ -213,6 +254,9 @@ impl Machine {
 
     /// Someone attached to it, so "finished" is no longer news.
     pub fn seen(&mut self) -> bool {
+        if self.state == State::Gone {
+            return false;
+        }
         let before = self.status();
         self.read = true;
         before != self.status()
@@ -221,6 +265,9 @@ impl Machine {
     /// Called on a timer by whoever owns the machine. Releases a `Stop` that
     /// has been held so long that the subagents it waits on are not coming.
     pub fn tick(&mut self, now: Instant) -> bool {
+        if self.state == State::Gone {
+            return false;
+        }
         let before = self.status();
         if let Some(at) = self.held {
             if now.duration_since(at) >= QUIET {
@@ -267,7 +314,10 @@ mod tests {
     }
 
     fn done(id: &str) -> HookEvent {
-        HookEvent::SubagentStop { id: id.into() }
+        HookEvent::SubagentStop {
+            id: id.into(),
+            live: None,
+        }
     }
 
     /// A machine and a clock, both at the start.
@@ -334,6 +384,31 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_own_list_of_what_is_live_wins_over_our_count() {
+        // A `SubagentStart` that never arrived would otherwise hold the row
+        // yellow until the quiet timeout half an hour later. `SubagentStop`
+        // carries the whole list, so the next one heals it.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(&start("a"), t);
+        m.on(&stop(), t);
+        let stopped_with_another_out = HookEvent::SubagentStop {
+            id: "a".into(),
+            live: Some(vec!["b".into()]),
+        };
+        assert!(!m.on(&stopped_with_another_out, t));
+        assert_eq!(m.status(), status::RUNNING, "b was never announced to us");
+        assert_eq!(m.subagents(), 1);
+
+        let last_one = HookEvent::SubagentStop {
+            id: "b".into(),
+            live: Some(Vec::new()),
+        };
+        assert!(m.on(&last_one, t));
+        assert_eq!(m.status(), status::FINISHED_UNREAD);
+    }
+
+    #[test]
     fn a_subagent_that_never_reports_back_does_not_hold_the_row_for_ever() {
         let (mut m, t) = machine();
         m.on(&prompt(), t);
@@ -386,13 +461,77 @@ mod tests {
     }
 
     #[test]
-    fn progress_says_nothing_while_subagents_are_live() {
+    fn progress_says_nothing_while_a_stop_is_held() {
+        // The foreground turn has ended and the subagents have not, so the
+        // screen going quiet is exactly what we expect and means nothing.
         let (mut m, t) = machine();
         m.on(&prompt(), t);
         m.on(&start("a"), t);
         m.on(&stop(), t);
         assert!(!m.progress(false, t));
         assert_eq!(m.status(), status::RUNNING);
+    }
+
+    #[test]
+    fn cancelling_a_turn_with_a_subagent_out_does_not_stick() {
+        // Esc with a subagent running fires nothing at all: no `Stop` to hold,
+        // no `SubagentStop` to empty the set. Guarding on the set rather than
+        // on the held stop left this row yellow for ever.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(&start("a"), t);
+        assert!(m.progress(false, t));
+        assert_eq!(m.status(), status::FINISHED);
+        assert_eq!(m.subagents(), 0, "they went with the turn");
+    }
+
+    #[test]
+    fn a_finished_session_does_not_go_red_when_it_is_told_it_is_idle() {
+        // Claude sends an idle notice about a minute after a turn ends. A turn
+        // that has ended is idle, not blocked, and letting this through would
+        // erase "done, and nobody has read it" on every session a minute later.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(&stop(), t);
+        assert!(!m.on(&HookEvent::Asking, t + LATE_NOTICE * 20));
+        assert_eq!(m.status(), status::FINISHED_UNREAD);
+    }
+
+    #[test]
+    fn a_failed_turn_is_not_talked_out_of_it() {
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(
+            &HookEvent::Failed {
+                why: "rate_limit".into(),
+            },
+            t,
+        );
+        assert!(!m.on(&stop(), t));
+        assert_eq!(m.status(), status::FAILED);
+    }
+
+    #[test]
+    fn a_dead_session_is_not_repainted_by_anything() {
+        // Every path that can arrive after the process has gone: a hook still
+        // in the queue, a progress byte still in the pipe, someone attaching to
+        // read the last screen, and the timer coming round.
+        type Poke = dyn Fn(&mut Machine, Instant) -> bool;
+        let pokes: [(&str, &Poke); 4] = [
+            ("a hook", &|m, t| m.on(&stop(), t)),
+            ("progress", &|m, t| m.progress(false, t)),
+            ("an attach", &|m, _| m.seen()),
+            ("the timer", &|m, t| m.tick(t)),
+        ];
+        for (what, apply) in pokes {
+            let (mut m, t) = machine();
+            m.on(&prompt(), t);
+            m.on(&start("a"), t);
+            m.on(&stop(), t);
+            m.exited();
+            assert!(!apply(&mut m, t + QUIET * 2), "{what} moved a dead row");
+            assert_eq!(m.status(), status::TERMINATED, "after {what}");
+        }
     }
 
     #[test]

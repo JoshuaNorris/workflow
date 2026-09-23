@@ -10,6 +10,10 @@ use crate::model::{Link, Model};
 use crate::msg::{Effect, LinkEvent};
 use crate::overlay::Confirm;
 
+/// What a panel about a failed request is called — and how the next one knows
+/// to replace it rather than pile on.
+const TROUBLE: &str = "that did not work";
+
 use super::pane;
 
 pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
@@ -94,8 +98,13 @@ pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
         // explained itself. Now a keypress can fail, and a keypress that does
         // nothing and says nothing is the worst answer available.
         Event::Error { message } => {
-            m.overlays
-                .push(Box::new(Confirm::say("that did not work", message)));
+            // One panel, however many go wrong. A burst — every session in a
+            // worktree failing to attach as it is reclaimed — would otherwise
+            // be one Esc each.
+            if m.overlays.last().is_some_and(|top| top.title() == TROUBLE) {
+                m.overlays.pop();
+            }
+            m.overlays.push(Box::new(Confirm::say(TROUBLE, message)));
         }
         // The handshake is the link task's business.
         Event::Welcome { .. } | Event::Incompatible { .. } => {}

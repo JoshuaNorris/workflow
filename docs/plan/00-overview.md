@@ -343,10 +343,11 @@ Two things to do early because they are cheap and de-risk a lot:
   (`crates/*`, `reference` excluded, ratatui pinned once in `[workspace.dependencies]`) is the
   M0/M1.0/M2.0 skeleton as well; only the CI matrix is left of M0.
 - ~~**Spike the `Stop` hook payload before M4.2.**~~ **Done 2026-09-23, and the answer was no.**
-  `background_tasks` is always empty: a `Stop` arrived carrying an empty list while two subagents
+  `background_tasks` is empty **on `Stop`**: one arrived carrying an empty list while two subagents
   were demonstrably still running. But `SubagentStart` and `SubagentStop` are hooks in their own
-  right and both carry an `agent_id`, so the gate is a set of live ids — twenty lines, and better
-  evidence than the payload would have been. `spikes/subagent-probe` holds the run. *(L4)*
+  right and both carry an `agent_id` — and `SubagentStop` carries the whole live list besides — so
+  the gate is a set of live ids that the agent itself keeps honest. Twenty lines, and better
+  evidence than the `Stop` payload would have been. `spikes/subagent-probe` holds the run. *(L4)*
 
 ---
 

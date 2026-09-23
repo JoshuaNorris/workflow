@@ -77,3 +77,29 @@ and hands over a real argv precisely so that this never happens to the daemon.
 **Not answered here:** whether pressing Esc mid-turn is visible at all (no hook fires; the plan's
 answer is OSC 9;4 from the emulator), and what `StopFailure` / `Notification` / `PermissionRequest`
 look like live — none fired in a headless run with no permission prompts.
+
+## What else is kept here
+
+`claude.cmd.txt` is a verbatim copy of `C:\Program Files\nodejs\claude.cmd` as npm wrote it on
+2026-09-22 — the shim that made the first launch fail with `'C:\Program' is not recognized`, and
+the evidence for how `harness::through_shim` reads one. Note the single `%dp0%`-relative line
+naming a real `.exe`; a package with no native binary writes a `node.exe` line and a `.js` line
+instead, which is the shape the resolver has to refuse.
+
+## Correction — 2026-09-23, after review
+
+The first version of this README said `background_tasks` is "empty, always". **That is wrong, and
+the log above it says so.** The field is empty on **`Stop`** — which is the finding that matters,
+because `Stop` is the payload the gate would have been built on — but on **`SubagentStop` it
+carries the full list**, ids and all, taken before the one stopping is removed:
+
+```
+SubagentStop a558… → background_tasks: [a558… running, aa09… running]
+SubagentStop aa09… → background_tasks: [aa09… running]
+Stop                → background_tasks: []
+```
+
+So it is not a worthless field; it is an authoritative snapshot arriving at exactly the moment the
+status machine is recounting anyway. The machine now prefers it to its own tally, which is what
+makes a missed `SubagentStart` heal on the next stop rather than hold a row yellow for half an
+hour.

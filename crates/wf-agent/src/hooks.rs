@@ -78,6 +78,17 @@ pub enum HookEvent {
     },
     SubagentStop {
         id: String,
+        /// Every subagent the agent itself still considers live, if it said.
+        ///
+        /// `background_tasks` is **empty on `Stop`** — that is the spike's
+        /// finding and the reason the turn cannot be gated on that payload —
+        /// but on `SubagentStop` it is a full list, taken before the one
+        /// stopping is removed. So it is an authoritative snapshot, and the
+        /// status machine prefers it to its own running count: a
+        /// `SubagentStart` that never arrived, or a `SubagentStop` dropped on
+        /// the floor, heals on the next one rather than holding a row yellow
+        /// for ever.
+        live: Option<Vec<String>>,
     },
     /// The foreground turn ended. Whether that means *finished* is the status
     /// machine's business, not this file's.
@@ -109,6 +120,19 @@ struct Payload {
     /// `StopFailure` only.
     error: Option<String>,
     error_kind: Option<String>,
+    /// What the agent says is running behind it. Empty on `Stop`, whatever is
+    /// really happening; a true list on `SubagentStop`.
+    background_tasks: Option<Vec<BackgroundTask>>,
+}
+
+#[derive(Deserialize, Default)]
+struct BackgroundTask {
+    id: Option<String>,
+    /// `"subagent"` for the ones we gate on. Anything else — a cron, whatever
+    /// comes next — is somebody else's business and is not counted.
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    status: Option<String>,
 }
 
 impl HookEvent {
@@ -137,9 +161,23 @@ impl HookEvent {
             "SubagentStart" => Some(HookEvent::SubagentStart {
                 id: payload.agent_id.unwrap_or_default(),
             }),
-            "SubagentStop" => Some(HookEvent::SubagentStop {
-                id: payload.agent_id.unwrap_or_default(),
-            }),
+            "SubagentStop" => {
+                let id = payload.agent_id.unwrap_or_default();
+                let live = payload.background_tasks.map(|tasks| {
+                    tasks
+                        .into_iter()
+                        .filter(|task| {
+                            task.kind.as_deref() == Some("subagent")
+                                && task.status.as_deref() == Some("running")
+                        })
+                        .filter_map(|task| task.id)
+                        // The one that is stopping is still in the list it
+                        // came with; it is stopping, so it is not live.
+                        .filter(|task| *task != id)
+                        .collect()
+                });
+                Some(HookEvent::SubagentStop { id, live })
+            }
             "Stop" => Some(HookEvent::Stopped {
                 last_message: payload.last_assistant_message.filter(|m| !m.is_empty()),
             }),
@@ -223,6 +261,13 @@ pub struct HookServer {
 /// rather than none, because the port is reachable by anything local.
 const MAX_BODY: usize = 1 << 20;
 
+/// And the most of its request line and headers, for the same reason.
+const MAX_HEAD: usize = 16 * 1024;
+
+/// How long one connection may take to say what it wants. A hook that has not
+/// finished asking by now is not a hook.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl HookServer {
     /// Take a port on loopback. Answers with the server and the stream of
     /// events every agent will report on.
@@ -269,22 +314,28 @@ impl HookServer {
             };
             let server = Arc::clone(&self);
             tokio::spawn(async move {
-                let _ = server.one(stream).await;
+                // **Every connection is on a clock, and the clock starts before
+                // the token is checked.** Reading a request is the part of this
+                // an unauthorised caller controls: a `Content-Length` that
+                // never arrives, or a header line with no end to it, would
+                // otherwise hold a task and its buffers open for ever, and
+                // nothing caps how many of those another local process may
+                // open at once.
+                let _ = tokio::time::timeout(PATIENCE, server.one(stream)).await;
             });
         }
     }
 
     async fn one(&self, mut stream: TcpStream) -> io::Result<()> {
         let (r, mut w) = stream.split();
-        let mut reader = BufReader::new(r);
+        // Capped, so the head of a request cannot grow without limit either.
+        let mut reader = BufReader::new(r).take(MAX_HEAD as u64);
 
         let mut line = String::new();
         reader.read_line(&mut line).await?;
-        let target = line
-            .split_whitespace()
-            .nth(1)
-            .unwrap_or_default()
-            .to_string();
+        let mut words = line.split_whitespace();
+        let method = words.next().unwrap_or_default().to_string();
+        let target = words.next().unwrap_or_default().to_string();
 
         let mut length = 0usize;
         let mut bearer = String::new();
@@ -297,9 +348,10 @@ impl HookServer {
             match name.trim().to_ascii_lowercase().as_str() {
                 "content-length" => length = value.trim().parse().unwrap_or(0),
                 "authorization" => {
+                    let value = value.trim();
                     bearer = value
-                        .trim()
-                        .trim_start_matches("Bearer ")
+                        .strip_prefix("Bearer ")
+                        .unwrap_or(value)
                         .trim()
                         .to_string();
                 }
@@ -307,11 +359,13 @@ impl HookServer {
             }
         }
 
+        // The head's budget is spent; the body gets its own.
+        let mut reader = reader.into_inner().take(MAX_BODY as u64);
         let mut body = vec![0u8; length.min(MAX_BODY)];
         reader.read_exact(&mut body).await?;
         let body = String::from_utf8_lossy(&body);
 
-        let answer = match self.accept(&target, &bearer, &body) {
+        let answer = match method == "POST" && self.accept(&target, &bearer, &body) {
             true => "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
             // Deliberately the same answer for a bad token and an unknown
             // agent: neither tells a caller which it got wrong.
@@ -381,6 +435,36 @@ mod tests {
                 last_message: Some("done".into())
             })
         );
+    }
+
+    #[test]
+    fn a_subagent_stopping_brings_the_whole_list_with_it() {
+        // Straight out of the spike's capture, cut down: the field is empty on
+        // `Stop` and complete here, and the one that is stopping is still in
+        // its own list.
+        let body = r#"{"hook_event_name":"SubagentStop","agent_id":"a1","background_tasks":[
+            {"id":"a1","type":"subagent","status":"running"},
+            {"id":"a2","type":"subagent","status":"running"},
+            {"id":"c9","type":"cron","status":"running"},
+            {"id":"a3","type":"subagent","status":"done"}]}"#;
+        let Some(HookEvent::SubagentStop { id, live }) = HookEvent::parse("SubagentStop", body)
+        else {
+            panic!("a subagent stopping")
+        };
+        assert_eq!(id, "a1");
+        // Itself gone, the cron none of our business, the finished one not
+        // live.
+        assert_eq!(live, Some(vec!["a2".to_string()]));
+    }
+
+    #[test]
+    fn a_subagent_stopping_without_a_list_says_nothing_about_the_others() {
+        let body = r#"{"hook_event_name":"SubagentStop","agent_id":"a1"}"#;
+        let Some(HookEvent::SubagentStop { live, .. }) = HookEvent::parse("SubagentStop", body)
+        else {
+            panic!("a subagent stopping")
+        };
+        assert_eq!(live, None, "silence is not an empty list");
     }
 
     #[test]

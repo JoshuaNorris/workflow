@@ -63,6 +63,12 @@ struct Started {
 /// A daemon with a hook channel, holding one project with one supervised
 /// session in it.
 async fn start(test: &str) -> Started {
+    let cwd = std::env::current_dir().expect("a working directory");
+    start_in(test, &cwd, quiet_shell()).await
+}
+
+/// The same, somewhere of the caller's choosing and running what it says.
+async fn start_in(test: &str, cwd: &std::path::Path, harness: Harness) -> Started {
     let name = transport::address(&format!("{test}-{}", std::process::id()));
     let listener = transport::bind(&name).expect("bind");
     let daemon: Arc<Daemon> = Daemon::new();
@@ -74,10 +80,9 @@ async fn start(test: &str) -> Started {
     tokio::spawn(server.run(hook_listener));
     tokio::spawn(agents(Arc::clone(&daemon), hooks));
 
-    let cwd = std::env::current_dir().expect("a working directory");
-    let project = daemon.add_project(&cwd);
+    let project = daemon.add_project(cwd);
     let session = daemon
-        .start_agent_with(&quiet_shell(), project, None, "watch this row".into())
+        .start_agent_with(&harness, project, None, "watch this row".into())
         .expect("an agent");
 
     let (url, token) = reported_to(&state, session);
@@ -202,6 +207,9 @@ impl Client {
 
     /// Whether `needle` turns up on the screen within `patience`.
     ///
+    /// Only the live test uses this, so it is dead code in an ordinary run.
+    #[allow(dead_code)]
+    ///
     /// Not turning up is an answer here rather than a failure. A screen that
     /// has stopped changing sends nothing at all, so this waits on events with
     /// a deadline rather than assuming another one is coming.
@@ -256,6 +264,38 @@ impl Client {
     /// say if it never does.
     async fn until_status(&mut self, session: EntityId, want: &str) {
         self.until_status_within(session, want, PATIENCE).await
+    }
+
+    /// What the row settled on: every status it was given inside `patience`,
+    /// with the last one last.
+    ///
+    /// The difference between this and [`Client::until_status`] is the
+    /// difference between "it said this at some point" and "this is what it
+    /// says" — and a gate that is supposed to *hold* a status can only be
+    /// tested by the second.
+    async fn settled(&mut self, session: EntityId, patience: Duration) -> Vec<String> {
+        let mut seen = Vec::new();
+        let _ = timeout(patience, async {
+            loop {
+                let Some(event) = self.recv().await else {
+                    std::future::pending().await
+                };
+                let rows = match event {
+                    Event::Snapshot { entities } => entities,
+                    Event::Upserted(entity) => vec![entity],
+                    _ => continue,
+                };
+                for row in rows {
+                    if let Entity::Session(s) = row {
+                        if s.id == session {
+                            seen.push(s.status);
+                        }
+                    }
+                }
+            }
+        })
+        .await;
+        seen
     }
 
     async fn until_status_within(&mut self, session: EntityId, want: &str, patience: Duration) {
@@ -318,8 +358,8 @@ async fn a_row_goes_yellow_while_it_works_and_green_when_it_finishes() {
 #[tokio::test]
 async fn a_turn_with_subagents_out_does_not_go_green_until_they_are_back() {
     // The spike's finding, as a test of the whole chain rather than of the
-    // state machine alone: `background_tasks` is empty, and it is the pair of
-    // subagent hooks that decides.
+    // state machine alone: `background_tasks` is empty on `Stop`, and it is the
+    // pair of subagent hooks that decides.
     let at = start("agent-subagents").await;
     let mut client = Client::connect(&at.name).await;
 
@@ -328,12 +368,50 @@ async fn a_turn_with_subagents_out_does_not_go_green_until_they_are_back() {
     report(&at, "SubagentStart", r#"{"agent_id":"a2"}"#).await;
     report(&at, "Stop", r#"{"background_tasks":[]}"#).await;
     report(&at, "SubagentStop", r#"{"agent_id":"a1"}"#).await;
-    client.until_status(at.session, status::RUNNING).await;
+
+    // **What it settled on, not what it once said.** Asking whether "running"
+    // was ever seen would pass with the gate removed entirely: the prompt at
+    // the top says that much on its own.
+    let seen = client.settled(at.session, Duration::from_millis(400)).await;
+    assert_eq!(
+        seen.last().map(String::as_str),
+        Some(status::RUNNING),
+        "one subagent is still out: {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|s| s == status::FINISHED_UNREAD),
+        "it went green with a subagent still working: {seen:?}"
+    );
 
     report(&at, "SubagentStop", r#"{"agent_id":"a2"}"#).await;
     client
         .until_status(at.session, status::FINISHED_UNREAD)
         .await;
+}
+
+#[tokio::test]
+async fn reading_a_session_that_has_since_died_does_not_make_it_green_again() {
+    // Every status change has to go through the machine, and the machine has to
+    // know the process is gone — otherwise attaching to read the last screen of
+    // a session that finished and then exited repaints the row "done, seen".
+    let at = start("agent-dead").await;
+    let mut client = Client::connect(&at.name).await;
+
+    report(&at, "UserPromptSubmit", r#"{"prompt":"do it"}"#).await;
+    report(&at, "Stop", r#"{"last_assistant_message":"done"}"#).await;
+    client
+        .until_status(at.session, status::FINISHED_UNREAD)
+        .await;
+
+    at.daemon.prompt(at.session, "exit");
+    client.until_status(at.session, status::TERMINATED).await;
+
+    client.attach(at.session).await;
+    let seen = client.settled(at.session, Duration::from_millis(400)).await;
+    assert!(
+        seen.iter().all(|s| s == status::TERMINATED),
+        "a dead row moved: {seen:?}"
+    );
 }
 
 #[tokio::test]
@@ -447,6 +525,15 @@ async fn a_finished_session_carries_on_in_a_session_of_its_own() {
 /// that asks for a word back — and watches the row go yellow and then green
 /// without anything in the test knowing a hook from a PTY.
 ///
+/// **It launches the CLI in its non-interactive mode**, and that is a deliberate
+/// limit on what it proves. Interactively, a directory the CLI has not seen
+/// before opens with a trust prompt that only a person can answer — four live
+/// runs went into establishing that a test cannot answer it reliably, and the
+/// last of them left the dialog on screen with the session alive and silent
+/// behind it. So this proves the hook channel, the status machine and the wire
+/// against the real CLI; what it does not prove is the interactive first
+/// launch, which a person meets in the pane anyway.
+///
 /// Ignored by default: it needs the CLI installed and logged in, it talks to the
 /// network, and it spends tokens. Run it deliberately:
 /// `cargo test -p wf-daemon --test agent -- --ignored --nocapture`
@@ -470,8 +557,20 @@ async fn a_real_agent_reports_for_itself() {
     let cwd = std::env::temp_dir().join(format!("workflow-real-work-{}", std::process::id()));
     std::fs::create_dir_all(&cwd).expect("a working directory");
     let project = daemon.add_project(&cwd);
+    // Claude Code, as the app launches it, plus `-p`. Its own `--help` says the
+    // workspace trust dialog is skipped when it is not interactive, and the
+    // spike showed hooks fire in this mode exactly as they do in the other.
+    let headless = Harness {
+        extra_args: &["-p"],
+        ..wf_agent::harness::CLAUDE_CODE
+    };
     let session = daemon
-        .start_agent(project, None, "Reply with the single word READY.".into())
+        .start_agent_with(
+            &headless,
+            project,
+            None,
+            "Reply with the single word READY.".into(),
+        )
         .expect("claude launches");
 
     let (stop, stopped) = oneshot::channel::<()>();
@@ -481,53 +580,169 @@ async fn a_real_agent_reports_for_itself() {
     let mut client = Client::connect(&name).await;
     client.attach(session).await;
 
-    // A directory the CLI has not seen before opens with a trust prompt, and
-    // nothing at all is reported until it is answered. Found by running this:
-    // the row sat idle and the pane held the question. Answer it the way a
-    // person would — it is the same keystrokes through the same path.
-    // Generous: this is a 237MB binary starting cold under a PTY, and on a
-    // machine with an antivirus in the way its first frame has taken over half
-    // a minute to arrive.
-    if client
-        .appears("trust this folder", Duration::from_secs(120))
-        .await
-    {
-        // Down, then Enter. **Both spellings of Down**: a full-screen TUI asks
-        // for application cursor keys, and the plain `ESC [ B` then means
-        // nothing to it — the first run of this test answered "No, exit" by
-        // accident and the session was gone in two seconds. The app's own
-        // encoder knows which spelling the child wants; a test holding raw
-        // bytes does not, so it tries both and checks that the answer moved.
-        for down in [&b"\x1b[B"[..], &b"\x1bOB"[..]] {
-            client
-                .send(Request::Input {
-                    session,
-                    data: down.to_vec(),
-                })
-                .await;
-            if client.appears("❯ Yes", Duration::from_secs(3)).await {
-                break;
-            }
-        }
-        assert!(
-            client.text().contains("❯ Yes"),
-            "the trust prompt would not move:\n{}",
-            client.text()
-        );
-        client
-            .send(Request::Input {
-                session,
-                data: b"\r".to_vec(),
-            })
-            .await;
-    }
-
+    // Yellow while it works, green when it finishes — from hooks the CLI sent
+    // to a port it was told about in a file we wrote, through a status machine
+    // that has never heard of Claude Code, onto a row over the wire.
     client
         .until_status_within(session, status::RUNNING, patience)
         .await;
     client
         .until_status_within(session, status::FINISHED_UNREAD, patience)
         .await;
-    println!("the agent said: {:?}", client.text().trim_end());
+    println!("the pane held:\n{}", client.text().trim_end());
     drop(stop);
+}
+
+/// A repository with one commit in it, somewhere disposable.
+fn a_repository(test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("workflow-repo-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a directory");
+    for args in [
+        &["init", "--quiet"][..],
+        &["config", "user.email", "test@example.com"],
+        &["config", "user.name", "A Test"],
+        &["commit", "--quiet", "--allow-empty", "-m", "root"],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+    dir
+}
+
+/// The worktrees the daemon knows about, by id.
+fn worktrees(daemon: &Arc<Daemon>) -> Vec<(EntityId, String, bool)> {
+    daemon
+        .subscribe()
+        .0
+        .into_iter()
+        .filter_map(|e| match e {
+            Entity::Worktree(w) => Some((w.id, w.path, w.ours)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_task_gets_a_checkout_of_its_own_and_gives_it_back() {
+    // The whole worktree half, against real git: cut a branch beside the
+    // repository, run something in it, and put it away with the session still
+    // alive in it — which on Windows is the case that decides whether any of
+    // this works, because a live process's working directory cannot be removed.
+    let repo = a_repository("cut");
+    let at = start_in("agent-worktree", &repo, quiet_shell()).await;
+    let project = at.daemon.subscribe().0.into_iter().find_map(|e| match e {
+        Entity::Project(p) => Some(p.id),
+        _ => None,
+    });
+    let project = project.expect("a project");
+
+    let session = at
+        .daemon
+        .start_agent_with(
+            &quiet_shell(),
+            project,
+            Some("feat/x".into()),
+            "do the thing".into(),
+        )
+        .expect("a task with a checkout of its own");
+
+    let cut = worktrees(&at.daemon);
+    assert_eq!(cut.len(), 1, "{cut:?}");
+    let (worktree, path, ours) = cut.into_iter().next().expect("the one we cut");
+    assert!(ours, "we cut it, so it is ours to remove");
+    let path = std::path::PathBuf::from(&path);
+    assert!(path.is_dir(), "{path:?}");
+    assert!(
+        path.starts_with(repo.parent().expect("a parent")),
+        "a sibling of the repository, not a child: {path:?}"
+    );
+    assert!(at.daemon.session(session).is_some(), "running in it");
+
+    at.daemon.reclaim(worktree).expect("put away");
+    assert!(!path.exists(), "the checkout is gone: {path:?}");
+    assert!(worktrees(&at.daemon).is_empty(), "and so is its row");
+    assert!(
+        at.daemon.session(session).is_none(),
+        "and the session in it"
+    );
+
+    // The branch stays, which is what the confirmation promises.
+    let branches = std::process::Command::new("git")
+        .args(["branch", "--list", "feat/x"])
+        .current_dir(&repo)
+        .output()
+        .expect("git runs");
+    assert!(
+        String::from_utf8_lossy(&branches.stdout).contains("feat/x"),
+        "the branch outlives the checkout"
+    );
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn a_checkout_we_did_not_cut_is_refused() {
+    let repo = a_repository("adopt");
+    let at = start_in("agent-adopted", &repo, quiet_shell()).await;
+    let project = at
+        .daemon
+        .subscribe()
+        .0
+        .into_iter()
+        .find_map(|e| match e {
+            Entity::Project(p) => Some(p.id),
+            _ => None,
+        })
+        .expect("a project");
+
+    // As `adopt_worktrees` records one found on disk at startup.
+    let theirs = at.daemon.insert_worktree(|id| {
+        Entity::Worktree(wf_core::proto::Worktree {
+            id,
+            project,
+            name: "hand-cut".into(),
+            path: repo.display().to_string(),
+            ours: false,
+        })
+    });
+    let refused = at.daemon.reclaim(theirs).expect_err("not ours");
+    assert!(refused.to_string().contains("not ours"), "{refused}");
+    assert!(repo.is_dir(), "and nothing was touched");
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// A harness that says it is busy in the one way that survives a cancelled
+/// turn, and then waits around long enough to be seen saying it.
+fn busy_shell() -> Harness {
+    Harness {
+        program: if cfg!(windows) { "powershell" } else { "sh" },
+        extra_args: if cfg!(windows) {
+            &[
+                "-NoProfile",
+                "-Command",
+                "Write-Host -NoNewline ([char]27 + ']9;4;1;0' + [char]7); Start-Sleep -Seconds 10",
+            ]
+        } else {
+            &["-c", "printf '\x1b]9;4;1;0\x07'; sleep 10"]
+        },
+        ..quiet_shell()
+    }
+}
+
+#[tokio::test]
+async fn the_progress_signal_reaches_the_row() {
+    // The delivery path for cancel detection, which the scanner and the status
+    // machine are each tested for separately: bytes out of a real PTY, through
+    // the emulator, into a typed event, onto the row. No hook is involved —
+    // this harness does not have one — so the row moving at all is the signal
+    // arriving.
+    let at = start_in("agent-progress", &std::env::temp_dir(), busy_shell()).await;
+    let mut client = Client::connect(&at.name).await;
+    client
+        .until_status_within(at.session, status::RUNNING, Duration::from_secs(30))
+        .await;
 }

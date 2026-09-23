@@ -78,6 +78,15 @@ impl Daemon {
     ) -> io::Result<EntityId> {
         let (project, mut cwd) = self.locate(parent)?;
         let mut parent = parent;
+        // **Before anything is cut.** Finding out that the CLI is missing after
+        // a branch and a checkout exist leaves the person to clean up after a
+        // launch that never happened, and the answer is the same either way.
+        if !harness.installed() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} is not installed, or not on this PATH", harness.label),
+            ));
+        }
 
         if let Some(branch) = branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
             let (_, repo) = self.locate(project)?;
@@ -196,10 +205,12 @@ impl Daemon {
         let hooks = self.hooks.get().cloned();
         let dir = self.state_dir();
         let mut settings = None;
+        let mut registered = None;
         let started = self.start_session_with(parent, &name, |id| {
             let file = match &hooks {
                 Some(server) => {
                     let token = server.register(id.0);
+                    registered = Some(id.0);
                     Some(Settings::write(&dir, id.0, &server.url(id.0), &token)?)
                 }
                 None => None,
@@ -220,7 +231,22 @@ impl Daemon {
                 cwd: cwd.clone(),
                 env: Vec::new(),
             })
-        })?;
+        });
+        // The same unwind the first launch does: a token nobody can report on
+        // and a file with that token in it should not outlive a launch that
+        // never happened.
+        let started = match started {
+            Ok(started) => started,
+            Err(e) => {
+                if let (Some(server), Some(agent)) = (&hooks, registered) {
+                    server.forget(agent);
+                }
+                if let Some(file) = settings {
+                    let _ = std::fs::remove_file(file);
+                }
+                return Err(e);
+            }
+        };
         let uuid = {
             let mut agents = self.agents.lock().expect("agents lock");
             // The old row keeps its screen but stops being the one that owns

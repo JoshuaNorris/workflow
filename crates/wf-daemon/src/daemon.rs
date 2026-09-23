@@ -184,14 +184,41 @@ impl Daemon {
             .cloned()
     }
 
-    /// End every session. Their children go with them.
+    /// End every session. Their children go with them, and so do the files
+    /// they were launched with — a daemon stopping should leave nothing of ours
+    /// behind, and the exit callbacks that would have tidied up do not reliably
+    /// run before the process is gone.
     pub fn shutdown(&self) {
-        self.sessions.lock().expect("sessions lock").clear();
+        let ours: Vec<EntityId> = self
+            .sessions
+            .lock()
+            .expect("sessions lock")
+            .keys()
+            .copied()
+            .collect();
+        for id in ours {
+            self.retire_agent(id);
+        }
+        let sessions: Vec<Arc<Session>> = self
+            .sessions
+            .lock()
+            .expect("sessions lock")
+            .drain()
+            .map(|(_, session)| session)
+            .collect();
+        for session in sessions {
+            session.kill();
+        }
     }
 
     /// End one session, and stop listening for anything it might still say.
     pub(crate) fn end_session(&self, id: EntityId) {
-        self.sessions.lock().expect("sessions lock").remove(&id);
+        let session = self.sessions.lock().expect("sessions lock").remove(&id);
+        // Killed rather than merely dropped: an attached client holds a
+        // reference of its own, and waiting for it to notice is waiting.
+        if let Some(session) = session {
+            session.kill();
+        }
         self.forget_agent(id);
         self.remove(id);
     }
@@ -218,6 +245,14 @@ impl Daemon {
     }
 
     fn exited(&self, id: EntityId, code: Option<i32>) {
+        // **Tell the machine first.** Everything else that can move a row —
+        // a hook still in the queue, a progress byte still in the pipe, someone
+        // attaching to read the last screen, the timer coming round — is
+        // refused once it knows, and every one of those would otherwise repaint
+        // a dead session as working, finished or read.
+        if let Some(agent) = self.agents.lock().expect("agents lock").get_mut(&id) {
+            agent.machine.exited();
+        }
         // The row stays — its last screen is worth reading — and so does what
         // we know about it, because the conversation can still be picked up
         // again. What goes is the hook channel: the file it was launched with,

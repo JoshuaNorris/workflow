@@ -1,10 +1,17 @@
 //! The progress signal, scanned out of the byte stream.
 //!
 //! `OSC 9;4;<state>;<percent>` is how a program tells the terminal it is busy —
-//! Windows Terminal draws it in the taskbar, and Claude Code emits it for a
-//! turn. Layer 4 wants it for one reason: **it is the only word anyone gets
-//! when a person presses Esc to cancel a turn.** No hook fires there at all, so
-//! without this a cancelled turn leaves a yellow dot that never goes out.
+//! Windows Terminal draws it in the taskbar. Layer 4 wants it for one reason:
+//! **it would be the only word anyone gets when a person presses Esc to cancel
+//! a turn.** No hook fires there at all, so without this a cancelled turn
+//! leaves a yellow dot that never goes out.
+//!
+//! **Nobody has watched Claude Code emit one.** The plan says it does and
+//! nebula relies on it; this machine has not been shown doing it, and the
+//! scanner below is tested against bytes we wrote ourselves. If it turns out
+//! the CLI is silent here, cancel detection is the part of M4.5 that quietly
+//! does nothing — and the symptom is precisely the stuck yellow dot it was
+//! written to prevent.
 //!
 //! This is the typed event Layer 4 asked Layer 1 for, and the reason it is
 //! *here* rather than there: Layer 4 never reads a screen. It is handed
@@ -67,6 +74,10 @@ impl Progress {
                 self.scan = Scan::Osc;
                 self.payload.clear();
             }
+            // A second escape: the first one led nowhere, and this one may
+            // still lead somewhere. Dropping back to text here would eat the
+            // start of the very sequence we are looking for.
+            Scan::Esc if byte == ESC => {}
             // Any other escape sequence: not ours, and its own parser's
             // problem. Back to text, and the byte is not consumed further.
             Scan::Esc => self.scan = Scan::Text,
@@ -139,6 +150,12 @@ mod tests {
         // state machine.
         assert_eq!(read(&[b"\x1b]9;", b"4;1;0\x07"]), Some(true));
         assert_eq!(read(&[b"\x1b", b"]", b"9", b";4;0;0\x07"]), Some(false));
+    }
+
+    #[test]
+    fn an_escape_that_led_nowhere_does_not_eat_the_next_one() {
+        assert_eq!(read(&[b"\x1b\x1b]9;4;1;0\x07"]), Some(true));
+        assert_eq!(read(&[b"\x1bX\x1b]9;4;0;0\x07"]), Some(false));
     }
 
     #[test]

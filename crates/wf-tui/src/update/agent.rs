@@ -121,8 +121,11 @@ fn reclaim(m: &mut Model) {
             ),
         );
     }
+    // Says what actually happens, including the part the person cannot get
+    // back: the removal is forced, so anything uncommitted in that checkout
+    // goes with it.
     let question = format!(
-        "Put {} away? Anything running in it ends, and the checkout is removed. The branch stays.",
+        "Put {} away? Anything running in it ends, and the checkout is removed          along with any uncommitted work in it. The branch itself stays.",
         row.name
     );
     let confirm = Confirm::ask(
