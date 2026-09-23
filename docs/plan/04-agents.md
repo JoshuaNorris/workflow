@@ -418,10 +418,12 @@ a worktree away says that uncommitted work goes with it, which it always did.
   from the standard library's hash seed, which is OS-seeded but shares entropy between successive
   draws in a thread. For a 128-bit bearer token over loopback that lives as long as one session,
   that is the right amount of machinery; it is one file to replace if that judgement changes.
-- **A detached worktree is never adopted.** The reconcile reads `git worktree list --porcelain` and
-  only takes the entries that name a branch, so a checkout sitting on a bare commit gets no row at
-  all. Silent, and rare enough to leave; M2.4 landed with the same reading, since a row with no
-  branch name has nothing to call itself.
+- ~~**A detached worktree is never adopted.**~~ **Fixed at M2.4 (2026-09-23), and it was worse than
+  this said.** Under startup adoption a detached checkout merely got no row. Under the reconcile the
+  same blind spot *removed* one: a worktree we cut went invisible the moment its HEAD detached —
+  which is what `git rebase`, `git bisect` and `git checkout <sha>` all do — so the sweep killed the
+  agent working in it and forgot that the checkout was ours. A checkout with no branch is now named
+  after its HEAD, the way git names it.
 - **Nothing has watched the interactive first launch succeed.** The live test runs the CLI
   non-interactively precisely because the trust prompt cannot be answered reliably by a test, so
   what is proven against the real CLI is the hook channel, the status machine and the wire — not

@@ -60,11 +60,20 @@ pub fn log_file() -> PathBuf {
     instance_dir().join("daemon.log")
 }
 
+/// `%LOCALAPPDATA%`, or the same place worked out from the profile.
+///
+/// **Never `%APPDATA%`**, which was the first fallback here and is the roaming
+/// directory — the one thing this module says it will not do. A domain profile
+/// syncing a daemon's socket state and its checkout ownership between machines
+/// is a bug nobody would think to look for. If `LOCALAPPDATA` is missing, the
+/// answer is still under the profile, spelled out.
 #[cfg(windows)]
 fn platform_dir() -> Option<PathBuf> {
-    non_empty("LOCALAPPDATA")
-        .or_else(|| non_empty("APPDATA"))
-        .map(PathBuf::from)
+    if let Some(local) = non_empty("LOCALAPPDATA") {
+        return Some(PathBuf::from(local));
+    }
+    let profile = non_empty("USERPROFILE")?;
+    Some(PathBuf::from(profile).join("AppData").join("Local"))
 }
 
 #[cfg(not(windows))]

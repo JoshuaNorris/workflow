@@ -334,7 +334,8 @@ recorded against M4.0–M4.5 in [04-agents.md](04-agents.md).
 they are one complaint: the daemon did not look after itself between runs. The app now starts one
 for itself, the projects and checkouts survive a restart with ownership intact, a folder is added
 from inside the app, and git has the last word on which checkouts exist. What is left of Layer 2 is
-M2.5's restart/rebinding and M2.6's idle reaping; see [02-daemon.md](02-daemon.md).
+M2.5's restart, rebinding and spawn gate, and the rest of M2.6 — idle reaping, graceful kill before
+force, and the D6 spawn-cost measurement; see [02-daemon.md](02-daemon.md).
 
 ### M0 — the CI matrix, and the only piece of M0 still outstanding
 

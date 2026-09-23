@@ -519,9 +519,10 @@ built at M3.5; the rest here)*
 **Works, as built:** `cargo start` on its own. No daemon answering is no longer a sentence in the
 pane telling you what to type in another terminal — the app starts one beside itself, detached,
 with its output in `<data>/<instance>/daemon.log`. `cargo build` and then `cargo start` replaces
-the daemon still running the old code without saying anything about it. `tests/launch.rs` drives
-the real binary end to end: spawn it, wait for the socket, handshake, check the pid it greets with
-is the one we started, stop it again.
+the daemon still running the old code by itself, saying so in the pane for the second it takes
+rather than asking you to do anything about it. `tests/launch.rs` drives the real binary end to
+end: spawn it, wait for the socket, handshake, check the pid it greets with is the one we started,
+stop it again.
 
 Decisions made while building:
 
@@ -546,7 +547,11 @@ Decisions made while building:
   another turn before the process goes.
 
 *Not done:* nothing has watched a detached daemon survive its terminal closing on Linux — the
-process-group call is one line and is the documented way, but this machine is Windows.
+process-group call is one line and is the documented way, but this machine is Windows. The log is
+truncated on each start, so two apps starting in the same instant both truncate it and one of them
+writes past the other's end. And a request made while the link is down is still dropped rather than
+queued (M3.5's rule), which now includes a "forget this project" confirmed during a reconnect: it
+goes nowhere and says nothing.
 
 **M2.2 — Store + entity tree.** ✔ **DONE 2026-09-23** *(depends: M2.1)*
 `Tree` / `Store` (D3), debounced atomic writes, boot sweep, `WORKFLOW_DATA_DIR`.
@@ -588,16 +593,29 @@ Decisions made while building:
 - **Adding a project is idempotent, and the *asking* is where "already there" is answered.** A
   daemon restarted in a directory it already knows must find its project rather than grow a second
   one; a person pressing `a` on one already registered asked a different question and is told.
-  Paths are canonicalised and compared case- and separator-insensitively, because git answers in
-  forward slashes, we build with backslashes, and Windows does not care about case.
+  Paths are canonicalised and compared with separators levelled everywhere and case folded on
+  Windows only, because git answers in forward slashes, we build with backslashes, and Windows does
+  not care about case while Linux very much does. A relative path is made absolute in the *app*
+  before it is sent, because the daemon's own directory is wherever the app that started it was
+  launched from, which may be another day's.
 - **Forgetting a project touches nothing on disk, and its wording is under test.** It takes the
   row, its checkouts' rows and whatever is running in it. The action beside it in the jump list
   deletes a checkout, so "nothing on disk is touched — not the repository, not a checkout, not a
   branch" is the sentence that tells them apart, and a test fails if it goes.
 
 *Not done:* no `.bak` generation, and no retry on a rename that `ACCESS_DENIED`s under an antivirus
-scan — both were in D3's shape and neither has been provoked. The write is a rename over a
-temporary file beside the real one, which replaces atomically on both platforms.
+scan — both were in D3's shape and neither has been provoked. The write is flushed and then renamed
+over a temporary file beside the real one, which replaces atomically on both platforms; the
+*directory* is not flushed, so a power loss in the wrong microsecond can still lose the rename
+itself (not the file's contents, which is the loss that mattered).
+
+**And forgetting a project loses the ownership it was built to keep.** The row is where "we cut
+this one" is written down, so taking it away takes that with it: adding the project again finds the
+same checkouts, cannot tell whose they are, and marks them all as not ours. The confirmation panel
+says so now rather than the code pretending otherwise, but the honest fix — remembering checkouts
+we cut past the project that held them — is not built. Related: the daemon registers its own
+working directory on every start, so forgetting the folder the app was launched from brings it back
+the next time a daemon is started from there.
 
 **M2.3 — Subscribe & delta stream** *(small; depends on M2.2)*
 *Built at M3.5, over an in-memory world rather than M2.2's store. See M3.5 in 03-tui.md.*
