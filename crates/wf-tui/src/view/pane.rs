@@ -43,15 +43,22 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
         ));
     // Lost outranks exited: an exit reported before the connection went is
     // old news, and whether the child is still alive is exactly what nobody
-    // can say while the daemon is not answering.
+    // can say while the daemon is not answering. Both outrank the harness,
+    // which is describing a session we may no longer be hearing from.
     let notice = if m.link.is_down() {
         let dot = m.caps.pick('·', '-');
         Some(format!(" daemon lost {dot} reconnecting "))
     } else {
-        pane.exited.map(|code| match code {
-            Some(code) => format!(" exited with code {code} "),
-            None => " exited ".to_string(),
-        })
+        pane.exited
+            .map(|code| match code {
+                Some(code) => format!(" exited with code {code} "),
+                None => " exited ".to_string(),
+            })
+            .or_else(|| {
+                let session = m.session_view()?;
+                let notice = m.harness.pane_notice(&session)?;
+                Some(format!(" {notice} "))
+            })
     };
     if let Some(text) = notice {
         block = block.title_bottom(Line::styled(text, m.theme.style(Role::Warn)).right_aligned());

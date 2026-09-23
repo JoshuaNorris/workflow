@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 
-use crate::model::status::{self, StatusId};
+use crate::harness::{Harness, StatusId, BUILTIN};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct NodeId(pub u32);
@@ -65,6 +65,10 @@ pub struct Tree {
     /// Arena; `NodeId(i)` indexes it directly.
     nodes: Vec<Node>,
     roots: Vec<NodeId>,
+    /// Who owns the status vocabulary. The tree needs it for one thing only —
+    /// the rank that decides what a folded parent's dot says — and holding it
+    /// here is what keeps `rebuild` from having to borrow the model back.
+    harness: &'static dyn Harness,
     collapsed: HashSet<NodeId>,
     selected: NodeId,
     /// First visible row.
@@ -74,15 +78,31 @@ pub struct Tree {
 }
 
 /// Builds an arena without the caller having to track indices.
-#[derive(Default)]
 pub struct TreeBuilder {
     nodes: Vec<Node>,
     roots: Vec<NodeId>,
+    harness: &'static dyn Harness,
+}
+
+impl Default for TreeBuilder {
+    fn default() -> Self {
+        TreeBuilder {
+            nodes: Vec::new(),
+            roots: Vec::new(),
+            harness: BUILTIN,
+        }
+    }
 }
 
 impl TreeBuilder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Build against a harness other than the built-in one.
+    pub fn harness(mut self, harness: &'static dyn Harness) -> Self {
+        self.harness = harness;
+        self
     }
 
     pub fn project(&mut self, label: &str) -> NodeId {
@@ -130,16 +150,25 @@ impl TreeBuilder {
     }
 
     pub fn build(self) -> Tree {
-        Tree::new(self.nodes, self.roots)
+        Tree::with_harness(self.nodes, self.roots, self.harness)
     }
 }
 
 impl Tree {
     pub fn new(nodes: Vec<Node>, roots: Vec<NodeId>) -> Tree {
+        Tree::with_harness(nodes, roots, BUILTIN)
+    }
+
+    pub fn with_harness(
+        nodes: Vec<Node>,
+        roots: Vec<NodeId>,
+        harness: &'static dyn Harness,
+    ) -> Tree {
         let selected = roots.first().copied().unwrap_or(NodeId(0));
         let mut tree = Tree {
             nodes,
             roots,
+            harness,
             collapsed: HashSet::new(),
             selected,
             scroll: 0,
@@ -151,6 +180,19 @@ impl Tree {
 
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    pub fn harness(&self) -> &'static dyn Harness {
+        self.harness
+    }
+
+    /// Every node there is, visible or folded away.
+    ///
+    /// The rows are what is on screen; this is what exists. The jump list wants
+    /// the second — a session you folded out of sight an hour ago is exactly
+    /// the one you cannot reach any other way.
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
     }
 
     pub fn selected(&self) -> NodeId {
@@ -253,6 +295,24 @@ impl Tree {
     pub fn select_row(&mut self, index: usize) {
         if let Some(row) = self.rows.get(index) {
             self.selected = row.id;
+        }
+    }
+
+    /// Put the cursor on `id`, unfolding every parent that hides it.
+    ///
+    /// The jump list's landing: a session three folds deep is exactly the one
+    /// you could not reach with the arrows, so arriving at a row that is not
+    /// visible would be no arrival at all.
+    pub fn reveal(&mut self, id: NodeId) {
+        let mut at = self.node(id).parent;
+        let mut unfolded = false;
+        while let Some(parent) = at {
+            unfolded |= self.collapsed.remove(&parent);
+            at = self.node(parent).parent;
+        }
+        self.selected = id;
+        if unfolded {
+            self.rebuild();
         }
     }
 
@@ -426,7 +486,7 @@ impl Tree {
             let (child_status, _) = self.effective_status(child);
             if let Some(candidate) = child_status {
                 let beats = match best {
-                    Some(b) => status::rank(candidate) > status::rank(b),
+                    Some(b) => self.harness.rank(candidate) > self.harness.rank(b),
                     None => true,
                 };
                 if beats {

@@ -5,7 +5,7 @@ mod harness;
 
 use harness::App;
 
-use wf_tui::model::status;
+use wf_tui::harness as status;
 use wf_tui::model::tree::{NodeKind, TreeBuilder};
 use wf_tui::theme::{Caps, Role, Theme};
 use wf_tui::{Key, Model};
@@ -275,7 +275,7 @@ fn rollup_survives_folding_and_the_dot_turns_red() {
 fn the_dot_is_the_status_glyph() {
     let app = App::new(90, 24);
     let line = app.line_containing("TT-702 exports");
-    let ascii = status::kind(status::FRESH).glyph.ascii;
+    let ascii = wf_tui::harness::BUILTIN.status(status::FRESH).glyph.ascii;
     assert!(
         line.contains(&format!("{ascii} TT-702 exports")),
         "expected the idle glyph on the row:\n{line}"

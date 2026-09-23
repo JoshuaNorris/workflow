@@ -10,6 +10,7 @@
 //! The shape, in one line each:
 //!
 //! * [`msg`] — `Msg` in, `Effect` out. Both plain data.
+//! * [`harness`] — the Layer 4 seam: statuses, badges, named actions.
 //! * [`input`] — normalise a chord, route it, look it up.
 //! * [`update`] — the only `&mut Model` in the crate.
 //! * [`view`] — `&Model` only, and a `LayoutReport` back (Rule 1).
@@ -19,6 +20,7 @@
 //! * [`app`] — the loop that joins them, generic over the backend.
 
 pub mod app;
+pub mod harness;
 pub mod input;
 pub mod link;
 pub mod model;
@@ -32,6 +34,7 @@ pub mod update;
 pub mod view;
 
 pub use app::{run, App};
+pub use harness::{Badge, Glyph, Harness, HarnessAction, SessionView, StatusKind};
 pub use input::{Action, Key, KeyChord, Keymap, Mods, Mouse, MouseKind};
 pub use model::Model;
 pub use msg::{Effect, Msg};

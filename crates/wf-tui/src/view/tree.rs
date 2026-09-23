@@ -18,7 +18,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::model::status;
+use crate::harness::SessionView;
 use crate::model::tree::{NodeKind, Row};
 use crate::model::Model;
 use crate::theme::{Role, Theme};
@@ -104,14 +104,43 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     let theme = &m.theme;
     // indent + twisty + dot + space
     let gutter = row.depth as usize * 2 + 4;
-    let label = truncate(&row.label, (width as usize).saturating_sub(gutter), m);
-    Line::from(vec![
+    let badges = badges(row, m);
+    // Badges are the harness's, so they keep their room and the label gives way
+    // — a tag that says which model is running is useless cut in half, while a
+    // session name reads fine with its tail missing.
+    let tags: usize = badges.iter().map(|b| b.content.width() + 1).sum();
+    let room = (width as usize).saturating_sub(gutter + tags);
+    let label = truncate(&row.label, room, m);
+    let mut spans = vec![
         Span::raw("  ".repeat(row.depth as usize)),
         Span::styled(twisty(row, m), theme.style(Role::Dim)),
         dot(row, m),
         Span::raw(" "),
         Span::styled(label, label_style(row, theme, is_selected)),
-    ])
+    ];
+    for badge in badges {
+        spans.push(Span::raw(" "));
+        spans.push(badge);
+    }
+    Line::from(spans)
+}
+
+/// What the harness wants said about this session beyond its dot. Only a
+/// session is offered: a project is ours, and a harness has nothing to say
+/// about it.
+fn badges(row: &Row, m: &Model) -> Vec<Span<'static>> {
+    if row.kind != NodeKind::Session {
+        return Vec::new();
+    }
+    let session = SessionView {
+        label: &row.label,
+        status: row.status,
+    };
+    m.harness
+        .badges(&session)
+        .into_iter()
+        .map(|b| Span::styled(b.text, m.theme.style(b.role)))
+        .collect()
 }
 
 /// Cut a label that will not fit, and say so.
@@ -159,7 +188,7 @@ fn dot(row: &Row, m: &Model) -> Span<'static> {
     let Some(id) = row.status else {
         return Span::raw(" ");
     };
-    let kind = status::kind(id);
+    let kind = m.harness.status(id);
     let glyph = m.caps.pick(kind.glyph.unicode, kind.glyph.ascii);
     let mut style = m.theme.style(kind.role);
     // A rolled-up dot is a summary of something below, not a state of its own;

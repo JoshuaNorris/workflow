@@ -5,10 +5,10 @@
 //! (rebindable keys) then changes a value rather than a code path.
 
 pub mod pane;
-pub mod status;
 pub mod tree;
 pub mod world;
 
+use crate::harness::{Harness, SessionView};
 use crate::input::{KeyChord, Keymap};
 use crate::overlay::Overlay;
 use crate::theme::{Caps, Theme};
@@ -39,6 +39,10 @@ pub struct Model {
     /// What the daemon says exists. The tree is derived from it.
     pub world: World,
     pub link: Link,
+    /// Who owns the status vocabulary, the badges and the named actions
+    /// (the Layer 4 seam). `&'static` because every harness there will be is
+    /// known at startup.
+    pub harness: &'static dyn Harness,
     pub theme: Theme,
     pub caps: Caps,
     pub keymap: Keymap,
@@ -66,10 +70,15 @@ pub struct Model {
 
 impl Model {
     pub fn new(tree: tree::Tree, theme: Theme, caps: Caps) -> Model {
+        // Whatever the tree was built against — so a tree from `sample` or a
+        // test's own harness cannot disagree with the model about what a
+        // status means.
+        let tree_harness = tree.harness();
         Model {
             tree,
             world: World::default(),
             link: Link::Connecting,
+            harness: tree_harness,
             theme,
             caps,
             keymap: Keymap::default(),
@@ -102,9 +111,18 @@ impl Model {
         on_session && !self.link.is_down() && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
     }
 
+    /// How the harness describes the selected row, for a badge or a notice.
+    pub fn session_view(&self) -> Option<SessionView<'_>> {
+        let row = self.tree.rows().get(self.tree.selected_index())?;
+        Some(SessionView {
+            label: &row.label,
+            status: row.status,
+        })
+    }
+
     /// Derive the tree from the world again, keeping the selection and folds.
     pub fn rebuild_tree(&mut self) {
-        let next = self.world.tree(self.link.is_down());
+        let next = self.world.tree(self.harness, self.link.is_down());
         self.tree.replace(next);
         self.tree.clamp_scroll(self.tree_height);
     }

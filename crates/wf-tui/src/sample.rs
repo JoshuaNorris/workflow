@@ -7,7 +7,7 @@
 //! worktree level at all (the plain-working-directory case), every status in the
 //! table, and enough rows to force the pane to scroll on a short terminal.
 
-use crate::model::status;
+use crate::harness as status;
 use crate::model::tree::{Tree, TreeBuilder};
 
 pub fn tree() -> Tree {

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use wf_core::proto::{Entity, EntityId};
 
-use crate::model::status::{self, StatusId};
+use crate::harness::{self, Harness, StatusId};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
 
 #[derive(Default)]
@@ -38,8 +38,12 @@ impl World {
     /// The tree to show. `offline` shows every session as disconnected: the
     /// last word from the daemon is not a status anyone should trust once the
     /// daemon has stopped answering.
-    pub fn tree(&self, offline: bool) -> Tree {
-        let mut b = TreeBuilder::new();
+    ///
+    /// The harness comes in rather than being reached for, because it decides
+    /// what the wire's status strings mean — and what "disconnected" is called
+    /// in its own vocabulary.
+    pub fn tree(&self, harness: &'static dyn Harness, offline: bool) -> Tree {
+        let mut b = TreeBuilder::new().harness(harness);
         for project in self.entities.values() {
             let Entity::Project(p) = project else {
                 continue;
@@ -49,13 +53,13 @@ impl World {
                 match child {
                     Entity::Worktree(w) if w.project == p.id => {
                         let wt = b.keyed(w.id.0, Some(node), NodeKind::Worktree, &w.name, None);
-                        self.sessions_under(&mut b, w.id, wt, offline);
+                        self.sessions_under(&mut b, harness, w.id, wt, offline);
                     }
                     _ => {}
                 }
             }
             // Sessions in the project's own directory, after its worktrees.
-            self.sessions_under(&mut b, p.id, node, offline);
+            self.sessions_under(&mut b, harness, p.id, node, offline);
         }
         b.build()
     }
@@ -63,6 +67,7 @@ impl World {
     fn sessions_under(
         &self,
         b: &mut TreeBuilder,
+        harness: &'static dyn Harness,
         parent: EntityId,
         node: crate::model::tree::NodeId,
         offline: bool,
@@ -73,22 +78,24 @@ impl World {
                 continue;
             }
             let status = if offline {
-                status::DISCONNECTED
+                harness.status(harness::DISCONNECTED).id
             } else {
-                resolve(&s.status)
+                resolve(harness, &s.status)
             };
             b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
         }
     }
 }
 
-/// The wire carries a status as a string; the table holds `&'static str`s. An
-/// id the table does not know is shown as idle, as `status::kind` would.
-fn resolve(id: &str) -> StatusId {
-    status::all()
+/// The wire carries a status as a string; the harness's table holds
+/// `&'static str`s. An id the harness does not know becomes its lowest-ranked
+/// one, which is the same answer `Harness::status` gives.
+fn resolve(harness: &'static dyn Harness, id: &str) -> StatusId {
+    harness
+        .statuses()
         .iter()
         .find(|k| k.id == id)
-        .map_or(status::FRESH, |k| k.id)
+        .map_or_else(|| harness.unknown().id, |k| k.id)
 }
 
 #[cfg(test)]
@@ -139,7 +146,7 @@ mod tests {
             session(4, 1, "in the checkout", "fresh"),
         ]);
         assert_eq!(
-            labels(&world.tree(false)),
+            labels(&world.tree(harness::BUILTIN, false)),
             [
                 (0, "workflow".to_string()),
                 (1, "feat/x".to_string()),
@@ -153,14 +160,17 @@ mod tests {
     fn offline_every_session_is_disconnected() {
         let mut world = World::default();
         world.replace(vec![project(1, "p"), session(2, 1, "s", "running")]);
-        let tree = world.tree(true);
-        assert_eq!(tree.rows()[1].status, Some(status::DISCONNECTED));
+        let tree = world.tree(harness::BUILTIN, true);
+        assert_eq!(tree.rows()[1].status, Some(harness::DISCONNECTED));
     }
 
     #[test]
     fn an_unknown_status_is_idle_rather_than_an_error() {
         let mut world = World::default();
         world.replace(vec![project(1, "p"), session(2, 1, "s", "who-knows")]);
-        assert_eq!(world.tree(false).rows()[1].status, Some(status::FRESH));
+        assert_eq!(
+            world.tree(harness::BUILTIN, false).rows()[1].status,
+            Some(harness::FRESH)
+        );
     }
 }

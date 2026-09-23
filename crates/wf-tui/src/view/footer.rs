@@ -9,7 +9,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::model::status;
 use crate::model::tree::NodeKind;
 use crate::model::Model;
 use crate::theme::Role;
@@ -104,7 +103,7 @@ fn selection_spans(m: &Model) -> Vec<Span<'static>> {
         Span::styled(row.label.clone(), m.theme.style(Role::Text)),
     ];
     if let Some(id) = row.status {
-        let kind = status::kind(id);
+        let kind = m.harness.status(id);
         spans.push(Span::raw("  "));
         spans.push(Span::styled(kind.label, m.theme.style(kind.role)));
         if row.rolled_up {

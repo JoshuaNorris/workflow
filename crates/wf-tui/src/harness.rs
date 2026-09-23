@@ -1,0 +1,240 @@
+//! The Layer 4 seam: what a harness contributes, and the built-in one.
+//!
+//! Layer 4 supplies **data** — strings, ranks, theme roles, glyph pairs. Layer 3
+//! decides layout, resolves a [`Role`] to a colour, picks the unicode or ASCII
+//! glyph by terminal capability, and truncates to fit.
+//!
+//! **Deliberately not in this seam:** no `Frame`, no `Rect`, no `Style`, no
+//! `Span`. The moment a harness can draw, `view/tree.rs` grows a per-harness arm
+//! and we are back to nebula's 8,000-line file. A harness also contributes no
+//! keybindings — it contributes *named actions*, and the keymap or the jump list
+//! reaches them.
+//!
+//! **There is one implementation and there will be one implementation**, because
+//! Josh answered "Claude Code only" for v1 (overview Q, L4 Q1). The seam is here
+//! anyway, and that is a deliberate call rather than an oversight: Layer 4's
+//! status machine lands next, and the cost of it reaching into `view/` once is
+//! permanent. What proves the seam is `tests/harness_seam.rs`, which contributes
+//! a second vocabulary from outside the crate and asserts the whole UI follows
+//! it — the only way to know the boundary holds while only one side of it is
+//! real.
+
+use crate::theme::Role;
+
+/// Stable identifier for a status. Layer 4 supplies these.
+pub type StatusId = &'static str;
+
+/// The two ways to draw one mark. Layer 3 picks, by terminal capability.
+#[derive(Clone, Copy, Debug)]
+pub struct Glyph {
+    pub unicode: char,
+    pub ascii: char,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StatusKind {
+    pub id: StatusId,
+    /// For the row, the footer and the help screen.
+    pub label: &'static str,
+    /// Rollup severity — a parent shows the highest-ranked status beneath it.
+    /// Layer 4 owns the ordering.
+    pub rank: u8,
+    pub role: Role,
+    pub glyph: Glyph,
+}
+
+/// A short tag beside a session's name: "opus", "3 tools", "12m".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub text: String,
+    pub role: Role,
+}
+
+impl Badge {
+    pub fn new(text: impl Into<String>, role: Role) -> Badge {
+        Badge {
+            text: text.into(),
+            role,
+        }
+    }
+}
+
+/// Something a harness can be asked to do, by name. Reached from the jump list;
+/// carried out by Layer 4, which is the only side that knows what it means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HarnessAction {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
+/// What a harness is told about a session when asked to describe it.
+///
+/// A borrowed view rather than the node itself: the tree's shape is Layer 3's
+/// business, and a harness that could walk it would start depending on it.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionView<'a> {
+    pub label: &'a str,
+    pub status: Option<StatusId>,
+}
+
+pub trait Harness: Sync {
+    /// Every status this harness can report, in any order. Ranks decide rollup.
+    fn statuses(&self) -> &[StatusKind];
+
+    /// Tags for a session's row. Empty is the normal answer.
+    fn badges(&self, _session: &SessionView) -> Vec<Badge> {
+        Vec::new()
+    }
+
+    /// A line for the pane's border when the harness has something to say that
+    /// the screen alone does not — "starting…", "waiting for the model".
+    fn pane_notice(&self, _session: &SessionView) -> Option<String> {
+        None
+    }
+
+    /// Named commands, offered in the jump list alongside the sessions.
+    fn actions(&self) -> &[HarnessAction] {
+        &[]
+    }
+
+    /// An id the harness does not know renders as [`Harness::unknown`] rather
+    /// than panicking — the table belongs to the other side of the seam and
+    /// will gain entries without us.
+    fn status(&self, id: &str) -> &StatusKind {
+        self.statuses()
+            .iter()
+            .find(|k| k.id == id)
+            .unwrap_or_else(|| self.unknown())
+    }
+
+    /// What a status nobody recognises looks like: the harness's least urgent
+    /// one. Rank order is the harness's own, so its idlest state is the right
+    /// answer here without Layer 3 having to know which that is.
+    fn unknown(&self) -> &StatusKind {
+        self.statuses()
+            .iter()
+            .min_by_key(|k| k.rank)
+            .unwrap_or(&FALLBACK)
+    }
+
+    fn rank(&self, id: &str) -> u8 {
+        self.status(id).rank
+    }
+}
+
+/// For a harness that declares no statuses at all. Never drawn in practice;
+/// it exists so `status()` can return a reference rather than an `Option` that
+/// every call site would have to spell out.
+const FALLBACK: StatusKind = StatusKind {
+    id: "unknown",
+    label: "unknown",
+    rank: 0,
+    role: Role::Dim,
+    glyph: Glyph {
+        unicode: '·',
+        ascii: '.',
+    },
+};
+
+pub const NEEDS_FEEDBACK: StatusId = "needs_feedback";
+pub const RUNNING: StatusId = "running";
+pub const FINISHED_UNREAD: StatusId = "finished_unread";
+pub const FINISHED: StatusId = "finished";
+pub const TERMINATED: StatusId = "terminated";
+pub const DISCONNECTED: StatusId = "disconnected";
+pub const FRESH: StatusId = "fresh";
+
+/// Claude Code, the only harness v1 has.
+pub struct ClaudeCode;
+
+/// Nebula's rank order, which answers "what most wants me?" rather than "what
+/// changed most recently?", with one refinement: a finished session nobody has
+/// looked at yet outranks one that has been read. The point of a done dot is
+/// that it wants a human.
+const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
+    StatusKind {
+        id: NEEDS_FEEDBACK,
+        label: "needs you",
+        rank: 5,
+        role: Role::Err,
+        glyph: Glyph {
+            unicode: '●',
+            ascii: '!',
+        },
+    },
+    StatusKind {
+        id: RUNNING,
+        label: "running",
+        rank: 4,
+        role: Role::Accent,
+        glyph: Glyph {
+            unicode: '◐',
+            ascii: '>',
+        },
+    },
+    StatusKind {
+        id: FINISHED_UNREAD,
+        label: "done",
+        rank: 3,
+        role: Role::Done,
+        glyph: Glyph {
+            unicode: '●',
+            ascii: '+',
+        },
+    },
+    StatusKind {
+        id: FINISHED,
+        label: "done, seen",
+        rank: 2,
+        role: Role::Muted,
+        glyph: Glyph {
+            unicode: '○',
+            ascii: 'o',
+        },
+    },
+    StatusKind {
+        id: DISCONNECTED,
+        label: "disconnected",
+        rank: 1,
+        role: Role::Warn,
+        glyph: Glyph {
+            unicode: '◌',
+            ascii: '-',
+        },
+    },
+    StatusKind {
+        id: TERMINATED,
+        label: "stopped",
+        rank: 1,
+        role: Role::Dim,
+        glyph: Glyph {
+            unicode: '×',
+            ascii: 'x',
+        },
+    },
+    StatusKind {
+        id: FRESH,
+        label: "idle",
+        rank: 0,
+        role: Role::Dim,
+        glyph: Glyph {
+            unicode: '·',
+            ascii: '.',
+        },
+    },
+];
+
+impl Harness for ClaudeCode {
+    fn statuses(&self) -> &[StatusKind] {
+        CLAUDE_CODE_STATUSES
+    }
+}
+
+static CLAUDE_CODE: ClaudeCode = ClaudeCode;
+
+/// The harness the app runs with until Layer 4 supplies its own.
+///
+/// `&'static` rather than a `Box`: every harness there will ever be is known at
+/// startup, and a shared reference is what lets the tree hold one without the
+/// rollup having to borrow the model back.
+pub const BUILTIN: &dyn Harness = &CLAUDE_CODE;
