@@ -42,6 +42,29 @@ pub enum Route {
     Unhandled(KeyChord),
 }
 
+/// What an overlay's answer means for the stack, and where the input goes next.
+/// `None` is `Pass` — carry on down the chain.
+///
+/// One function, used by the key path and the paste path both, because the two
+/// used to have their own copies of this and disagreed: a paste could close an
+/// overlay but an `Act` from one went nowhere.
+pub fn settle(m: &mut Model, outcome: OverlayOutcome) -> Option<Route> {
+    match outcome {
+        OverlayOutcome::Consumed => Some(Route::Overlay),
+        OverlayOutcome::Close => {
+            m.overlays.pop();
+            Some(Route::Overlay)
+        }
+        // Finished *and* asked for something. Popping first is what makes the
+        // action land on the app rather than on the overlay that asked for it.
+        OverlayOutcome::Act(action) => {
+            m.overlays.pop();
+            Some(Route::Action(action))
+        }
+        OverlayOutcome::Pass => None,
+    }
+}
+
 /// Takes `&mut Model` because stage 2 cannot be decided without asking: an
 /// overlay only knows whether a key is its own by trying it, and a `Close`
 /// outcome pops it there and then.
@@ -51,20 +74,9 @@ pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
     }
 
     if let Some(top) = m.overlays.last_mut() {
-        match top.on_key(chord, fx) {
-            OverlayOutcome::Consumed => return Route::Overlay,
-            OverlayOutcome::Close => {
-                m.overlays.pop();
-                return Route::Overlay;
-            }
-            // Finished *and* asked for something. Popping first is what makes
-            // the action land on the app rather than on the overlay that
-            // asked for it.
-            OverlayOutcome::Act(action) => {
-                m.overlays.pop();
-                return Route::Action(action);
-            }
-            OverlayOutcome::Pass => {}
+        let outcome = top.on_key(chord, fx);
+        if let Some(route) = settle(m, outcome) {
+            return route;
         }
     }
 

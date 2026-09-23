@@ -7,15 +7,16 @@
 //! **Deliberately not in this seam:** no `Frame`, no `Rect`, no `Style`, no
 //! `Span`. The moment a harness can draw, `view/tree.rs` grows a per-harness arm
 //! and we are back to nebula's 8,000-line file. A harness also contributes no
-//! keybindings — it contributes *named actions*, and the keymap or the jump list
-//! reaches them.
+//! keybindings — it contributes *named actions*, which the jump list offers by
+//! name. Binding one to a key would need an `Action` that carries an id, and
+//! nothing wants that yet.
 //!
 //! **There is one implementation and there will be one implementation**, because
 //! Josh answered "Claude Code only" for v1 (overview Q, L4 Q1). The seam is here
 //! anyway, and that is a deliberate call rather than an oversight: Layer 4's
 //! status machine lands next, and the cost of it reaching into `view/` once is
-//! permanent. What proves the seam is `tests/harness_seam.rs`, which contributes
-//! a second vocabulary from outside the crate and asserts the whole UI follows
+//! permanent. What proves the seam is `tests/seam.rs`, which contributes a
+//! second vocabulary from outside the crate and asserts the whole UI follows
 //! it — the only way to know the boundary holds while only one side of it is
 //! real.
 
@@ -115,6 +116,18 @@ pub trait Harness: Sync {
             .iter()
             .min_by_key(|k| k.rank)
             .unwrap_or(&FALLBACK)
+    }
+
+    /// What every session looks like once the daemon has stopped answering.
+    ///
+    /// The one status Layer 3 asks for by meaning rather than by id, because it
+    /// is the one Layer 3 decides: the last word from the daemon is not a
+    /// status anyone should trust once there is no daemon. A harness that spells
+    /// it `disconnected` gets this for free and any other spelling overrides
+    /// it — without which, an unrecognised id would fall through to `unknown`
+    /// and every offline session would read as idle.
+    fn disconnected(&self) -> &StatusKind {
+        self.status(DISCONNECTED)
     }
 
     fn rank(&self, id: &str) -> u8 {

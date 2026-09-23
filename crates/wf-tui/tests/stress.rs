@@ -80,28 +80,37 @@ fn a_pane_survives_being_resized_while_it_is_printing() {
 }
 
 #[test]
-fn a_session_dumping_megabytes_does_not_grow_the_app() {
-    // Ten thousand lines of eighty columns is about 800KB through the emulator,
-    // and the point is that none of it is kept here: the history lives in the
-    // daemon and this side holds a screen's worth plus what it asked for.
+fn a_session_dumping_ten_megabytes_does_not_grow_the_app() {
+    // M3.10's number, kept: ~128k lines of 80 columns is a little over 10MB
+    // through the daemon's emulator. None of it is held here — the history is
+    // the daemon's and this side keeps a screen's worth plus what it asked for
+    // — which is the whole claim, and the only way to believe it is to push
+    // that much through and still be usable at the end.
     let mut app = App::new(90, 24);
     app.model.pane = Some(harness::pane("firehose"));
     app.draw();
-    for chunk in 0..100 {
-        let mut burst = String::with_capacity(8_200);
-        for line in 0..100 {
-            burst.push_str(&format!("{:-<78}\r\n", format!("{chunk}:{line}")));
+    for chunk in 0..128 {
+        let mut burst = String::with_capacity(84_000);
+        for line in 0..1_000 {
+            burst.push_str(&format!(
+                "{:-<78}
+",
+                format!("{chunk}:{line}")
+            ));
         }
         app.output(&burst);
     }
     assert!(
-        app.shows("99:99"),
-        "the last line is on screen:\n{}",
+        app.shows("127:999"),
+        "the last line is on screen:
+{}",
         app.dump()
     );
     // And the pane is still attached and usable rather than wedged.
     app.feed(&[Key::PageUp]);
+    assert!(app.model.pane.as_ref().is_some_and(|p| p.is_scrolled()));
     app.feed(&[Key::Esc]);
+    assert!(!app.quit_requested(), "Esc went back to live, not out");
 }
 
 fn big_tree(projects: usize, per_project: usize) -> Model {

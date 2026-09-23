@@ -190,10 +190,12 @@ impl Overlay for Help {
         centered(screen, self.width(), self.rows.len() as u16 + 2)
     }
 
-    fn measured(&mut self, area: Rect) {
+    fn measured(&mut self, area: Rect) -> bool {
+        let before = (self.height, self.scroll);
         self.height = area.height.saturating_sub(2) as usize;
         let max = self.rows.len().saturating_sub(self.height.max(1));
         self.scroll = self.scroll.min(max);
+        before != (self.height, self.scroll)
     }
 
     fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, caps: Caps) {

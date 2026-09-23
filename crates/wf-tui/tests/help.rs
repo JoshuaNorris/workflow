@@ -155,6 +155,36 @@ fn a_short_terminal_scrolls_rather_than_losing_the_bottom() {
 }
 
 #[test]
+fn growing_the_window_redraws_rather_than_leaving_a_gap() {
+    // Scrolled to the end on a short terminal, then made tall enough to hold
+    // everything: the clamp that pulls the scroll back happens after the frame,
+    // so without a second frame the panel sits there with blank rows under the
+    // legend until the next keypress.
+    let mut app = App::new(90, 10);
+    open(&mut app);
+    app.feed(&[Key::End]);
+    app.resize(90, 40);
+
+    let rows = app.overlay_lines();
+    let blanks = rows
+        .iter()
+        .rev()
+        .skip(1)
+        .take_while(|l| l.trim_matches([' ', '|']).is_empty())
+        .count();
+    assert_eq!(
+        blanks,
+        0,
+        "help grew and kept its old scroll:
+{}",
+        rows.join(
+            "
+"
+        )
+    );
+}
+
+#[test]
 fn keys_meant_for_the_tree_do_not_reach_it_through_help() {
     let mut app = App::new(90, 30);
     let rows = app.model.tree.rows().len();

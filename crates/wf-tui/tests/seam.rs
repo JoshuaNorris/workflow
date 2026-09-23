@@ -1,17 +1,26 @@
 //! The Layer 4 seam, driven from outside the crate.
 //!
 //! This is the only thing that can tell us the boundary holds while only one
-//! side of it is real. `Fleet` is a harness that shares not one status id with
-//! Claude Code, and every assertion here is that the app followed it — the dot,
-//! the rollup order, the footer's wording, the badges, the pane's notice and the
-//! jump list — **without a single file under `src/view/` knowing it exists.**
+//! side of it is real. `Fleet` is a harness whose vocabulary is its own, and
+//! every assertion here is that the app followed it — the dot, the rollup
+//! order, the footer's wording, the badges, the pane's notice, the help legend
+//! and the jump list — **without a single file under `src/view/` knowing it
+//! exists.**
 //!
-//! If a future change hardcodes a status, this file goes red.
+//! Two shapes of failure, and it takes both to catch them:
+//!
+//! * **Layer 3 keeping a table of its own.** Every Fleet id is unknown to
+//!   Claude Code, so a `view/` that read a local table would draw nothing.
+//! * **Layer 3 special-casing an id it recognises.** Ids alone would not catch
+//!   that, because no Fleet session carries one — so Fleet deliberately
+//!   *reuses* `running`, with its own label, glyph and rank. An
+//!   `if status == RUNNING` anywhere in `view/` goes red on that one.
 
 mod harness;
 
 use harness::App;
 
+use wf_core::proto::EntityId;
 use wf_tui::harness::{Badge, Glyph, Harness, HarnessAction, SessionView, StatusKind};
 use wf_tui::model::tree::TreeBuilder;
 use wf_tui::theme::{Caps, Role, Theme};
@@ -24,6 +33,11 @@ struct Fleet;
 const THINKING: &str = "thinking";
 const BLOCKED: &str = "blocked";
 const PARKED: &str = "parked";
+/// The same spelling Claude Code uses, on purpose, meaning something else.
+const RUNNING: &str = "running";
+/// And one Claude Code id Fleet does *not* declare, so the offline path has
+/// something to fall through.
+const CLAUDE_CODE_DISCONNECTED: &str = "disconnected";
 
 const FLEET_STATUSES: &[StatusKind] = &[
     StatusKind {
@@ -54,6 +68,20 @@ const FLEET_STATUSES: &[StatusKind] = &[
         glyph: Glyph {
             unicode: '□',
             ascii: 'P',
+        },
+    },
+    // Claude Code's id, Fleet's meaning: to Fleet a running fleet is the
+    // *calmest* thing there is, and it says so with its own word and its own
+    // rank. Anything in Layer 3 that thinks it knows what `running` means
+    // disagrees with this row.
+    StatusKind {
+        id: RUNNING,
+        label: "all quiet",
+        rank: 2,
+        role: Role::Muted,
+        glyph: Glyph {
+            unicode: '◇',
+            ascii: 'Q',
         },
     },
 ];
@@ -87,14 +115,23 @@ impl Harness for Fleet {
 static FLEET: Fleet = Fleet;
 const HARNESS: &dyn Harness = &FLEET;
 
-/// One project, three sessions, one of each Fleet status.
+/// One project, one session of each Fleet status.
 fn fleet_app() -> App {
+    fleet_app_sized(90, 24)
+}
+
+fn fleet_app_sized(width: u16, height: u16) -> App {
     let mut b = TreeBuilder::new().harness(HARNESS);
     let base = b.project("orbit");
     b.session(base, "telemetry", THINKING);
     b.session(base, "ingest", BLOCKED);
     b.session(base, "archive", PARKED);
-    App::with_model(Model::new(b.build(), Theme::DARK, Caps::ASCII), 90, 24)
+    b.session(base, "relay", RUNNING);
+    App::with_model(
+        Model::new(b.build(), Theme::DARK, Caps::ASCII),
+        width,
+        height,
+    )
 }
 
 #[test]
@@ -156,20 +193,36 @@ fn a_badge_the_harness_supplies_lands_beside_the_name() {
 }
 
 #[test]
-fn the_pane_shows_the_harnesss_notice() {
+fn the_pane_shows_the_harnesss_notice_for_the_session_it_is_showing() {
     let mut app = fleet_app();
-    app.model.pane = Some(harness::pane("ingest"));
-    app.feed(&[Key::Down, Key::Down]);
+    // The pane is attached to `ingest`, which is blocked.
+    let ingest = app.model.tree.rows()[2].id;
+    let key = app.model.tree.node(ingest).key;
+    app.model.pane = Some(harness::pane_on(EntityId(key), "ingest"));
+    app.draw();
     assert!(
         app.shows("fleet wants an answer"),
         "the pane border should carry Fleet's notice:\n{}",
+        app.dump()
+    );
+
+    // And keeps it while the cursor walks away. The notice describes what the
+    // pane is showing, not what the cursor is on — which is the whole reason
+    // it stopped reading the selected row.
+    app.feed(&[Key::Down, Key::Down, Key::Down, Key::Down]);
+    assert_eq!(app.selected_label(), "relay");
+    assert!(
+        app.shows("fleet wants an answer"),
+        "the notice follows the pane, not the cursor:\n{}",
         app.dump()
     );
 }
 
 #[test]
 fn help_lists_the_harnesss_status_vocabulary() {
-    let mut app = fleet_app();
+    // Tall enough for the whole legend without scrolling, which is a fact
+    // about this test rather than about help.
+    let mut app = fleet_app_sized(90, 40);
     app.feed(&[Key::Char('?')]);
     for kind in FLEET_STATUSES {
         assert!(
@@ -205,6 +258,51 @@ fn a_named_harness_action_is_reachable_from_the_jump_list() {
         "choosing it should hand the id back to the harness"
     );
     assert!(app.model.overlays.is_empty(), "and close the list");
+}
+
+#[test]
+fn an_id_claude_code_also_uses_is_still_the_harnesss_to_define() {
+    // The assertion that catches a special case rather than a table. Fleet
+    // spells one status the way Claude Code does and means something else by
+    // it; every one of these would be wrong if any Layer 3 file had an opinion
+    // about `running`.
+    let kind = HARNESS.status(RUNNING);
+    assert_eq!(kind.label, "all quiet");
+    assert_eq!(kind.glyph.ascii, 'Q');
+    assert_eq!(kind.rank, 2, "calmer than thinking, in Fleet's order");
+
+    let app = fleet_app();
+    let line = app.line_containing("relay");
+    assert!(line.contains('Q'), "Fleet's glyph, not a dot: {line:?}");
+    assert!(
+        !line.contains('>'),
+        "and not Claude Code's running glyph: {line:?}"
+    );
+
+    // And it does not win the rollup, although Claude Code ranks it fourth.
+    assert_eq!(app.model.tree.rows()[0].status, Some(BLOCKED));
+}
+
+#[test]
+fn going_offline_uses_the_harnesss_own_word_for_it() {
+    // Layer 3 decides that a session behind a dead daemon is disconnected; the
+    // harness decides what that is called. Fleet does not declare the id, so
+    // this is the fallback path — and it must not silently become "parked".
+    let mut app = fleet_app();
+    app.send(wf_tui::Msg::Link(wf_tui::msg::LinkEvent::Down(
+        "no daemon".into(),
+    )));
+    app.draw();
+    assert_eq!(
+        HARNESS.disconnected().id,
+        HARNESS.unknown().id,
+        "Fleet has no word for it, so it falls through to its idlest — which          is the behaviour to change if that ever reads wrong"
+    );
+    assert_ne!(
+        CLAUDE_CODE_DISCONNECTED,
+        HARNESS.disconnected().id,
+        "and never Claude Code's"
+    );
 }
 
 #[test]

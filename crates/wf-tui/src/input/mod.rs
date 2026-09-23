@@ -201,15 +201,21 @@ pub enum Action {
 }
 
 impl Action {
-    /// For the footer now and the help overlay at M3.7 — the label belongs to
-    /// the action, so the two cannot describe the same key differently.
+    /// What this action *does*, in the words the footer and the help screen
+    /// both use. The label belongs to the action so the two cannot describe the
+    /// same key differently — and both group by it, so two actions that share a
+    /// label deliberately share one line and pool their keys, which is what
+    /// makes `up` and `down` one "move" rather than two.
     pub fn label(&self) -> &'static str {
         match self {
             Action::SelectNext | Action::SelectPrev => "move",
             Action::Collapse | Action::Expand => "fold",
             Action::CollapseAll | Action::ExpandAll => "fold all",
             Action::Toggle => "toggle",
-            Action::Open => "type",
+            // Both halves, because help lists every key without knowing where
+            // the cursor is. The footer, which does know, says just "type" and
+            // only where Enter would do it.
+            Action::Open => "type, or fold",
             Action::PageUp | Action::PageDown => "scroll",
             Action::Quit => "quit",
             Action::Help => "keys",

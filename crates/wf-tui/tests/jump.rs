@@ -240,6 +240,113 @@ fn projects_and_worktrees_are_not_offered() {
     );
 }
 
+/// Forty sessions, so the list is always longer than the panel.
+fn crowded(width: u16, height: u16) -> App {
+    let mut b = TreeBuilder::new();
+    let project = b.project("big");
+    for i in 0..40 {
+        b.session(project, &format!("session-{i:03}"), wf_tui::harness::FRESH);
+    }
+    App::with_model(
+        Model::new(b.build(), Theme::DARK, Caps::ASCII),
+        width,
+        height,
+    )
+}
+
+/// The row the caret is on, out of the panel. The prompt line starts with `/`,
+/// so a leading `>` is the selection and nothing else.
+fn caret_row(app: &App) -> Option<String> {
+    app.overlay_lines()
+        .into_iter()
+        .find(|l| l.trim_start_matches('|').starts_with("> "))
+}
+
+#[test]
+fn shrinking_the_panel_keeps_the_cursor_on_a_row_you_can_see() {
+    // The cursor used to be clamped against the number of matches and the
+    // scroll against the panel height, with nothing reconciling the two — so
+    // a smaller window stranded the caret below the last visible row and
+    // Enter went somewhere off screen.
+    let mut app = crowded(90, 30);
+    open(&mut app);
+    app.feed(&[Key::Down; 11]);
+    assert!(
+        caret_row(&app).is_some(),
+        "the caret is showing to begin with"
+    );
+
+    app.resize(90, 12);
+    let caret = caret_row(&app).unwrap_or_else(|| {
+        panic!(
+            "the caret went off the bottom of the panel:
+{}",
+            app.overlay_lines().join(
+                "
+"
+            )
+        )
+    });
+
+    // And Enter goes where the caret says it will.
+    app.feed(&[Key::Enter]);
+    assert!(
+        caret.contains(&app.selected_label()),
+        "Enter jumped to {:?}, but the caret was on {caret:?}",
+        app.selected_label()
+    );
+}
+
+#[test]
+fn paging_before_the_first_frame_does_not_outrun_the_panel() {
+    // `/` and Page Down can arrive between two frames, so the first Page Down
+    // may be answered before anything has been measured. Guessing a tall panel
+    // there moved the cursor further than the panel could ever show.
+    let mut app = crowded(90, 12);
+    app.send(wf_tui::Msg::Key(Key::Char('/').into()));
+    app.send(wf_tui::Msg::Key(Key::PageDown.into()));
+    app.draw();
+    assert!(
+        caret_row(&app).is_some(),
+        "the caret must be on a visible row on the very first frame:
+{}",
+        app.overlay_lines().join(
+            "
+"
+        )
+    );
+}
+
+#[test]
+fn growing_the_window_redraws_rather_than_leaving_a_gap() {
+    // A resize changes how much room the panel has, which can move its scroll.
+    // The frame already drawn is then wrong, and nothing but another frame
+    // fixes it — so `measured` has to say that it moved something.
+    let mut app = crowded(90, 14);
+    open(&mut app);
+    app.feed(&[Key::Down; 39]);
+    app.resize(90, 30);
+
+    let rows = app.overlay_lines();
+    let blanks = rows
+        .iter()
+        .skip(2)
+        .rev()
+        .skip(1)
+        .take_while(|l| l.trim_matches([' ', '|']).is_empty())
+        .count();
+    assert_eq!(
+        blanks,
+        0,
+        "the panel grew and kept its old scroll:
+{}",
+        rows.join(
+            "
+"
+        )
+    );
+}
+
 #[test]
 fn a_session_that_went_away_while_the_list_was_open_is_not_an_error() {
     let mut app = App::new(90, 24);

@@ -25,7 +25,13 @@ pub const SESSION: EntityId = EntityId(1);
 
 /// A pane on [`SESSION`], blank, at 80×24 until the first frame fits it.
 pub fn pane(title: &str) -> Pane {
-    Pane::new(SESSION, title, RemoteScreen::new(80, 24))
+    pane_on(SESSION, title)
+}
+
+/// A pane on a session of the caller's choosing — for a test whose tree keys
+/// are not [`SESSION`], and which cares which session the pane is on.
+pub fn pane_on(session: EntityId, title: &str) -> Pane {
+    Pane::new(session, title, RemoteScreen::new(80, 24))
 }
 
 /// A screen showing what `bytes` would put on one, as the daemon would send

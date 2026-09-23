@@ -59,8 +59,13 @@ pub struct Jump {
     /// Which of `hits` the cursor is on.
     cursor: usize,
     /// First visible hit, so a cursor past the bottom of a short panel still
-    /// shows. Set by the key that moved it; clamped again when measured.
+    /// shows. Only ever set through [`Jump::show_cursor`].
     scroll: usize,
+    /// Rows the last frame had room for. **Zero until the first frame**, which
+    /// is honest rather than optimistic: guessing high here lets a Page Down
+    /// arriving before the first draw move the cursor further than the panel
+    /// can show, and paging one row when we do not know is a smaller wrong
+    /// answer than paging twelve.
     height: usize,
 }
 
@@ -97,7 +102,7 @@ impl Jump {
             hits: Vec::new(),
             cursor: 0,
             scroll: 0,
-            height: MAX_ROWS,
+            height: 0,
         };
         jump.refilter();
         jump
@@ -127,14 +132,36 @@ impl Jump {
         }
         let last = self.hits.len() - 1;
         self.cursor = self.cursor.saturating_add_signed(delta).min(last);
-        // Keep the cursor in view without the list jumping around under it.
-        let height = self.height.max(1);
+        self.show_cursor();
+        OverlayOutcome::Consumed
+    }
+
+    /// How far a page is. One row until the first frame has been measured.
+    fn page(&self) -> usize {
+        self.height.max(1)
+    }
+
+    /// Put the scroll where the cursor is visible, and nowhere else.
+    ///
+    /// The one place `scroll` is written, because the bug it replaces came from
+    /// having two: a key moved the cursor and clamped, a resize clamped the
+    /// scroll, and neither reconciled them — so shrinking the panel stranded
+    /// the cursor off the bottom, with no caret on any visible row and Enter
+    /// jumping somewhere you could not see.
+    ///
+    /// Returns whether anything moved.
+    fn show_cursor(&mut self) -> bool {
+        let before = self.scroll;
+        let height = self.page();
+        // Never leave blank rows below a list long enough to fill them.
+        let furthest = self.hits.len().saturating_sub(height);
+        self.scroll = self.scroll.min(furthest);
         if self.cursor < self.scroll {
             self.scroll = self.cursor;
         } else if self.cursor >= self.scroll + height {
             self.scroll = self.cursor + 1 - height;
         }
-        OverlayOutcome::Consumed
+        before != self.scroll
     }
 
     fn choose(&self, fx: &mut Vec<Effect>) -> OverlayOutcome {
@@ -173,6 +200,11 @@ impl Jump {
 
     fn rows(&self) -> usize {
         self.hits.len().clamp(1, MAX_ROWS)
+    }
+
+    /// Whether the list is showing everything that matched.
+    fn all_shown(&self) -> bool {
+        self.height == 0 || self.hits.len() <= self.height
     }
 }
 
@@ -213,8 +245,8 @@ impl Overlay for Jump {
             Key::Enter => self.choose(fx),
             Key::Down => self.move_cursor(1),
             Key::Up => self.move_cursor(-1),
-            Key::PageDown => self.move_cursor(self.height.max(1) as isize),
-            Key::PageUp => self.move_cursor(-(self.height.max(1) as isize)),
+            Key::PageDown => self.move_cursor(self.page() as isize),
+            Key::PageUp => self.move_cursor(-(self.page() as isize)),
             Key::Backspace => {
                 self.query.pop();
                 self.refilter();
@@ -228,7 +260,7 @@ impl Overlay for Jump {
         }
     }
 
-    fn on_paste(&mut self, text: &str) -> OverlayOutcome {
+    fn on_paste(&mut self, text: &str, _fx: &mut Vec<Effect>) -> OverlayOutcome {
         self.type_in(text)
     }
 
@@ -237,18 +269,24 @@ impl Overlay for Jump {
         centered(screen, self.width(), self.rows() as u16 + 3)
     }
 
-    fn measured(&mut self, area: Rect) {
-        self.height = area.height.saturating_sub(3).max(1) as usize;
+    fn measured(&mut self, area: Rect) -> bool {
+        // Exactly what `draw` gets: the border takes two rows and the filter
+        // line takes one. The two used to differ by one at three rows high,
+        // where the model thought it had a row the panel did not draw.
+        let height = area.height.saturating_sub(3) as usize;
         let last = self.hits.len().saturating_sub(1);
+        let before = (self.height, self.cursor, self.scroll);
+        self.height = height;
         self.cursor = self.cursor.min(last);
-        self.scroll = self.scroll.min(self.hits.len().saturating_sub(self.height));
+        self.show_cursor();
+        before != (self.height, self.cursor, self.scroll)
     }
 
     fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, caps: Caps) {
         let sep = caps.separator();
         let hint = match self.hits.len() {
             0 => format!("no match{sep}esc"),
-            n if n > self.height => format!("{n} matches{sep}esc"),
+            n if !self.all_shown() => format!("{n} matches{sep}esc"),
             _ => format!("enter{sep}esc"),
         };
         let inner = panel(frame, area, theme, caps, "jump to", &hint);
@@ -256,9 +294,13 @@ impl Overlay for Jump {
             return;
         }
 
-        let caret = caps.pick('›', '>');
+        // The key that opened it, as the prompt. It used to be a chevron,
+        // which in ASCII is the same character that marks the selected row —
+        // so the line you type into and the row you are on looked identical at
+        // the left edge.
+        let prompt = '/';
         let mut lines = vec![Line::from(vec![
-            Span::styled(format!("{caret} "), theme.style(Role::Accent)),
+            Span::styled(format!("{prompt} "), theme.style(Role::Accent)),
             Span::styled(self.query.clone(), theme.style(Role::Text)),
             // A block rather than the host cursor: the real one belongs to the
             // pane, and moving it here would put a caret in two places at once
@@ -305,7 +347,8 @@ impl Jump {
         // Windows worktree path spends a hundred characters getting to the
         // part that tells one session from another. The end is what you
         // typed and what you are reading.
-        let skip = cut(&candidate.text, width);
+        let marker = matches!(candidate.target, Target::Harness(_));
+        let skip = cut(&candidate.text, width, marker);
         if skip > 0 {
             spans.push(Span::styled(
                 caps.pick('…', '~').to_string(),
@@ -325,17 +368,23 @@ impl Jump {
             }
             spans.push(Span::styled(ch.to_string(), style));
         }
-        if matches!(candidate.target, Target::Harness(_)) {
-            spans.push(Span::styled("  action", theme.style(Role::Muted)));
+        if marker {
+            spans.push(Span::styled(MARKER, theme.style(Role::Muted)));
         }
         Line::from(spans)
     }
 }
 
+/// What marks a row that runs a command rather than going somewhere.
+const MARKER: &str = "  action";
+
 /// How many characters off the front of a candidate have to go for the rest
 /// to fit in `width`. Zero when it already does.
-fn cut(text: &str, width: u16) -> usize {
-    // The caret in front, and the ellipsis that replaces what is cut.
-    let room = (width as usize).saturating_sub(3);
+fn cut(text: &str, width: u16, marker: bool) -> usize {
+    // The caret in front, the ellipsis that replaces what is cut, and the
+    // marker on the end — which is part of the row and so part of its budget,
+    // rather than something appended past the edge afterwards.
+    let taken = 3 + if marker { MARKER.chars().count() } else { 0 };
+    let room = (width as usize).saturating_sub(taken);
     text.chars().count().saturating_sub(room)
 }

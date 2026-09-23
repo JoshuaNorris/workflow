@@ -10,14 +10,20 @@
 //! The shape, in one line each:
 //!
 //! * [`msg`] — `Msg` in, `Effect` out. Both plain data.
+//! * [`model`] — everything the view draws, and almost no methods.
 //! * [`harness`] — the Layer 4 seam: statuses, badges, named actions.
 //! * [`input`] — normalise a chord, route it, look it up.
 //! * [`update`] — the only `&mut Model` in the crate.
 //! * [`view`] — `&Model` only, and a `LayoutReport` back (Rule 1).
+//! * [`overlay`] — modals as trait objects, and the two there are.
+//! * [`theme`] — semantic roles, the palettes they resolve to, and what the
+//!   terminal can render.
 //! * [`term`] — the pane's screen seam, the screen the daemon sends, and the
 //!   widget that draws it.
 //! * [`link`] — the connection to the daemon, kept up on a task of its own.
+//! * [`pacer`] — how often a frame is allowed.
 //! * [`app`] — the loop that joins them, generic over the backend.
+//! * [`sample`] — a hardcoded tree, for the tests.
 
 pub mod app;
 pub mod harness;

@@ -41,9 +41,20 @@ impl Overlay for Probe {
         }
     }
 
-    fn on_paste(&mut self, text: &str) -> OverlayOutcome {
+    fn on_paste(&mut self, text: &str, fx: &mut Vec<Effect>) -> OverlayOutcome {
         self.pasted.push(text.to_string());
-        OverlayOutcome::Consumed
+        // A paste that finishes the overlay with an action, which no real one
+        // does yet — the point is that the trait allows it and the paste path
+        // settles it exactly as the key path would.
+        match text {
+            "!" => {
+                fx.push(Effect::Quit);
+                OverlayOutcome::Consumed
+            }
+            "jump" => OverlayOutcome::Act(wf_tui::Action::CollapseAll),
+            "bye" => OverlayOutcome::Close,
+            _ => OverlayOutcome::Consumed,
+        }
     }
 
     fn size_hint(&self, screen: Rect) -> Rect {
@@ -189,6 +200,25 @@ fn a_paste_reaches_the_overlay_as_text_not_as_keys() {
         "the tree did not fold behind the modal"
     );
     assert_eq!(app.model.overlays.len(), 1, "and no key was acted on");
+}
+
+#[test]
+fn a_paste_can_close_an_overlay_and_can_finish_it_with_an_action() {
+    let mut app = App::new(90, 24);
+    open(&mut app);
+    app.send(Msg::Paste("bye".into()));
+    app.draw();
+    assert!(app.model.overlays.is_empty(), "Close from a paste pops it");
+
+    open(&mut app);
+    let rows = app.model.tree.rows().len();
+    app.send(Msg::Paste("jump".into()));
+    app.draw();
+    assert!(app.model.overlays.is_empty(), "Act pops it too");
+    assert!(
+        app.model.tree.rows().len() < rows,
+        "and the action it asked for actually ran"
+    );
 }
 
 #[test]

@@ -14,52 +14,17 @@
 //! * **The shape is ragged.** A session lives either in a worktree we created or
 //!   in the project's own working directory, so `project -> worktree -> session`
 //!   and `project -> session` both have to render, and rollup has to cross both.
+//!
+//! [`arena`] holds the shape — the nodes and the builder; this file holds
+//! everything derived from it.
+
+mod arena;
 
 use std::collections::HashSet;
 
 use crate::harness::{Harness, StatusId, BUILTIN};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub struct NodeId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum NodeKind {
-    Project,
-    Worktree,
-    Session,
-}
-
-#[derive(Clone, Debug)]
-pub struct Node {
-    pub id: NodeId,
-    /// Stable across rebuilds: the entity id for a tree from the daemon, the
-    /// position for one built by hand.
-    pub key: u64,
-    pub parent: Option<NodeId>,
-    pub kind: NodeKind,
-    pub label: String,
-    /// Only a session carries a status of its own. Everything above it shows a
-    /// rolled-up one.
-    pub status: Option<StatusId>,
-    pub children: Vec<NodeId>,
-}
-
-/// One visible line: everything the view needs, and nothing it would have to
-/// walk the arena to find.
-#[derive(Clone, Debug)]
-pub struct Row {
-    pub id: NodeId,
-    pub depth: u8,
-    pub kind: NodeKind,
-    pub label: String,
-    /// Own status for a session, rolled up for a parent; `None` only for a
-    /// parent with nothing under it.
-    pub status: Option<StatusId>,
-    /// True when `status` came from a descendant rather than this node.
-    pub rolled_up: bool,
-    pub has_children: bool,
-    pub collapsed: bool,
-}
+pub use arena::{Node, NodeId, NodeKind, Row, TreeBuilder};
 
 pub struct Tree {
     /// Arena; `NodeId(i)` indexes it directly.
@@ -75,83 +40,6 @@ pub struct Tree {
     scroll: usize,
     /// Derived from the three fields above.
     rows: Vec<Row>,
-}
-
-/// Builds an arena without the caller having to track indices.
-pub struct TreeBuilder {
-    nodes: Vec<Node>,
-    roots: Vec<NodeId>,
-    harness: &'static dyn Harness,
-}
-
-impl Default for TreeBuilder {
-    fn default() -> Self {
-        TreeBuilder {
-            nodes: Vec::new(),
-            roots: Vec::new(),
-            harness: BUILTIN,
-        }
-    }
-}
-
-impl TreeBuilder {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Build against a harness other than the built-in one.
-    pub fn harness(mut self, harness: &'static dyn Harness) -> Self {
-        self.harness = harness;
-        self
-    }
-
-    pub fn project(&mut self, label: &str) -> NodeId {
-        let key = self.nodes.len() as u64;
-        self.keyed(key, None, NodeKind::Project, label, None)
-    }
-
-    pub fn worktree(&mut self, parent: NodeId, label: &str) -> NodeId {
-        let key = self.nodes.len() as u64;
-        self.keyed(key, Some(parent), NodeKind::Worktree, label, None)
-    }
-
-    pub fn session(&mut self, parent: NodeId, label: &str, status: StatusId) -> NodeId {
-        let key = self.nodes.len() as u64;
-        self.keyed(key, Some(parent), NodeKind::Session, label, Some(status))
-    }
-
-    /// Any node, with a key of the caller's choosing. A node without a parent
-    /// is a root.
-    pub fn keyed(
-        &mut self,
-        key: u64,
-        parent: Option<NodeId>,
-        kind: NodeKind,
-        label: &str,
-        status: Option<StatusId>,
-    ) -> NodeId {
-        let id = NodeId(self.nodes.len() as u32);
-        if parent.is_none() {
-            self.roots.push(id);
-        }
-        self.nodes.push(Node {
-            id,
-            key,
-            parent,
-            kind,
-            label: label.to_string(),
-            status,
-            children: Vec::new(),
-        });
-        if let Some(parent) = parent {
-            self.nodes[parent.0 as usize].children.push(id);
-        }
-        id
-    }
-
-    pub fn build(self) -> Tree {
-        Tree::with_harness(self.nodes, self.roots, self.harness)
-    }
 }
 
 impl Tree {

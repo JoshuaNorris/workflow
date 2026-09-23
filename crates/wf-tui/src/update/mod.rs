@@ -13,7 +13,7 @@ mod tree;
 
 pub use mouse::WHEEL_LINES;
 
-use crate::input::route::{route, Route};
+use crate::input::route::{route, settle, Route};
 use crate::model::Model;
 use crate::msg::{Effect, Msg};
 
@@ -27,10 +27,27 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         // `apply_layout` feeds it back. The message exists to force that frame.
         Msg::Resize => {}
         Msg::Mouse(event) => mouse::mouse(m, event, fx),
-        Msg::Paste(text) => pane::paste(m, &text, fx),
+        Msg::Paste(text) => paste(m, &text, fx),
         Msg::Link(event) => daemon::link(m, event, fx),
         Msg::Daemon(event) => daemon::event(m, event, fx),
     }
+}
+
+/// Pasted text goes to the topmost overlay, and whatever it answers is settled
+/// the same way a key's answer is. Only if it passes does the pane see it.
+fn paste(m: &mut Model, text: &str, fx: &mut Vec<Effect>) {
+    if m.overlays.last().is_some() {
+        let outcome = m
+            .overlays
+            .last_mut()
+            .expect("just checked")
+            .on_paste(text, fx);
+        if let Some(routed) = settle(m, outcome) {
+            dispatch(m, routed, fx);
+            return;
+        }
+    }
+    pane::paste(m, text, fx);
 }
 
 fn dispatch(m: &mut Model, routed: Route, fx: &mut Vec<Effect>) {

@@ -502,7 +502,7 @@ What landed, and the four things later milestones lean on:
   nothing once `crossterm` was already behind an adapter.
 - **`Key` is our own enum**, translated from crossterm in `main.rs` alone. `update` only ever sees
   an `Action`, so Q6 (rebindable keys) stays open at no cost.
-- **The status vocabulary is data** (`model/status.rs`): `{ id, label, rank, role, glyph }`, the
+- **The status vocabulary is data** (`model/status.rs`, moved behind `Harness` at M3.7): `{ id, label, rank, role, glyph }`, the
   `StatusKind` half of the Layer 4 seam, seeded so the tree has something to roll up. Layer 3
   resolves the role to a colour and picks the glyph by capability; it knows nothing else.
 
@@ -953,8 +953,8 @@ session — including ones folded out of sight — by typing part of a name, unf
 hiding the one you pick, and scrolls the tree to it. Both close on Esc, on the hatch, and on a
 click outside. `WORKFLOW_THEME=light` is readable on a white profile; unset, the terminal is asked
 and answers for itself. `WORKFLOW_ASCII=1` now produces a frame that is actually ASCII, borders
-included. `cargo test` is 246 tests across the workspace, 80 of them new, in four new files:
-`tests/help.rs`, `tests/jump.rs`, `tests/seam.rs` and `tests/stress.rs`, plus `tests/theme.rs`.
+included. `cargo test` is 253 tests across the workspace, 87 of them new, in five new files:
+`tests/help.rs`, `tests/jump.rs`, `tests/seam.rs`, `tests/theme.rs` and `tests/stress.rs`.
 
 Decisions made while building:
 
@@ -1007,8 +1007,43 @@ Decisions made while building:
   whoever does that supplies the other end.
 - **Hardening is a list, not a posture.** A dozen awkward terminal sizes down to 0×0 with each
   overlay open, 200 rows walked end to end and folded and jumped into, a window dragged while a
-  session prints, ten thousand lines through the pane, an empty tree answering every key, and a
-  click on every cell of the screen.
+  session prints, M3.10's full 10MB through the pane (~128k lines, 2.6s), an empty tree answering
+  every key, and a click on every cell of the screen.
+- **`badges`, `pane_notice` and `actions` are wired into the real view, and all three are inert.**
+  Claude Code supplies no badges, no notice and no actions, so nothing from them appears in the
+  shipped app today — only in `tests/seam.rs`. The wiring is the point: Layer 4 fills them in
+  without `view/` changing.
+
+**Found by review, after the first four commits.** Two agents went over this — one for correctness,
+one for whether the entry above is true — and between them found five defects worth the name. They
+are listed because the shape of them is the useful part:
+
+- **The pane's harness notice described the row under the cursor, not the session the pane was
+  showing.** They are the same until you move the cursor, which is why it passed its own test. It
+  could also be handed a *project*, carrying a status rolled up from some other session. The pane
+  now looks its own session up by key (`Model::pane_session`).
+- **Going offline painted every session with the harness's idlest status.** `disconnected` was a
+  literal id looked up through the unknown-id fallback, so a harness spelling it differently got
+  its calmest state on every row when the daemon dropped — the exact opposite of what the code
+  said it did. It is a hook on the trait now, `Harness::disconnected`.
+- **An overlay's scroll could be clamped after the frame with nothing redrawing.** `measured` moved
+  state and returned nothing, so a resize left the panel on screen with its old scroll until the
+  next keypress — blank rows under the help legend, or under the jump list. `measured` returns
+  whether it moved anything, and the loop counts that as a reason to draw again.
+- **The jump cursor could be stranded below the panel.** The cursor was clamped against the number
+  of matches and the scroll against the panel height, with nothing reconciling the two, so a
+  smaller window left no caret on any visible row and Enter jumped somewhere you could not see.
+  One function writes `scroll` now, and `height` starts at zero rather than optimistically at
+  twelve — a Page Down arriving before the first frame used to outrun the panel.
+- **A paste that asked for an action went nowhere.** The key path and the paste path each had their
+  own copy of "what does an overlay's answer mean"; the paste one handled `Close` and dropped
+  `Act`. One `settle` function now, used by both.
+
+And two the review argued about rather than found: the seam test could not have caught a
+*special case* on an id Layer 3 recognises, only a table of its own — so Fleet now reuses
+`running` with its own label, glyph and rank, and an `if status == RUNNING` anywhere in `view/`
+goes red. `model/tree.rs` was at 499 lines against a 500-line limit, so the arena and the builder
+moved to `model/tree/arena.rs` before the next edit to that file failed the rule.
 
 Not done, with reasons:
 
@@ -1121,33 +1156,58 @@ No rendering hints, no colours, no row ordering from the server.
 
 ### Exposed to Layer 4 — how a harness contributes
 
+**As built at M3.7** — see that entry. `crates/wf-tui/src/harness.rs`:
+
 ```rust
+pub type StatusId = &'static str;          // NOT a String — see the constraint below
+
 pub struct StatusKind {
-    pub id: &'static str,      // "running", "needs_feedback", …
-    pub label: &'static str,   // for the row and the help screen
+    pub id: StatusId,          // "running", "needs_feedback", …
+    pub label: &'static str,   // for the row, the footer and the help screen
     pub rank: u8,              // rollup severity — Layer 4 owns the ordering
     pub role: Role,            // a THEME ROLE, not a colour
     pub glyph: Glyph,          // { unicode: char, ascii: char } — Layer 3 picks
 }
 
 pub struct Badge { pub text: String, pub role: Role }
+pub struct HarnessAction { pub id: &'static str, pub label: &'static str }
+pub struct SessionView<'a> { pub label: &'a str, pub status: Option<StatusId> }
 
-pub trait Harness {
-    fn statuses(&self) -> &[StatusKind];
-    fn badges(&self, s: &SessionView) -> Vec<Badge>;          // "3 tools", "opus", …
-    fn pane_notice(&self, s: &SessionView) -> Option<String>; // "starting…", "disconnected"
-    fn actions(&self) -> &[HarnessAction];                    // named commands for the jump list
+pub trait Harness: Sync {
+    fn statuses(&self) -> &[StatusKind];                      // the only one required
+
+    fn badges(&self, s: &SessionView) -> Vec<Badge> { … }     // "3 tools", "opus", …
+    fn pane_notice(&self, s: &SessionView) -> Option<String> { … }   // "starting…"
+    fn actions(&self) -> &[HarnessAction] { … }              // named, for the jump list
+
+    // Provided; a harness overrides one only to disagree with it.
+    fn status(&self, id: &str) -> &StatusKind { … }          // unknown id → unknown()
+    fn unknown(&self) -> &StatusKind { … }                   // the lowest-ranked entry
+    fn disconnected(&self) -> &StatusKind { … }              // every session, daemon gone
+    fn rank(&self, id: &str) -> u8 { … }
 }
 ```
 Layer 4 supplies **data**: strings, ranks, theme roles, glyph pairs. Layer 3 decides layout, resolves
 roles to colours, picks the unicode or ASCII glyph by terminal capability, and truncates to fit.
 
+**The one constraint worth knowing before Layer 4 is written:** `StatusId` is `&'static str`, so a
+harness cannot mint a status id at runtime. Its vocabulary is a fixed table it declares. That is
+what lets the tree hold `&'static dyn Harness` and roll up without borrowing the model back, and it
+is also why a config-file harness would have to leak its table once at startup.
+
+**`disconnected()` is the one status Layer 3 asks for by meaning rather than by id**, because it is
+the one Layer 3 decides: the last word from the daemon is not a status anyone should trust once
+there is no daemon. It defaults to looking up `"disconnected"`; a harness that spells it otherwise
+overrides it, and one that does not gets `unknown()` — its idlest state, which is wrong, so
+overriding is the point of the hook existing.
+
 **Deliberately NOT in this seam:** Layer 4 does not draw. There is no
 `fn render(&self, f: &mut Frame, area: Rect)`, no `Rect`, no `Style`, no `Span`. The moment a harness
 can draw, `view/tree.rs` grows a per-harness arm and we are back to nebula's 8,000-line file.
-Layer 4 also does not contribute keybindings directly — it contributes *named actions*, and the
-keymap binds them. And Layer 4 never sees the screen model; status detection runs where the emulator
-is and arrives here as a `StatusId`.
+Layer 4 also does not contribute keybindings — it contributes *named actions*, which the jump list
+offers by name and `Effect::Harness(id)` hands back. Binding one to a key would need an `Action`
+that carries an id, and nothing wants that yet. And Layer 4 never sees the screen model; status
+detection runs where the emulator is and arrives here as a `StatusId`.
 
 ---
 

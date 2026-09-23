@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use wf_core::proto::{Entity, EntityId};
 
-use crate::harness::{self, Harness, StatusId};
+use crate::harness::{Harness, StatusId};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
 
 #[derive(Default)]
@@ -78,7 +78,7 @@ impl World {
                 continue;
             }
             let status = if offline {
-                harness.status(harness::DISCONNECTED).id
+                harness.disconnected().id
             } else {
                 resolve(harness, &s.status)
             };
@@ -101,6 +101,7 @@ fn resolve(harness: &'static dyn Harness, id: &str) -> StatusId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness;
     use wf_core::proto::{Project, Session, Worktree};
 
     fn project(id: u64, name: &str) -> Entity {

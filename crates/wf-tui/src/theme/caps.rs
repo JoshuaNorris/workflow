@@ -49,7 +49,7 @@ impl Caps {
     /// an opt-out rather than a guess.
     pub fn detect() -> Caps {
         Caps {
-            unicode: std::env::var_os("WORKFLOW_ASCII").is_none(),
+            unicode: !flag("WORKFLOW_ASCII"),
             color: Depth::detect(),
         }
     }
@@ -86,6 +86,21 @@ impl Caps {
         } else {
             ASCII_BORDER
         }
+    }
+}
+
+/// An on/off environment variable, spelled the way `WORKFLOW_MOUSE` is.
+///
+/// Unset or empty is off, and so are the words for off — because
+/// `WORKFLOW_ASCII=0` meaning "yes, ASCII" is the kind of thing nobody finds
+/// until they have spent ten minutes on it.
+fn flag(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(value) => !matches!(
+            value.to_ascii_lowercase().as_str(),
+            "" | "off" | "0" | "false" | "no"
+        ),
+        Err(_) => false,
     }
 }
 

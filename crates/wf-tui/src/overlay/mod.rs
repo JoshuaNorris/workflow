@@ -2,8 +2,10 @@
 //!
 //! Nebula has two parallel 17-arm matches over an `Overlay` enum — 1,870 lines
 //! in one of them — and both must be edited for every new modal. Here the stack
-//! is `Vec<Box<dyn Overlay>>`, closing lives once in the router, and adding a
-//! modal is one new file plus one constructor call.
+//! is `Vec<Box<dyn Overlay>>` and **nothing anywhere matches on which overlay
+//! it is**: closing, click-outside, drawing and measuring are all written once
+//! against the trait. A new modal is one new file and one constructor, plus the
+//! binding chain any new key costs — an `Action`, a label and a keymap entry.
 //!
 //! **Closing lives in exactly one place**, which is the point of the trait: Esc
 //! is the overlay's own business (it returns [`OverlayOutcome::Close`]), the
@@ -57,7 +59,12 @@ pub trait Overlay {
     /// Pasted text, for an overlay with a text field. The default drops it:
     /// replayed as keys a paste would fire whatever bindings its letters hit,
     /// which is the same reason the tree never sees one.
-    fn on_paste(&mut self, _text: &str) -> OverlayOutcome {
+    ///
+    /// Same signature and same outcomes as [`Overlay::on_key`], and settled by
+    /// the same function, so a paste can close an overlay or finish it with an
+    /// action exactly as a key can. They used to disagree, and an `Act` from a
+    /// paste went nowhere at all.
+    fn on_paste(&mut self, _text: &str, _fx: &mut Vec<Effect>) -> OverlayOutcome {
         OverlayOutcome::Consumed
     }
 
@@ -70,7 +77,14 @@ pub trait Overlay {
     /// anything, so a list that needs to know how many rows it got — to page by
     /// the right amount, or to clamp a cursor — learns it here, after the
     /// frame, from the loop.
-    fn measured(&mut self, _area: Rect) {}
+    ///
+    /// **Returns whether that changed anything**, the same way the pane's
+    /// `fit` does, because a change here means the frame that has just been
+    /// drawn is already wrong. Without it a resize leaves the panel on screen
+    /// with its old scroll until the next keypress.
+    fn measured(&mut self, _area: Rect) -> bool {
+        false
+    }
 
     fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, caps: Caps);
 }

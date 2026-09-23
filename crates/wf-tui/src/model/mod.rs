@@ -111,12 +111,20 @@ impl Model {
         on_session && !self.link.is_down() && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
     }
 
-    /// How the harness describes the selected row, for a badge or a notice.
-    pub fn session_view(&self) -> Option<SessionView<'_>> {
-        let row = self.tree.rows().get(self.tree.selected_index())?;
+    /// How the harness would describe the session the pane is showing.
+    ///
+    /// The pane's own session, found by key — *not* the row under the cursor.
+    /// They are usually the same and were the same when this was written, which
+    /// is exactly why it was wrong: move the cursor off an attached session and
+    /// the pane's notice would start describing a session the pane is not
+    /// showing.
+    pub fn pane_session(&self) -> Option<SessionView<'_>> {
+        let session = self.pane.as_ref()?.session;
+        let id = self.tree.find(session.0)?;
+        let node = self.tree.node(id);
         Some(SessionView {
-            label: &row.label,
-            status: row.status,
+            label: &node.label,
+            status: node.status,
         })
     }
 
@@ -146,9 +154,10 @@ impl Model {
         };
         // And the topmost overlay hears how much room it got, for the same
         // reason the pane does: it cannot measure itself while drawing.
-        if let (Some(top), Some(rect)) = (self.overlays.last_mut(), report.overlay) {
-            top.measured(rect);
-        }
-        scrolled || resized
+        let remeasured = match (self.overlays.last_mut(), report.overlay) {
+            (Some(top), Some(rect)) => top.measured(rect),
+            _ => false,
+        };
+        scrolled || resized || remeasured
     }
 }

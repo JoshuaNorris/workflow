@@ -56,7 +56,7 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
                 None => " exited ".to_string(),
             })
             .or_else(|| {
-                let session = m.session_view()?;
+                let session = m.pane_session()?;
                 let notice = m.harness.pane_notice(&session)?;
                 Some(format!(" {notice} "))
             })
