@@ -835,11 +835,16 @@ Decisions made while building:
 
 Not done, with reasons:
 
-- **Auto-start.** Two terminals until L2 M2.1; the pane tells you the command.
-- **Adding projects, worktrees, more than one session.** The daemon holds what it starts with, so a
-  shell that exits stays exited until the daemon restarts.
+- ~~**Auto-start.** Two terminals until L2 M2.1; the pane tells you the command.~~ **Done at M2.1
+  (2026-09-23)**: the app starts a daemon when nothing answers, and replaces one built from older
+  code.
+- ~~**Adding projects, worktrees, more than one session.**~~ **Projects and worktrees done at M2.2
+  and M2.4 (2026-09-23)**: `a` adds a project and it is remembered, the jump list forgets one, and
+  checkouts follow git within two seconds. A shell that exits still stays exited — nothing starts
+  a plain shell but the daemon at startup.
 - **Squatting on Windows.** Pipe names are machine-wide; another account could create ours first,
-  and the client does not yet check the server's identity. M2.6.
+  and the client does not yet check the server's identity. M2.6. It matters slightly more since
+  M2.1, because the app now starts a daemon by itself rather than a person starting one.
 - **Scrollback over the wire.** Live grid only; M3.6 needs Layer 1's absolute line numbers first.
 - **Process-tree containment.** Killing the daemon ends its shells (ConPTY does that), but a shell's
   own children are Layer 1's Job Object, M1.2.

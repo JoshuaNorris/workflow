@@ -511,22 +511,93 @@ install. Cargo workspace with `wf-core` (protocol, ids, paths), `wf-daemon`,
 cross-platform claims that aren't tested on both are fiction.
 *Works at the end:* `cargo test` green on Windows and Linux in CI.
 
-**M2.1 — Transport + handshake + auto-spawn** *(medium; no Layer 1 dep)*
-*Partly built at M3.5 (transport, pipe access list, single instance, handshake); auto-spawn,
-stale restart and `Shutdown` remain. See M3.5 in 03-tui.md.*
+**M2.1 — Transport + handshake + auto-spawn.** ✔ **DONE 2026-09-23** *(the transport half was
+built at M3.5; the rest here)*
 `transport.rs` (D1), framing + codec (D2), single-instance via the listener
 (D4), detached spawn, fingerprint handshake, `Shutdown`.
-*Works at the end:* on Windows, `wf ls` with no daemon running spawns one
-detached over a named pipe and prints "0 sessions"; running it again reuses the
-live daemon; `cargo build` then `wf ls` transparently restarts the stale one;
-a second `wf daemon` refuses to start. Same on Linux over a unix socket, same
-code above `transport.rs`.
 
-**M2.2 — Store + entity tree** *(medium; depends on M2.1)*
+**Works, as built:** `cargo start` on its own. No daemon answering is no longer a sentence in the
+pane telling you what to type in another terminal — the app starts one beside itself, detached,
+with its output in `<data>/<instance>/daemon.log`. `cargo build` and then `cargo start` replaces
+the daemon still running the old code without saying anything about it. `tests/launch.rs` drives
+the real binary end to end: spawn it, wait for the socket, handshake, check the pid it greets with
+is the one we started, stop it again.
+
+Decisions made while building:
+
+- **`DETACHED_PROCESS` alone on Windows**, as the overview's findings said: it gives both no window
+  and survives-the-terminal-closing, and the usual `CREATE_NO_WINDOW` beside it is documented as
+  ignored. On unix, a process group of its own, so the terminal's Ctrl+C reaches the app and not
+  the daemon.
+- **The daemon is looked for beside the app's own binary, not on `PATH`.** `cargo build` puts both
+  in one directory, and picking up a different build of the daemon from somewhere else is exactly
+  the mismatch the handshake exists to catch. `WORKFLOW_DAEMON` overrides it.
+- **One start per three seconds at most.** A daemon that starts and immediately exits — a socket
+  it cannot take, a directory that has gone — would otherwise be started again on every retry,
+  which is not a fix and is a fork bomb with a timer.
+- **A stale daemon is replaced once.** Twice means the binary on disk is the wrong one, and the app
+  says so rather than restarting for ever.
+- **`Shutdown` is answered before the handshake as well as after.** The client that most needs to
+  send it is the one the daemon has just refused as incompatible, and a unit variant named on the
+  wire (D2) survives a wire that has moved on around it.
+- **Stopping the daemon takes the app with it.** Not politeness: the app starts one whenever
+  nothing answers, so an app that stayed would start another within the second. The request is
+  written by the binary on its way out rather than handed to the link task, which is not guaranteed
+  another turn before the process goes.
+
+*Not done:* nothing has watched a detached daemon survive its terminal closing on Linux — the
+process-group call is one line and is the documented way, but this machine is Windows.
+
+**M2.2 — Store + entity tree.** ✔ **DONE 2026-09-23** *(depends: M2.1)*
 `Tree` / `Store` (D3), debounced atomic writes, boot sweep, `WORKFLOW_DATA_DIR`.
 Entities: `Project`, `Worktree`, `Session` — **three**, not nebula's six.
-*Works at the end:* `wf add <dir>` registers a project, `wf kill && wf ls` shows
-it again. The state file is human-readable and hand-editable.
+
+**Works, as built:** `a` in the app asks for a folder and the daemon registers it; it is still
+there tomorrow, with the checkouts under it and — the part that matters — with whether each
+one is ours to remove. The file is `<data>/<instance>/state.json`, it is pretty-printed, and you
+can fix it in an editor.
+
+**The plan said a command-line tool would register a project.** There is no such tool in this repo
+and the app is the product, so it is a key in the app instead: `a`, a folder, done. Forgetting one
+and stopping the daemon are rows in the jump list rather than letters, because both are hard to
+undo and a list is where a thing has to be read before it is chosen.
+
+Decisions made while building:
+
+- **No debounce, against D3.** That ~250ms coalescing flush was sized for nebula's store, which
+  also holds every session's status and so writes on every flip of a dot. Ours changes when a
+  person adds a project or a checkout appears or goes — a handful of times an hour, never in a
+  burst a timer would collapse. A timer would be machinery with no load to justify it, and it would
+  put the one thing that must survive a crash behind a quarter-second window.
+- **Sessions are not written down, but their ids are.** Their processes do not come back (the
+  overview, Josh's answer 2), so rows for them would be rows for the dead — D3's boot sweep for
+  `alive` rows has nothing to sweep. The id counter is kept all the same: a client holds ids on its
+  folds and its selection, and a restarted daemon handing the same one out again would move
+  somebody's cursor onto a row they never chose.
+- **Where the files live is twenty lines here rather than the `directories` crate.** The plan
+  reached for it and then spent three paragraphs on what is wrong with it — archived repo, and
+  an XDG-ism transplanted onto Windows. What it was wanted for is `%LOCALAPPDATA%` (**local**,
+  never roaming, or a domain profile syncs our daemon's state between machines) and
+  `~/.local/share`. `WORKFLOW_DATA_DIR` moves the lot, and everything is under one directory per
+  instance, so a test instance shares no file with the everyday daemon. The per-session agent files
+  moved there too, out of the temp directory.
+- **A document we cannot read is moved aside, not overwritten.** It is the only record of which
+  checkouts are ours to remove, and a person who hand-edited it into a syntax error should be able
+  to see what they did. Same for a version we do not know: guessing risks misreading ownership,
+  which is the one field with a destructive consequence.
+- **Adding a project is idempotent, and the *asking* is where "already there" is answered.** A
+  daemon restarted in a directory it already knows must find its project rather than grow a second
+  one; a person pressing `a` on one already registered asked a different question and is told.
+  Paths are canonicalised and compared case- and separator-insensitively, because git answers in
+  forward slashes, we build with backslashes, and Windows does not care about case.
+- **Forgetting a project touches nothing on disk, and its wording is under test.** It takes the
+  row, its checkouts' rows and whatever is running in it. The action beside it in the jump list
+  deletes a checkout, so "nothing on disk is touched — not the repository, not a checkout, not a
+  branch" is the sentence that tells them apart, and a test fails if it goes.
+
+*Not done:* no `.bak` generation, and no retry on a rename that `ACCESS_DENIED`s under an antivirus
+scan — both were in D3's shape and neither has been provoked. The write is a rename over a
+temporary file beside the real one, which replaces atomically on both platforms.
 
 **M2.3 — Subscribe & delta stream** *(small; depends on M2.2)*
 *Built at M3.5, over an in-memory world rather than M2.2's store. See M3.5 in 03-tui.md.*
@@ -537,12 +608,37 @@ interleave mid-frame).
 *Works at the end:* two `wf watch` processes side by side; `wf add` in a third
 shows up in both within a frame.
 
-**M2.4 — Git discovery & worktree reconcile** *(medium; depends on M2.2)*
+**M2.4 — Git discovery & worktree reconcile.** ✔ **DONE 2026-09-23** *(depends: M2.2; the
+shell-out wrapper and create/remove came with M4.3)*
 Shell-out wrapper, `list_worktrees` parsing, the mtime-gated 2 s reconcile loop,
 worktree create/delete.
-*Works at the end:* `git worktree add` run by hand in a registered repo appears
-in `wf ls` within ~2 s without a restart, on Windows and Linux; removing it
-retires the row unless sessions still live there.
+
+**Works, as built:** `git worktree add` in another window shows up in the tree within two seconds,
+marked as none of our business to remove; `git worktree remove` takes the row away, and so does
+deleting the directory with no git involved at all.
+
+Decisions made while building:
+
+- **Gated twice, not once.** The plan's mtime gate catches `git worktree add` and `remove`, which
+  both write under `.git`. It does not catch `rm -rf`, where nothing tells git anything — so a
+  row whose directory is missing is the second trigger, at one `stat` per row. Without both, asking
+  git is a process spawn per project per two seconds forever, on a machine also running agents.
+- **A checkout git lists but nobody can find is gone.** Git keeps listing a hand-deleted worktree
+  until someone prunes, which can be days; the directory being absent is the more honest answer and
+  the one the person who deleted it expects.
+- **Never the project's own repository.** A project registered on a subdirectory — `crates/wf-tui`
+  of this repo — would otherwise adopt the repository itself as a checkout under it. Found by a
+  test that started showing a `main` row under `wf-tui`.
+- **One lock across "change a checkout, then change its row".** Between `git worktree add` and the
+  row being inserted there is a moment when git knows about a checkout that has none, and the
+  reconcile would adopt it — a second row for one directory, marked not ours, which is then also
+  the row that refuses to be put away. Reclaiming has the same gap the other way round.
+- **The sweep runs on a blocking thread.** The daemon's runtime is a single thread, and a git fetch
+  on it would stop every pane on the screen.
+
+*Not done:* a row's name is not updated when a branch is renamed under it, and a project registered
+*on* a linked worktree adopts the main checkout as a row — harmless, since it is genuinely another
+checkout and nothing we did not cut can be removed.
 
 **M2.5 — Session registry & PTY plane** *(large; **depends on Layer 1 M1.x** —
 needs a spawnable `PtyHandle` with a ring)*
@@ -558,6 +654,8 @@ then live output, types into it, detaches, reattaches gap-free; restarting the
 session behind an attached client rebinds the pane instead of freezing it.
 
 **M2.6 — Lifecycle hardening** *(medium; depends on M2.5)*
+*The pipe's access list was built at M3.5, where the overview asked for it, and clean shutdown
+killing every PTY came with M2.1's `Shutdown`. Idle reaping and the D6 measurement remain.*
 Idle-session reaping keyed on attach counts, clean shutdown killing every PTY,
 graceful kill with a timeout before force, the Windows pipe DACL (D1 item 1) —
 **this is where the tokio-FFI vs `interprocess`-helper call gets made, with the

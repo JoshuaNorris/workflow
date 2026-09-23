@@ -6,10 +6,11 @@
 # `cargo start` — launch the TUI. The one command to remember.
 start = "run -p wf-tui"
 
-# `cargo daemon` — the background process the TUI connects to. Start it in a
-# terminal of its own, in the directory whose shell you want; it holds the
-# sessions, so closing the TUI leaves them running. Ctrl+C stops it and them.
-# Auto-start is L2 M2.1's; until then this is the other half of `cargo start`.
+# `cargo daemon` — the background process the TUI connects to, started by hand.
+# `cargo start` starts one for itself now (M2.1), so this is for working on the
+# daemon: started here, it says what it is doing to this terminal instead of to
+# a log file. It holds the sessions, so closing the TUI leaves them running, and
+# Ctrl+C stops it and them.
 daemon = "run -p wf-daemon"
 
 # `cargo start-release` — the same thing built optimised, for when a debug

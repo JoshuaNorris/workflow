@@ -407,19 +407,21 @@ a worktree away says that uncommitted work goes with it, which it always did.
   ignored, because a dot that stays yellow is a smaller lie than one that goes red for nothing.
 - **Nothing resumes after the daemon restarts.** Sessions survive the UI closing, not the daemon
   dying (overview, Josh's answer 2), so this is the decision holding rather than an omission.
-- **A worktree we cut is not reconciled against git.** Removing one by hand behind the daemon's
-  back leaves a row that nothing sweeps up; that is Layer 2's M2.4, which is still owed.
-- **Ownership does not survive a daemon restart.** Nothing is persisted (M2.2 is unbuilt), and
-  startup adoption marks everything it finds as *not* ours — correctly, since it cannot tell. So a
-  worktree this app cut yesterday cannot be put away from the app today. The safe direction, and
-  the one that needs the store rather than a guess.
+- ~~**A worktree we cut is not reconciled against git.**~~ **Done at M2.4 (2026-09-23)**: removing
+  one by hand — with git or with `rm -rf` — takes its row within two seconds, and one cut by hand
+  gets a row.
+- ~~**Ownership does not survive a daemon restart.**~~ **Done at M2.2 (2026-09-23)**: the store
+  keeps `ours` on the row, so a worktree this app cut yesterday can be put away today. Adoption
+  still marks anything it *finds* as not ours — correctly, since it cannot tell — but it no longer
+  meets its own checkouts as strangers.
 - **The token is not from a cryptographic generator.** `rand.rs` says so about itself: it draws
   from the standard library's hash seed, which is OS-seeded but shares entropy between successive
   draws in a thread. For a 128-bit bearer token over loopback that lives as long as one session,
   that is the right amount of machinery; it is one file to replace if that judgement changes.
-- **A detached worktree is never adopted.** Startup reads `git worktree list --porcelain` and only
-  takes the entries that name a branch, so a checkout sitting on a bare commit gets no row at all.
-  Silent, and rare enough to leave until the reconcile that M2.4 owes.
+- **A detached worktree is never adopted.** The reconcile reads `git worktree list --porcelain` and
+  only takes the entries that name a branch, so a checkout sitting on a bare commit gets no row at
+  all. Silent, and rare enough to leave; M2.4 landed with the same reading, since a row with no
+  branch name has nothing to call itself.
 - **Nothing has watched the interactive first launch succeed.** The live test runs the CLI
   non-interactively precisely because the trust prompt cannot be answered reliably by a test, so
   what is proven against the real CLI is the hook channel, the status machine and the wire — not

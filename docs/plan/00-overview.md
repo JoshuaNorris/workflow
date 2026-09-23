@@ -285,9 +285,9 @@ Nothing from the original list. The last of it was answered while Layer 4 was be
 
 ### Recommendations on the rest, to decide without asking
 
-- **Pipe DACL at M2.1, not M2.6.** It's half a day and it's a data-exposure hole. The Layer 2 plan
-  puts it at M2.6 and calls it deferrable; I disagree — read exposure is confirmed, and the
-  mitigation is small enough that deferring it only risks forgetting it.
+- ~~**Pipe DACL at M2.1, not M2.6.**~~ **Done at M3.5**, where the transport was built: the pipe
+  names this user and nobody else. It was half a day and it was a data-exposure hole; deferring it
+  to M2.6 would only have risked forgetting it.
 - **No remote/ssh sessions in v1.** A yes would need a third transport designed now.
 - **Daemon does not outlive logoff.** Matches nebula.
 - **Ship the pinned ConPTY redistributable** (~4 MB, `conpty.dll` + `OpenConsole.exe`) beside the
@@ -306,7 +306,7 @@ Layer 3 can run for a while with no Layer 1 at all**:
 ```
 M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
      │
-     ├── M2.1 transport + handshake + auto-spawn ──── M2.2 store ── M2.3 deltas ── M2.4 git
+     ├── M2.1 ✔ done ── M2.2 store ✔ done ── M2.3 deltas ✔ ── M2.4 git ✔ done
      │         (no Layer 1 dependency)
      │
      ├── M3.0 something on screen ✔ done ── M3.1 tree ✔ done ── M3.2 app skeleton ✔ done
@@ -329,6 +329,12 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
 the rest of Layer 4 around it: yellow while the agent works, red when it wants you, green when it
 finishes. What that took, and the three things that only showed up against the real CLI, is
 recorded against M4.0–M4.5 in [04-agents.md](04-agents.md).
+
+**Layer 2's own remaining line landed later the same day** — M2.1, M2.2 and M2.4 together, because
+they are one complaint: the daemon did not look after itself between runs. The app now starts one
+for itself, the projects and checkouts survive a restart with ownership intact, a folder is added
+from inside the app, and git has the last word on which checkouts exist. What is left of Layer 2 is
+M2.5's restart/rebinding and M2.6's idle reaping; see [02-daemon.md](02-daemon.md).
 
 ### M0 — the CI matrix, and the only piece of M0 still outstanding
 
