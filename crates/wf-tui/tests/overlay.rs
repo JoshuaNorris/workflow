@@ -1,8 +1,9 @@
 //! The overlay slot, driven by an overlay that exists only here.
 //!
-//! M3.7 builds the real ones. The point of this file is that the stack is asked
-//! on every key and drawn on every frame *now*, so M3.7 adds a file rather than
-//! discovering that the seam was never wired up.
+//! Help and jump have tests of their own. This file is about the *slot* — the
+//! rules every overlay gets for free and none of them implements: the stack is
+//! asked on every key, drawn on every frame, closed by Esc, by the hatch, and
+//! by a click outside, and it gets pasted text as text.
 
 mod harness;
 
@@ -12,13 +13,14 @@ use ratatui::layout::Rect;
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
-use wf_tui::theme::{Role, Theme};
-use wf_tui::{Effect, Key, KeyChord, Overlay, OverlayOutcome};
+use wf_tui::theme::{Caps, Role, Theme};
+use wf_tui::{Effect, Key, KeyChord, MouseKind, Msg, Overlay, OverlayOutcome};
 
 /// Consumes everything except Down, which it passes through so the fall-through
 /// half of the chain can be asserted too.
 struct Probe {
     keys: Vec<KeyChord>,
+    pasted: Vec<String>,
 }
 
 impl Overlay for Probe {
@@ -39,6 +41,11 @@ impl Overlay for Probe {
         }
     }
 
+    fn on_paste(&mut self, text: &str) -> OverlayOutcome {
+        self.pasted.push(text.to_string());
+        OverlayOutcome::Consumed
+    }
+
     fn size_hint(&self, screen: Rect) -> Rect {
         Rect {
             x: screen.x + 2,
@@ -48,7 +55,7 @@ impl Overlay for Probe {
         }
     }
 
-    fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
+    fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, _caps: Caps) {
         frame.render_widget(Clear, area);
         let block = Block::default()
             .borders(Borders::ALL)
@@ -61,9 +68,10 @@ impl Overlay for Probe {
 }
 
 fn open(app: &mut App) {
-    app.model
-        .overlays
-        .push(Box::new(Probe { keys: Vec::new() }));
+    app.model.overlays.push(Box::new(Probe {
+        keys: Vec::new(),
+        pasted: Vec::new(),
+    }));
     app.draw();
 }
 
@@ -124,6 +132,63 @@ fn an_overlay_asks_for_things_the_same_way_everything_else_does() {
     open(&mut app);
     app.feed(&[Key::Char('!')]);
     assert!(app.quit_requested());
+}
+
+#[test]
+fn the_frame_reports_where_the_topmost_overlay_was_drawn() {
+    let mut app = App::new(90, 24);
+    assert!(app.report.overlay.is_none(), "nothing is open");
+    open(&mut app);
+    let area = app.report.overlay.expect("the overlay was measured");
+    assert!(area.width > 0 && area.height > 0);
+}
+
+#[test]
+fn a_click_outside_closes_it_and_a_click_inside_does_not() {
+    let mut app = App::new(90, 24);
+    open(&mut app);
+    let area = app.report.overlay.expect("the overlay was measured");
+
+    app.mouse(MouseKind::Click, area.x + 1, area.y + 1);
+    assert_eq!(app.model.overlays.len(), 1, "a click inside stays put");
+
+    // Bottom-right of the screen, which the probe's rect never covers.
+    app.mouse(MouseKind::Click, 89, 22);
+    assert!(app.model.overlays.is_empty(), "a click outside closes it");
+}
+
+#[test]
+fn the_wheel_does_not_reach_the_tree_through_an_overlay() {
+    let mut app = App::new(90, 24);
+    open(&mut app);
+    let before = app.model.tree.scroll();
+    app.mouse(MouseKind::WheelDown, 89, 22);
+    assert_eq!(
+        app.model.tree.scroll(),
+        before,
+        "the list behind a modal does not move"
+    );
+    assert_eq!(
+        app.model.overlays.len(),
+        1,
+        "and the wheel does not close it"
+    );
+}
+
+#[test]
+fn a_paste_reaches_the_overlay_as_text_not_as_keys() {
+    let mut app = App::new(90, 24);
+    open(&mut app);
+    let rows = app.model.tree.rows().len();
+    app.send(Msg::Paste("feat/palette".into()));
+    // Replayed as keys, the `v` would have folded the tree behind it and the
+    // `/` would have opened a second overlay on top of this one.
+    assert_eq!(
+        app.model.tree.rows().len(),
+        rows,
+        "the tree did not fold behind the modal"
+    );
+    assert_eq!(app.model.overlays.len(), 1, "and no key was acted on");
 }
 
 #[test]

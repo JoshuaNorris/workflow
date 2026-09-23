@@ -1,14 +1,16 @@
 //! One line: what the selection is, and what the keys do — or, while the pane
 //! has the keyboard, that it does and how to get it back.
 //!
-//! The hints are generated from the keymap's own vocabulary rather than typed
-//! out, so M3.7's help overlay and this line cannot drift apart.
+//! The hints are generated from the keymap rather than typed out, so this line
+//! and the help overlay cannot drift apart — and rebinding a key changes both.
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use crate::input::route::HATCH;
+use crate::input::Action;
 use crate::model::tree::NodeKind;
 use crate::model::Model;
 use crate::theme::Role;
@@ -16,39 +18,86 @@ use crate::theme::Role;
 /// While locked, the footer says so first and says nothing else but the way
 /// out: a user whose arrows have stopped moving the tree needs to know why, and
 /// every other hint would be a lie while the pane has the keys.
-const LOCKED_BADGE: &str = " INPUT ";
-const LOCKED_HINT: (&str, &str) = ("ctrl+q", "back to tree");
-
-/// Every binding there is, which is the point of keeping the map this small:
-/// the footer *is* the help until M3.7 gives it an overlay.
 ///
-/// `enter type` appears only where Enter would do it — on a session, with a
-/// live pane — and goes first there, because it is the one thing a session row
-/// is for.
-fn hints(m: &Model) -> Vec<(&'static str, &'static str)> {
-    let arrows = if m.caps.unicode {
-        [("↑↓", "move"), ("←→", "fold")]
-    } else {
-        [("up/dn", "move"), ("lt/rt", "fold")]
-    };
-    let mut hints = Vec::with_capacity(6);
-    // Scrolled back, Esc goes back to the live screen — the way out of where
-    // the wheel put you, so it goes first and says so.
+/// The hatch is the one hint not read out of the keymap, because it is the one
+/// key no keymap holds (D5).
+const LOCKED_BADGE: &str = " INPUT ";
+const LOCKED_HINT: &str = "back to tree";
+
+/// Which actions are worth a hint, in the order they earn one.
+///
+/// Curated, and deliberately shorter than the keymap. One line cannot hold
+/// every binding and should not try: `?` is on the list precisely so the rest
+/// has somewhere to be. This is a layout decision and belongs to the footer —
+/// what the *keys* are is not, and is read out of the map below.
+const OFFERED: &[Action] = &[
+    Action::Quit,
+    Action::Open,
+    Action::SelectNext,
+    Action::Collapse,
+    Action::Jump,
+    Action::Help,
+    Action::PageUp,
+];
+
+/// The hints, with their keys read out of the keymap rather than typed out.
+///
+/// This used to be a hardcoded list that happened to match the map, and the
+/// help screen caught it: rebind fold-all and the footer went on advertising
+/// `v`. A hint is a promise about what a key does, and the only way to keep it
+/// is to ask the thing that decides. An action nothing is bound to is silently
+/// absent, which is the right answer — the alternative is offering a key that
+/// does nothing.
+fn hints(m: &Model) -> Vec<(String, &'static str)> {
     let scrolled = m.pane.as_ref().is_some_and(|p| p.is_scrolled());
-    if scrolled {
-        hints.push(("esc", "back to live"));
-    }
-    if m.can_lock_pane() {
-        hints.push(("enter", "type"));
-    }
-    hints.extend([arrows[0], arrows[1], ("v/z", "fold all")]);
-    if !scrolled {
-        hints.push(("esc", "quit"));
-    }
-    if m.pane.is_some() {
-        hints.push(("pgup/dn", "scroll"));
+    let mut hints = Vec::with_capacity(OFFERED.len());
+    for &action in OFFERED {
+        let Some(what) = worth_saying(m, action, scrolled) else {
+            continue;
+        };
+        // Every chord that does the same *thing*, so up and down are one hint.
+        let keys: Vec<String> = m
+            .keymap
+            .bindings()
+            .iter()
+            .filter(|b| b.action.label() == action.label())
+            .map(|b| b.chord.name())
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        hints.push((compact(&keys, m), what));
     }
     hints
+}
+
+/// What to say about an action here, or `None` to leave it out. An action that
+/// would do nothing is worse than absent: the footer is the one place the app
+/// promises something, and a promise it will not keep is how a user stops
+/// trusting the rest of them.
+fn worth_saying(m: &Model, action: Action, scrolled: bool) -> Option<&'static str> {
+    match action {
+        Action::Open => m.can_lock_pane().then_some("type"),
+        Action::PageUp | Action::PageDown => m.pane.is_some().then_some("scroll"),
+        // Esc on a pane scrolled back goes to the live screen, not out.
+        Action::Quit if scrolled => Some("back to live"),
+        _ => Some(action.label()),
+    }
+}
+
+/// Several chord names as one short hint. The arrow pairs collapse to glyphs
+/// where the terminal has them, because `up/down move` spends nine columns
+/// saying what `↑↓ move` says in two — everything else is joined as it is.
+fn compact(keys: &[String], m: &Model) -> String {
+    let joined = keys.join("/");
+    match (m.caps.unicode, joined.as_str()) {
+        (true, "down/up" | "up/down") => "↑↓".to_string(),
+        (true, "left/right" | "right/left") => "←→".to_string(),
+        (false, "down/up" | "up/down") => "up/dn".to_string(),
+        (false, "left/right" | "right/left") => "lt/rt".to_string(),
+        (_, "pgup/pgdn" | "pgdn/pgup") => "pgup/dn".to_string(),
+        _ => joined,
+    }
 }
 
 pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
@@ -57,7 +106,8 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
     }
     let (mut spans, hints) = if m.pane_locked {
         let badge = Span::styled(LOCKED_BADGE, m.theme.style(Role::Accent).reversed());
-        (vec![badge, Span::raw("  ")], vec![LOCKED_HINT])
+        let hint = (HATCH.name(), LOCKED_HINT);
+        (vec![badge, Span::raw("  ")], vec![hint])
     } else {
         let mut spans = vec![Span::styled(" ", m.theme.style(Role::Dim))];
         spans.extend(selection_spans(m));
@@ -80,7 +130,7 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
         if i > 0 {
             spans.push(Span::styled(separator, m.theme.style(Role::Dim)));
         }
-        spans.push(Span::styled(*keys, m.theme.style(Role::Muted)));
+        spans.push(Span::styled(keys.clone(), m.theme.style(Role::Muted)));
         spans.push(Span::raw(" "));
         spans.push(Span::styled(*what, m.theme.style(Role::Dim)));
     }

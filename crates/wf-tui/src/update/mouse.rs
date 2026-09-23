@@ -31,12 +31,21 @@ use super::pane;
 pub const WHEEL_LINES: u16 = 3;
 
 pub fn mouse(m: &mut Model, event: Mouse, fx: &mut Vec<Effect>) {
-    // An overlay owns the screen while it is up; M3.7 decides what a click
-    // outside one does.
+    let at = Position::new(event.col, event.row);
+    // An overlay owns the screen while it is up. A click outside it closes it
+    // — the same gesture every dialog everywhere answers to — and everything
+    // else is swallowed, because scrolling the tree behind a modal you cannot
+    // see is not a thing anyone meant to do. Decided here rather than in the
+    // trait so no overlay can forget to.
+    if let Some(&top) = m.layout.overlay.as_ref().filter(|_| !m.overlays.is_empty()) {
+        if event.kind == MouseKind::Click && !top.contains(at) {
+            m.overlays.pop();
+        }
+        return;
+    }
     if !m.overlays.is_empty() {
         return;
     }
-    let at = Position::new(event.col, event.row);
     if let Some(area) = m.layout.pane_viewport.filter(|r| r.contains(at)) {
         on_pane(m, event.kind, at, area, fx);
     } else if let Some(area) = m.layout.tree_viewport.filter(|r| r.contains(at)) {

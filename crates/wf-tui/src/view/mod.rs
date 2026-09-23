@@ -28,6 +28,10 @@ pub struct LayoutReport {
     /// Where the host cursor was placed, if anywhere. Only ever inside the pane,
     /// and only while the pane has the keyboard.
     pub cursor: Option<Position>,
+    /// Where the topmost overlay was drawn. What a click is tested against to
+    /// decide whether it landed outside — and the rect the overlay itself is
+    /// told about afterwards, so it can size its own paging.
+    pub overlay: Option<Rect>,
 }
 
 pub fn view(frame: &mut Frame, m: &Model, out: &mut LayoutReport) {
@@ -43,17 +47,21 @@ pub fn view(frame: &mut Frame, m: &Model, out: &mut LayoutReport) {
     out.pane_viewport = pane.as_ref().map(|p| p.inner);
     out.cursor = pane.and_then(|p| p.cursor);
     footer::draw(frame, m, footer);
-    draw_overlays(frame, m, area);
+    out.overlay = draw_overlays(frame, m, area);
 }
 
 /// Bottom of the stack first, so the topmost overlay is the one you see and the
-/// one the router hands keys to. Empty until M3.7 — the loop is here now so the
-/// stack is drawn wherever it is asked, rather than growing a second place that
-/// also has to know about overlays.
-fn draw_overlays(frame: &mut Frame, m: &Model, screen: Rect) {
+/// one the router hands keys to. Returns the topmost one's rect, which is the
+/// only one anything downstream cares about: it is the only one that can be
+/// clicked, and the only one that gets keys.
+fn draw_overlays(frame: &mut Frame, m: &Model, screen: Rect) -> Option<Rect> {
+    let mut top = None;
     for overlay in &m.overlays {
-        overlay.draw(frame, overlay.size_hint(screen), &m.theme);
+        let area = overlay.size_hint(screen);
+        overlay.draw(frame, area, &m.theme, m.caps);
+        top = Some(area);
     }
+    top
 }
 
 /// The tree gets about a third, within reason — and on a terminal too narrow to

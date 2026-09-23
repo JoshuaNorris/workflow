@@ -157,6 +157,11 @@ impl App {
                         io.send(req);
                     }
                 }
+                // Nothing carries these out until Layer 4 exists. Dropping one
+                // silently is the honest behaviour: the built-in harness offers
+                // no actions, so the only way to produce one is to supply a
+                // harness, and whoever does that supplies the other end too.
+                Effect::Harness(_) => {}
             }
         }
         true

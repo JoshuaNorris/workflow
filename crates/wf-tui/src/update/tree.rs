@@ -1,10 +1,15 @@
-//! The tree's actions.
+//! Every action, dispatched. One `match`, and the only one in the crate.
+//!
+//! Named for the tree because that is what most of them move; the two that open
+//! an overlay go straight through to `update/overlay.rs` rather than being
+//! matched somewhere else, so there stays exactly one place to look up what a
+//! key does.
 
 use crate::input::Action;
 use crate::model::Model;
 use crate::msg::Effect;
 
-use super::pane;
+use super::{overlay, pane};
 
 pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
     match action {
@@ -30,6 +35,9 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
                 fx.push(Effect::Quit);
             }
         }
+        Action::Help => overlay::help(m),
+        Action::Jump => overlay::jump(m),
+        Action::Select(key) => overlay::select(m, key),
     }
     // Selection moves are what push the viewport around, so follow it here as
     // well as after the frame: otherwise a move past the bottom edge shows one

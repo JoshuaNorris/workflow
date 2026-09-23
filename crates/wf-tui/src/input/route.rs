@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! 1. hardwired unlock          Ctrl+Q — never rebindable, closes anything
-//! 2. overlay stack top         Consumed | Close | Pass
+//! 2. overlay stack top         Consumed | Close | Act | Pass
 //! 3. attached pane, if LOCKED  the agent has the keyboard
 //! 4. keymap lookup             -> Action
 //! 5. unhandled                 recorded, never beeped
@@ -56,6 +56,13 @@ pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
             OverlayOutcome::Close => {
                 m.overlays.pop();
                 return Route::Overlay;
+            }
+            // Finished *and* asked for something. Popping first is what makes
+            // the action land on the app rather than on the overlay that
+            // asked for it.
+            OverlayOutcome::Act(action) => {
+                m.overlays.pop();
+                return Route::Action(action);
             }
             OverlayOutcome::Pass => {}
         }

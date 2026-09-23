@@ -47,4 +47,9 @@ pub enum Effect {
     PaneWrite(Vec<u8>),
     /// Anything else for the daemon.
     Send(Request),
+    /// A named command for the harness, chosen from the jump list. The id is
+    /// the harness's own; Layer 3 never looks inside it. Nothing carries these
+    /// out yet — Layer 4 is what they are for — so the loop drops them, and the
+    /// seam is exercised by `tests/seam.rs` rather than merely declared.
+    Harness(&'static str),
 }

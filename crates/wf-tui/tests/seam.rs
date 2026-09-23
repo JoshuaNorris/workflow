@@ -3,8 +3,8 @@
 //! This is the only thing that can tell us the boundary holds while only one
 //! side of it is real. `Fleet` is a harness that shares not one status id with
 //! Claude Code, and every assertion here is that the app followed it — the dot,
-//! the rollup order, the footer's wording, the badges and the pane's notice —
-//! **without a single file under `src/view/` knowing it exists.**
+//! the rollup order, the footer's wording, the badges, the pane's notice and the
+//! jump list — **without a single file under `src/view/` knowing it exists.**
 //!
 //! If a future change hardcodes a status, this file goes red.
 
@@ -15,7 +15,7 @@ use harness::App;
 use wf_tui::harness::{Badge, Glyph, Harness, HarnessAction, SessionView, StatusKind};
 use wf_tui::model::tree::TreeBuilder;
 use wf_tui::theme::{Caps, Role, Theme};
-use wf_tui::{Key, Model};
+use wf_tui::{Effect, Key, Model};
 
 /// A harness from another world: different ids, different labels, different
 /// glyphs, and a rank order that is not Claude Code's.
@@ -165,6 +165,46 @@ fn the_pane_shows_the_harnesss_notice() {
         "the pane border should carry Fleet's notice:\n{}",
         app.dump()
     );
+}
+
+#[test]
+fn help_lists_the_harnesss_status_vocabulary() {
+    let mut app = fleet_app();
+    app.feed(&[Key::Char('?')]);
+    for kind in FLEET_STATUSES {
+        assert!(
+            app.shows(kind.label),
+            "help should list {:?}:\n{}",
+            kind.label,
+            app.dump()
+        );
+    }
+    assert!(
+        !app.shows("needs you"),
+        "and nothing from Claude Code's table:\n{}",
+        app.dump()
+    );
+}
+
+#[test]
+fn a_named_harness_action_is_reachable_from_the_jump_list() {
+    let mut app = fleet_app();
+    app.feed(&[Key::Char('/')]);
+    app.feed(&[Key::Char('r'), Key::Char('e'), Key::Char('s')]);
+    assert!(
+        app.shows("restart the fleet"),
+        "the jump list should offer Fleet's action:\n{}",
+        app.dump()
+    );
+
+    app.feed(&[Key::Enter]);
+    assert!(
+        app.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Harness(id) if *id == "fleet.restart")),
+        "choosing it should hand the id back to the harness"
+    );
+    assert!(app.model.overlays.is_empty(), "and close the list");
 }
 
 #[test]

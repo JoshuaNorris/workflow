@@ -46,7 +46,7 @@ pub struct Model {
     pub theme: Theme,
     pub caps: Caps,
     pub keymap: Keymap,
-    /// Topmost is the one with the keyboard. Empty until M3.7.
+    /// Topmost is the one with the keyboard, and the only one keys reach.
     pub overlays: Vec<Box<dyn Overlay>>,
     /// The agent pane, when something is attached to it.
     pub pane: Option<Pane>,
@@ -144,6 +144,11 @@ impl Model {
             (Some(pane), Some(rect)) => pane.fit(rect),
             _ => false,
         };
+        // And the topmost overlay hears how much room it got, for the same
+        // reason the pane does: it cannot measure itself while drawing.
+        if let (Some(top), Some(rect)) = (self.overlays.last_mut(), report.overlay) {
+            top.measured(rect);
+        }
         scrolled || resized
     }
 }

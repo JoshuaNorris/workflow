@@ -298,6 +298,41 @@ impl App {
         self.screen().iter().any(|l| l.contains(needle))
     }
 
+    /// The topmost overlay's own rows, cut out of the frame.
+    ///
+    /// Without this a test about a list cannot tell the list from the tree
+    /// behind it — every session name it is filtering is also a row on screen.
+    pub fn overlay_lines(&self) -> Vec<String> {
+        let area = self.report.overlay.expect("an overlay was drawn");
+        let buffer = self.terminal.backend().buffer();
+        (area.y..area.bottom())
+            .map(|y| {
+                (area.x..area.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// Whether the topmost overlay — not the screen — shows this.
+    pub fn overlay_shows(&self, needle: &str) -> bool {
+        self.overlay_lines().iter().any(|l| l.contains(needle))
+    }
+
+    pub fn overlay_line(&self, needle: &str) -> String {
+        self.overlay_lines()
+            .into_iter()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no overlay line contains {needle:?} in:\n{}",
+                    self.overlay_lines().join("\n")
+                )
+            })
+    }
+
     /// Foreground colour of the first cell of the line containing `needle`,
     /// skipping the border and indentation.
     pub fn dot_color(&self, needle: &str) -> Color {

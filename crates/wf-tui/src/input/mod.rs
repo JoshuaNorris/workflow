@@ -101,6 +101,51 @@ impl KeyChord {
     }
 }
 
+impl Key {
+    /// What to call this key in a hint or the help screen. ASCII words rather
+    /// than symbols: `up` reads the same in every terminal, and an arrow glyph
+    /// in a conhost raster font does not read at all.
+    pub fn name(&self) -> String {
+        match self {
+            Key::Char(' ') => "space".to_string(),
+            Key::Char(c) => c.to_string(),
+            Key::Up => "up".to_string(),
+            Key::Down => "down".to_string(),
+            Key::Left => "left".to_string(),
+            Key::Right => "right".to_string(),
+            Key::Home => "home".to_string(),
+            Key::End => "end".to_string(),
+            Key::PageUp => "pgup".to_string(),
+            Key::PageDown => "pgdn".to_string(),
+            Key::Enter => "enter".to_string(),
+            Key::Esc => "esc".to_string(),
+            Key::Tab => "tab".to_string(),
+            Key::Backspace => "backspace".to_string(),
+            Key::Delete => "del".to_string(),
+            Key::Insert => "ins".to_string(),
+            Key::F(n) => format!("f{n}"),
+        }
+    }
+}
+
+impl KeyChord {
+    /// The chord as a person would type it: `ctrl+q`, `pgup`, `v`.
+    pub fn name(&self) -> String {
+        let mut out = String::new();
+        for (held, prefix) in [
+            (self.mods.ctrl, "ctrl+"),
+            (self.mods.alt, "alt+"),
+            (self.mods.shift, "shift+"),
+        ] {
+            if held {
+                out.push_str(prefix);
+            }
+        }
+        out.push_str(&self.key.name());
+        out
+    }
+}
+
 /// So a test that does not care about modifiers can write `Key::Down`.
 impl From<Key> for KeyChord {
     fn from(key: Key) -> KeyChord {
@@ -143,6 +188,16 @@ pub enum Action {
     /// Esc: back to the live screen from a pane scrolled back, and out of the
     /// app otherwise.
     Quit,
+    /// Every key there is, read back out of the map that binds them.
+    Help,
+    /// The fuzzy finder over every session, and the harness's named actions.
+    Jump,
+    /// Put the cursor on this node, unfolding whatever hides it.
+    ///
+    /// Not bindable — no chord produces it, so it never reaches the help
+    /// screen. It exists so the jump list can finish through the same dispatch
+    /// as every key, rather than growing a path of its own into the model.
+    Select(u64),
 }
 
 impl Action {
@@ -157,6 +212,9 @@ impl Action {
             Action::Open => "type",
             Action::PageUp | Action::PageDown => "scroll",
             Action::Quit => "quit",
+            Action::Help => "keys",
+            Action::Jump => "jump to",
+            Action::Select(_) => "jump to",
         }
     }
 }

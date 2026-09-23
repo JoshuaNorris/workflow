@@ -9,6 +9,10 @@
 //! Page Up and Page Down for the pane's scrollback. The rule that
 //! fell out of cutting it down is worth keeping: a bare letter has to earn its
 //! place by doing something no arrow can. `v` and `z` do; `j/k/h/l` did not.
+//!
+//! M3.7 added `?` and `/`. Both are punctuation rather than letters, so the
+//! rule stands: the thing it protects against is a fold-all or a quit fired by
+//! mistyping a session name, and neither of these can be.
 
 use super::{Action, Key, KeyChord};
 
@@ -40,6 +44,11 @@ const DEFAULT: &[Binding] = &[
     // the way back through history.
     bind(KeyChord::plain(Key::PageUp), Action::PageUp),
     bind(KeyChord::plain(Key::PageDown), Action::PageDown),
+    // The two overlays. Neither is a letter, which is how they get past the
+    // rule below: `?` and `/` are what every other list in every other tool
+    // uses, and neither can be hit by mistyping a name.
+    bind(KeyChord::char('?'), Action::Help),
+    bind(KeyChord::char('/'), Action::Jump),
     // Esc is the only way out. `q` is a letter like any other, and letters are
     // reserved (Q5) — a fold-all key that quits by mistype is worse than one
     // more Esc.
@@ -56,6 +65,15 @@ impl Default for Keymap {
         Keymap {
             bindings: DEFAULT.to_vec(),
         }
+    }
+}
+
+/// A map of someone else's choosing — Q6's rebinding, and what lets a test
+/// prove that the footer and the help screen follow the map rather than
+/// remembering the defaults.
+impl From<Vec<Binding>> for Keymap {
+    fn from(bindings: Vec<Binding>) -> Keymap {
+        Keymap { bindings }
     }
 }
 
@@ -80,7 +98,7 @@ impl Keymap {
     }
 
     /// Every chord bound to an action, in map order. This is what makes the
-    /// footer and M3.7's help screen the same source of truth.
+    /// footer and the help screen the same source of truth.
     pub fn chords_for(&self, action: Action) -> Vec<KeyChord> {
         self.bindings
             .iter()

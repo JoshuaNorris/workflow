@@ -7,6 +7,7 @@
 
 mod daemon;
 mod mouse;
+mod overlay;
 mod pane;
 mod tree;
 

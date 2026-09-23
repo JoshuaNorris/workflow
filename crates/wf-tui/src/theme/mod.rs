@@ -116,6 +116,14 @@ impl Theme {
         Style::default().fg(self.color(role))
     }
 
+    /// What a surface of our own is painted with — an overlay's inside, where
+    /// nothing else has claimed the cell. The terminal's own background shows
+    /// through: a TUI that paints its own is a TUI that fights every profile
+    /// its user has ever set up.
+    pub fn base(&self) -> Style {
+        Style::default().fg(self.text)
+    }
+
     pub fn selected(&self) -> Style {
         Style::default()
             .bg(self.sel_bg)

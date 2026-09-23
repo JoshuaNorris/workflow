@@ -8,6 +8,7 @@ use crate::input::KeyChord;
 use crate::model::tree::NodeKind;
 use crate::model::{Link, Model, Pane};
 use crate::msg::Effect;
+use crate::overlay::OverlayOutcome;
 use crate::term::{encode_key, encode_paste, RemoteScreen, ScreenView};
 
 /// What a session is attached at when nothing has been measured yet.
@@ -176,14 +177,21 @@ fn fetch(m: &mut Model, fx: &mut Vec<Effect>) {
     }));
 }
 
-/// A paste goes to the pane or nowhere.
+/// A paste goes to the topmost overlay, or the pane, or nowhere.
 ///
-/// Not to an overlay — none takes text yet (M3.7's jump filter will). And not
-/// to the tree, deliberately: replayed as keys, a paste would fire whatever
-/// bindings its letters happen to hit, and one Enter or Esc in the clipboard
-/// would open the pane or quit the app.
+/// Never to the tree, deliberately: replayed as keys, a paste would fire
+/// whatever bindings its letters happen to hit, and one Enter or Esc in the
+/// clipboard would open the pane or quit the app. An overlay with a text field
+/// is the one place other than the pane where pasted text means anything, and
+/// it gets it as text rather than as keys for the same reason.
 pub fn paste(m: &mut Model, text: &str, fx: &mut Vec<Effect>) {
-    if !m.pane_locked || !m.overlays.is_empty() {
+    if let Some(top) = m.overlays.last_mut() {
+        if top.on_paste(text) == OverlayOutcome::Close {
+            m.overlays.pop();
+        }
+        return;
+    }
+    if !m.pane_locked {
         return;
     }
     let Some(pane) = &mut m.pane else { return };
