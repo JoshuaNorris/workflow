@@ -32,10 +32,11 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
     let edge = if m.pane_locked {
         Role::Accent
     } else {
-        Role::Dim
+        Role::Edge
     };
     let mut block = Block::default()
         .borders(Borders::ALL)
+        .border_set(m.caps.borders())
         .border_style(m.theme.style(edge))
         .title(Span::styled(
             format!(" {} ", pane.title),
@@ -105,7 +106,8 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
 fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(m.theme.style(Role::Dim))
+        .border_set(m.caps.borders())
+        .border_style(m.theme.style(Role::Edge))
         .title(" agent ");
     let inner = block.inner(area);
     frame.render_widget(block, area);

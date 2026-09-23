@@ -245,12 +245,13 @@ impl Overlay for Jump {
     }
 
     fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, caps: Caps) {
+        let sep = caps.separator();
         let hint = match self.hits.len() {
-            0 => "no match · esc".to_string(),
-            n if n > self.height => format!("{n} matches · esc"),
-            _ => "enter · esc".to_string(),
+            0 => format!("no match{sep}esc"),
+            n if n > self.height => format!("{n} matches{sep}esc"),
+            _ => format!("enter{sep}esc"),
         };
-        let inner = panel(frame, area, theme, "jump to", &hint);
+        let inner = panel(frame, area, theme, caps, "jump to", &hint);
         if inner.width == 0 || inner.height == 0 {
             return;
         }
@@ -262,7 +263,7 @@ impl Overlay for Jump {
             // A block rather than the host cursor: the real one belongs to the
             // pane, and moving it here would put a caret in two places at once
             // on the frame where the pane also asked for it.
-            Span::styled("▏", theme.style(Role::Accent)),
+            Span::styled(caps.pick('▏', '_').to_string(), theme.style(Role::Accent)),
         ])];
 
         let room = inner.height.saturating_sub(1) as usize;

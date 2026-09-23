@@ -262,6 +262,14 @@ impl App {
             .collect()
     }
 
+    pub fn width(&self) -> u16 {
+        self.terminal.backend().buffer().area.width
+    }
+
+    pub fn height(&self) -> u16 {
+        self.terminal.backend().buffer().area.height
+    }
+
     /// One cell of the last frame, in screen coordinates.
     pub fn cell(&self, x: u16, y: u16) -> Cell {
         self.terminal.backend().buffer()[(x, y)].clone()

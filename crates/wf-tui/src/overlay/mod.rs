@@ -95,10 +95,18 @@ pub fn centered(screen: Rect, width: u16, height: u16) -> Rect {
 /// One function rather than a `Block` each, so two overlays cannot end up
 /// looking like two different applications — and so "Esc closes this" is
 /// written once.
-pub fn panel(frame: &mut Frame, area: Rect, theme: &Theme, title: &str, hint: &str) -> Rect {
+pub fn panel(
+    frame: &mut Frame,
+    area: Rect,
+    theme: &Theme,
+    caps: Caps,
+    title: &str,
+    hint: &str,
+) -> Rect {
     frame.render_widget(Clear, area);
     let mut block = Block::default()
         .borders(Borders::ALL)
+        .border_set(caps.borders())
         .border_style(theme.style(Role::Accent))
         .style(theme.base())
         .title(Span::styled(
@@ -109,7 +117,7 @@ pub fn panel(frame: &mut Frame, area: Rect, theme: &Theme, title: &str, hint: &s
         block = block.title_bottom(
             Line::from(vec![
                 Span::raw(" "),
-                Span::styled(hint.to_string(), theme.style(Role::Dim)),
+                Span::styled(hint.to_string(), theme.style(Role::Muted)),
                 Span::raw(" "),
             ])
             .right_aligned(),

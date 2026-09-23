@@ -119,7 +119,7 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
     // reads as a bug. The selection keeps the space it needs; the hints take
     // what is left, in order, and the rest is what the help overlay is for.
     let mut used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-    let separator = " · ";
+    let separator = m.caps.separator();
     for (i, (keys, what)) in hints.iter().enumerate() {
         let sep = if i > 0 { separator.chars().count() } else { 0 };
         let width = sep + keys.chars().count() + 1 + what.chars().count();

@@ -7,16 +7,18 @@
 //! nothing else.
 
 use std::io::{self, Write};
+use std::time::Duration;
 
 use ratatui::backend::TerminaBackend;
 use ratatui::termina::escape::csi::{Csi, DecPrivateMode, DecPrivateModeCode, Mode};
+use ratatui::termina::escape::osc::{ColorOrQuery, DynamicColorNumber, Osc};
 use ratatui::termina::{Event, EventReader, PlatformTerminal, Terminal as _};
 use ratatui::Terminal;
 use tokio::sync::mpsc::{self, Sender};
 
 use wf_tui::input::chord;
 use wf_tui::model::tree::TreeBuilder;
-use wf_tui::theme::{Caps, Theme};
+use wf_tui::theme::{Caps, Pref, Theme, Variant};
 use wf_tui::{link, run, App, Model, Msg};
 
 /// The modes the app switches on, in the order it does. Leaving undoes them in
@@ -50,18 +52,20 @@ async fn main() -> io::Result<()> {
             "off" | "0" | "false" | "no"
         )
     });
-    let (mut terminal, events) = enter(mouse)?;
+    let pref = Pref::from_env();
+    let (mut terminal, events, detected) = enter(mouse, pref)?;
 
     let (tx, mut rx) = mpsc::channel(128);
     let keys = tx.clone();
     std::thread::spawn(move || read_terminal(events, keys));
 
+    let caps = Caps::detect();
     // Empty until the daemon's snapshot arrives; the pane says what it is
     // waiting for meanwhile.
     let model = Model::new(
         TreeBuilder::new().build(),
-        Theme::from_env(),
-        Caps::detect(),
+        Theme::resolve(pref, detected, caps),
+        caps,
     );
     let outbox = link::spawn(link::address(), tx);
     let mut app = App::new(model).with_outbox(Box::new(outbox));
@@ -74,13 +78,89 @@ async fn main() -> io::Result<()> {
     result
 }
 
+/// How long the terminal gets to answer the background question.
+///
+/// Short on purpose. Most terminals answer in under a millisecond; the ones
+/// that do not answer at all — conhost, a pipe, an editor's built-in terminal
+/// — never will, and every millisecond spent finding that out is a millisecond
+/// before the first frame. Nothing is lost by giving up: the answer would only
+/// have chosen a palette, and there is a good default and an override.
+const BACKGROUND_TIMEOUT: Duration = Duration::from_millis(120);
+
+/// Ask the terminal what colour its background is, and work out which palette
+/// suits it.
+///
+/// `COLORFGBG` first, because it is already in the environment and costs
+/// nothing. Otherwise OSC 11, which is the one question in this app that
+/// *waits* for the terminal — hence the timeout, and hence being done here,
+/// once, before the loop exists.
+///
+/// This is the only place a terminal reply is read outside the reader thread,
+/// which is why it has to happen before that thread starts: after it, the reply
+/// would be swallowed by the filter that keeps escape responses out of the
+/// message channel.
+fn background(out: &mut PlatformTerminal) -> Option<Variant> {
+    if let Some(variant) = std::env::var("COLORFGBG")
+        .ok()
+        .as_deref()
+        .and_then(Variant::from_colorfgbg)
+    {
+        return Some(variant);
+    }
+
+    let query = Osc::ChangeDynamicColors(
+        DynamicColorNumber::TextBackgroundColor,
+        vec![ColorOrQuery::Query],
+    );
+    // A terminal that cannot be written to has bigger problems than its
+    // palette, and the next thing that writes will report them.
+    write!(out, "{query}").ok()?;
+    out.flush().ok()?;
+
+    let is_background = |event: &Event| {
+        matches!(
+            event,
+            Event::Osc(Osc::ChangeDynamicColors(
+                DynamicColorNumber::TextBackgroundColor,
+                _
+            ))
+        )
+    };
+    if !out.poll(is_background, Some(BACKGROUND_TIMEOUT)).ok()? {
+        return None;
+    }
+    let Ok(Event::Osc(Osc::ChangeDynamicColors(_, colors))) = out.read(is_background) else {
+        return None;
+    };
+    // A terminal answering its own query with `?` would be nonsense, but it is
+    // a shape the type allows, so it is a `None` rather than a panic.
+    match colors.first() {
+        Some(ColorOrQuery::Color(c)) => Some(Variant::from_background(c.red, c.green, c.blue)),
+        _ => None,
+    }
+}
+
 /// Raw mode, the alternate screen, bracketed paste, the mouse when wanted, and
 /// a panic hook that undoes them all before the panic message prints.
 ///
 /// Without the hook, a panic in raw mode leaves the shell unusable — and during
 /// development you will hit it repeatedly. termina runs it with a fresh handle
 /// to the console and restores the console's own modes after it.
-fn enter(mouse: bool) -> io::Result<(Terminal<TerminaBackend<PlatformTerminal>>, EventReader)> {
+///
+/// The background question is asked here and only here, because here is the
+/// one moment it can be: raw mode is on, so the reply will not be echoed or
+/// line-buffered, and the reader thread has not started, so the reply has not
+/// yet been thrown away by the filter that keeps escape responses out of the
+/// message channel. It is skipped entirely unless the answer could change
+/// anything — an explicit `dark` or `light` costs no round trip.
+fn enter(
+    mouse: bool,
+    pref: Pref,
+) -> io::Result<(
+    Terminal<TerminaBackend<PlatformTerminal>>,
+    EventReader,
+    Option<Variant>,
+)> {
     let mut output = PlatformTerminal::new()?;
     output.enter_raw_mode()?;
     output.set_panic_hook(|handle| {
@@ -92,9 +172,14 @@ fn enter(mouse: bool) -> io::Result<(Terminal<TerminaBackend<PlatformTerminal>>,
     }
     output.flush()?;
 
+    let detected = match pref {
+        Pref::Auto => background(&mut output),
+        _ => None,
+    };
+
     let events = output.event_reader();
     let terminal = Terminal::new(TerminaBackend::new(output))?;
-    Ok((terminal, events))
+    Ok((terminal, events, detected))
 }
 
 /// Switch off what `enter` switched on, and show the cursor the frames hid.

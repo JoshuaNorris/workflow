@@ -196,10 +196,14 @@ impl Overlay for Help {
         self.scroll = self.scroll.min(max);
     }
 
-    fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, _caps: Caps) {
+    fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, caps: Caps) {
         let fits = self.rows.len() <= area.height.saturating_sub(2) as usize;
-        let hint = if fits { "esc" } else { "up/down · esc" };
-        let inner = panel(frame, area, theme, "keys", hint);
+        let hint = if fits {
+            "esc".to_string()
+        } else {
+            format!("up/down{}esc", caps.separator())
+        };
+        let inner = panel(frame, area, theme, caps, "keys", &hint);
         if inner.width == 0 || inner.height == 0 {
             return;
         }
