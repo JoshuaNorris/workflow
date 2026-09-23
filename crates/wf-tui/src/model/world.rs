@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use wf_core::proto::{Entity, EntityId};
+use wf_core::proto::{Entity, EntityId, Worktree};
 
 use crate::harness::{Harness, StatusId};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
@@ -33,6 +33,16 @@ impl World {
 
     pub fn contains(&self, id: EntityId) -> bool {
         self.entities.contains_key(&id)
+    }
+
+    /// A worktree in full. The tree carries a name and a status, which is all
+    /// drawing needs; whether we may remove a checkout is not a drawing
+    /// question, and the answer is only here.
+    pub fn worktree(&self, id: EntityId) -> Option<&Worktree> {
+        match self.entities.get(&id) {
+            Some(Entity::Worktree(w)) => Some(w),
+            _ => None,
+        }
     }
 
     /// The tree to show. `offline` shows every session as disconnected: the
@@ -118,6 +128,7 @@ mod tests {
             project: EntityId(project),
             name: name.into(),
             path: String::new(),
+            ours: true,
         })
     }
 

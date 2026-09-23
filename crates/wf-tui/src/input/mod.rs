@@ -192,6 +192,10 @@ pub enum Action {
     Help,
     /// The fuzzy finder over every session, and the harness's named actions.
     Jump,
+    /// Start an agent: a branch, a first instruction, a row of its own.
+    NewTask,
+    /// Say something to the selected session without taking its pane.
+    Prompt,
     /// Put the cursor on this node, unfolding whatever hides it.
     ///
     /// Not bindable — no chord produces it, so it never reaches the help
@@ -220,6 +224,8 @@ impl Action {
             Action::Quit => "quit",
             Action::Help => "keys",
             Action::Jump => "jump to",
+            Action::NewTask => "new task",
+            Action::Prompt => "say something",
             Action::Select(_) => "jump to",
         }
     }

@@ -268,7 +268,9 @@ impl Daemon {
                 args: Vec::new(),
             }
         };
-        daemon.start_session(project, &shell, &cwd).expect("spawn");
+        daemon
+            .start_session(project, &shell.name(), &shell.spawn(&cwd))
+            .expect("spawn");
         let (stop, stopped) = oneshot::channel::<()>();
         let done = tokio::spawn(wf_daemon::run(listener, daemon, async {
             let _ = stopped.await;

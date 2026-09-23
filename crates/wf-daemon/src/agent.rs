@@ -1,0 +1,400 @@
+//! Supervised sessions: starting one, hearing from it, talking to it, and
+//! putting its worktree away.
+//!
+//! The daemon owns the sessions, so this is where Layer 4 is *used* rather than
+//! where it lives — everything with an opinion about Claude Code is in
+//! `wf-agent`, and the word "claude" appears in this crate exactly nowhere.
+//!
+//! The one shape worth knowing: **an agent's id is its row's id**. The hook URL
+//! it is launched with carries that number, so a report coming back needs no
+//! correlation, no session-id discovery, and no guessing which session a
+//! payload belongs to. That is what minting the session id ourselves buys.
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use wf_agent::harness::{Harness, Plan, BYPASS, CLAUDE_CODE};
+use wf_agent::hooks::{HookEvent, Settings};
+use wf_agent::status::Machine;
+use wf_agent::{rand, worktree};
+use wf_core::proto::{Entity, EntityId, Worktree as WorktreeRow};
+
+use crate::daemon::Daemon;
+use crate::session::Spawn;
+
+/// How long after a prompt the Enter goes in.
+///
+/// Separate from the paste on purpose (L4 D7): every agent TUI gets confused by
+/// a paste that ends in a carriage return, because it reads it as submit
+/// halfway through. The gap is what makes them two events.
+pub const ENTER_DELAY: Duration = Duration::from_millis(150);
+
+/// How long a name taken from a prompt may be.
+const NAME_WORDS: usize = 6;
+const NAME_CHARS: usize = 40;
+
+/// What the daemon keeps about a supervised session.
+pub struct Agent {
+    /// What it is doing, as far as anyone can tell.
+    pub machine: Machine,
+    /// The settings file it was launched with, ours to delete.
+    pub settings: Option<PathBuf>,
+    /// The session id we minted for it — what a resume would use.
+    pub uuid: String,
+}
+
+impl Daemon {
+    /// Start an agent under `parent`, cutting a worktree for `branch` first if
+    /// there is one.
+    ///
+    /// Blocking, deliberately: cutting a worktree fetches, and callers run this
+    /// where blocking is allowed rather than pretending it is quick.
+    pub fn start_agent(
+        self: &Arc<Self>,
+        parent: EntityId,
+        branch: Option<String>,
+        prompt: String,
+    ) -> io::Result<EntityId> {
+        self.start_agent_with(&CLAUDE_CODE, parent, branch, prompt)
+    }
+
+    /// The same, with the harness named rather than assumed.
+    ///
+    /// There is one harness and there will be one (Josh answered "Claude Code
+    /// only"), so this exists for two narrower reasons: a test can supervise
+    /// something harmless that is certainly installed, and a second harness, if
+    /// one is ever earned, is a value here rather than an edit everywhere.
+    pub fn start_agent_with(
+        self: &Arc<Self>,
+        harness: &Harness,
+        parent: EntityId,
+        branch: Option<String>,
+        prompt: String,
+    ) -> io::Result<EntityId> {
+        let (project, mut cwd) = self.locate(parent)?;
+        let mut parent = parent;
+
+        if let Some(branch) = branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+            let (_, repo) = self.locate(project)?;
+            let cut = worktree::create(&repo, branch)?;
+            let path = cut.path.display().to_string();
+            parent = self.insert_entity(|id| {
+                Entity::Worktree(WorktreeRow {
+                    id,
+                    project,
+                    name: cut.branch.clone(),
+                    path: path.clone(),
+                    // We cut it, so we may put it away. Recorded here and never
+                    // worked out from the path afterwards.
+                    ours: true,
+                })
+            });
+            cwd = cut.path;
+        }
+
+        let name = name_for(&prompt, branch.as_deref());
+        let uuid = rand::uuid();
+        let hooks = self.hooks.get().cloned();
+        let dir = self.state_dir();
+        let mut settings = None;
+        let mut registered = None;
+
+        let plan_uuid = uuid.clone();
+        let started = self.start_session_with(parent, &name, |id| {
+            // The URL carries this row's id, which is why the row had to exist
+            // before the argv could.
+            let file = match &hooks {
+                Some(server) => {
+                    let token = server.register(id.0);
+                    registered = Some(id.0);
+                    Some(Settings::write(&dir, id.0, &server.url(id.0), &token)?)
+                }
+                None => None,
+            };
+            settings = file.clone();
+            let plan = Plan {
+                session_id: plan_uuid,
+                settings: file,
+                name: name.clone(),
+                prompt: prompt.clone(),
+                // Unattended, on Josh's answer of 2026-09-23. The status
+                // machine handles either, so this is a value, not a fork.
+                permission_mode: Some(BYPASS.to_string()),
+                ..Plan::default()
+            };
+            let launch = harness.launch(&plan)?;
+            Ok(Spawn {
+                program: launch.program,
+                args: launch.args,
+                cwd: cwd.clone(),
+                env: Vec::new(),
+            })
+        });
+
+        let id = match started {
+            Ok(id) => id,
+            Err(e) => {
+                // The row is already gone; what was set up for it goes too.
+                if let (Some(server), Some(agent)) = (&hooks, registered) {
+                    server.forget(agent);
+                }
+                if let Some(file) = settings {
+                    let _ = std::fs::remove_file(file);
+                }
+                return Err(e);
+            }
+        };
+        self.agents.lock().expect("agents lock").insert(
+            id,
+            Agent {
+                machine: Machine::new(),
+                settings,
+                uuid,
+            },
+        );
+        Ok(id)
+    }
+
+    /// A report from an agent.
+    pub fn on_hook(&self, id: EntityId, event: HookEvent) {
+        let now = Instant::now();
+        let next = {
+            let mut agents = self.agents.lock().expect("agents lock");
+            let Some(agent) = agents.get_mut(&id) else {
+                return;
+            };
+            agent
+                .machine
+                .on(&event, now)
+                .then(|| agent.machine.status())
+        };
+        if let Some(status) = next {
+            self.set_status(id, status);
+        }
+    }
+
+    /// The child said whether it is busy. Only a supervised session cares.
+    pub(crate) fn progress(&self, id: EntityId, busy: bool) {
+        let now = Instant::now();
+        let next = {
+            let mut agents = self.agents.lock().expect("agents lock");
+            let Some(agent) = agents.get_mut(&id) else {
+                return;
+            };
+            agent
+                .machine
+                .progress(busy, now)
+                .then(|| agent.machine.status())
+        };
+        if let Some(status) = next {
+            self.set_status(id, status);
+        }
+    }
+
+    /// Someone is looking at this session, so "finished" stops being news.
+    pub fn seen(&self, id: EntityId) {
+        let next = {
+            let mut agents = self.agents.lock().expect("agents lock");
+            let Some(agent) = agents.get_mut(&id) else {
+                return;
+            };
+            agent.machine.seen().then(|| agent.machine.status())
+        };
+        if let Some(status) = next {
+            self.set_status(id, status);
+        }
+    }
+
+    /// Let go of any `Stop` that has been held long enough that the subagents
+    /// it waits on are plainly not coming back. Called on a timer.
+    pub fn tick(&self) {
+        let now = Instant::now();
+        let changed: Vec<(EntityId, &'static str)> = {
+            let mut agents = self.agents.lock().expect("agents lock");
+            agents
+                .iter_mut()
+                .filter_map(|(id, agent)| {
+                    agent
+                        .machine
+                        .tick(now)
+                        .then(|| (*id, agent.machine.status()))
+                })
+                .collect()
+        };
+        for (id, status) in changed {
+            self.set_status(id, status);
+        }
+    }
+
+    /// Say something to a live session without attaching to it.
+    ///
+    /// Needs a runtime: the Enter goes in after the paste, on a timer.
+    pub fn prompt(&self, id: EntityId, text: &str) {
+        let Some(session) = self.session(id) else {
+            return;
+        };
+        let text = sanitize(text);
+        if text.is_empty() {
+            return;
+        }
+        session.paste(&text);
+        tokio::spawn(async move {
+            tokio::time::sleep(ENTER_DELAY).await;
+            session.write(b"\r");
+        });
+    }
+
+    /// Put a worktree away: end what is running in it, then remove it.
+    ///
+    /// Refused for a checkout we did not cut. That asymmetry is the whole
+    /// reason ownership is recorded on the row: a project's own working
+    /// directory is where the user works, and nothing here may touch it.
+    pub fn reclaim(self: &Arc<Self>, id: EntityId) -> io::Result<()> {
+        let (project, path, ours) = self
+            .with_world(|entities| {
+                entities.iter().find_map(|e| match e {
+                    Entity::Worktree(w) if w.id == id => {
+                        Some((w.project, PathBuf::from(&w.path), w.ours))
+                    }
+                    _ => None,
+                })
+            })
+            .ok_or_else(|| io::Error::other("no such worktree"))?;
+        if !ours {
+            return Err(io::Error::other(
+                "that checkout was not made here, so it is not ours to remove",
+            ));
+        }
+
+        // First, because on Windows a live process's working directory cannot
+        // be removed at all — not by git, and not by anything else.
+        let running: Vec<EntityId> = self.with_world(|entities| {
+            entities
+                .iter()
+                .filter_map(|e| match e {
+                    Entity::Session(s) if s.parent == id => Some(s.id),
+                    _ => None,
+                })
+                .collect()
+        });
+        for session in running {
+            self.end_session(session);
+        }
+
+        let (_, repo) = self.locate(project)?;
+        worktree::remove(&repo, &path)?;
+        self.remove_entity(id);
+        Ok(())
+    }
+
+    /// Stop listening for an agent, and take its settings file with it.
+    pub(crate) fn forget_agent(&self, id: EntityId) {
+        let agent = self.agents.lock().expect("agents lock").remove(&id);
+        if let Some(server) = self.hooks.get() {
+            server.forget(id.0);
+        }
+        if let Some(path) = agent.and_then(|a| a.settings) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// The project an entity belongs to, and the directory it stands for.
+    fn locate(&self, id: EntityId) -> io::Result<(EntityId, PathBuf)> {
+        self.with_world(|entities| {
+            entities.iter().find_map(|e| match e {
+                Entity::Project(p) if p.id == id => Some((p.id, PathBuf::from(&p.path))),
+                Entity::Worktree(w) if w.id == id => Some((w.project, PathBuf::from(&w.path))),
+                _ => None,
+            })
+        })
+        .ok_or_else(|| io::Error::other("nothing to start an agent in"))
+    }
+}
+
+/// What to call a session.
+///
+/// The first few words of what it was asked to do, which is what a person
+/// actually recognises a row by. Nebula spends an injected system prompt and a
+/// round trip per turn on this; six words are free and are right about as
+/// often. **Only ever the first prompt**: a subagent finishing comes back as a
+/// prompt too, and a row called `<task-notification>` helps nobody.
+pub fn name_for(prompt: &str, branch: Option<&str>) -> String {
+    let words: Vec<&str> = prompt.split_whitespace().take(NAME_WORDS).collect();
+    let from_prompt = words.join(" ");
+    let name = if from_prompt.trim().is_empty() {
+        branch.unwrap_or("agent").trim().to_string()
+    } else {
+        from_prompt
+    };
+    let short: String = name.chars().take(NAME_CHARS).collect();
+    if short.is_empty() {
+        "agent".to_string()
+    } else {
+        short
+    }
+}
+
+/// A prompt, made safe to paste into a terminal.
+///
+/// Escapes and control bytes are stripped: pasted text must arrive as text, and
+/// an escape sequence in it would reach the CLI as keystrokes — which is a way
+/// to make an agent do something nobody typed. Newlines and tabs stay, because
+/// a multi-line prompt is an ordinary thing to send.
+pub fn sanitize(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_is_named_after_what_it_was_asked_to_do() {
+        assert_eq!(
+            name_for("fix the flaky test in the tree module please", None),
+            "fix the flaky test in the"
+        );
+    }
+
+    #[test]
+    fn a_nameless_prompt_falls_back_to_the_branch() {
+        assert_eq!(name_for("   ", Some("feat/x")), "feat/x");
+        assert_eq!(name_for("", None), "agent");
+    }
+
+    #[test]
+    fn a_name_is_never_a_paragraph() {
+        let name = name_for(&"word ".repeat(50), None);
+        assert!(name.chars().count() <= NAME_CHARS, "{name}");
+    }
+
+    #[test]
+    fn an_escape_in_a_prompt_never_reaches_the_child() {
+        let sneaky = "do the thing\u{1b}[200~\u{1b}]0;title\u{7}";
+        let clean = sanitize(sneaky);
+        assert!(!clean.contains('\u{1b}'), "{clean:?}");
+        assert!(!clean.contains('\u{7}'), "{clean:?}");
+        assert!(clean.starts_with("do the thing"));
+    }
+
+    #[test]
+    fn a_multi_line_prompt_stays_multi_line() {
+        assert_eq!(
+            sanitize("first\r\nsecond\n\tthird"),
+            "first\nsecond\n\tthird"
+        );
+    }
+
+    #[test]
+    fn nothing_worth_sending_is_nothing() {
+        assert!(sanitize("  \r\n ").is_empty());
+        assert!(sanitize("\u{1b}\u{1b}").is_empty());
+    }
+}

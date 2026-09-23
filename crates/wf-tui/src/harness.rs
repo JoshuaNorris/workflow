@@ -11,6 +11,10 @@
 //! name. Binding one to a key would need an `Action` that carries an id, and
 //! nothing wants that yet.
 //!
+//! The ids here are the ones the wire carries (`wf_core::status`), because two
+//! crates have to agree on the spelling; the rank, label, colour and glyph are
+//! this side's, because they are what drawing needs.
+//!
 //! **There is one implementation and there will be one implementation**, because
 //! Josh answered "Claude Code only" for v1 (overview Q, L4 Q1). The seam is here
 //! anyway, and that is a deliberate call rather than an oversight: Layer 4's
@@ -149,10 +153,16 @@ const FALLBACK: StatusKind = StatusKind {
     },
 };
 
+/// The one named action there is: ending a task and putting its checkout away.
+/// Offered in the jump list rather than bound to a key, because it is the only
+/// thing in the app that cannot be undone.
+pub const RECLAIM: &str = "reclaim";
+
 pub const NEEDS_FEEDBACK: StatusId = "needs_feedback";
 pub const RUNNING: StatusId = "running";
 pub const FINISHED_UNREAD: StatusId = "finished_unread";
 pub const FINISHED: StatusId = "finished";
+pub const FAILED: StatusId = "failed";
 pub const TERMINATED: StatusId = "terminated";
 pub const DISCONNECTED: StatusId = "disconnected";
 pub const FRESH: StatusId = "fresh";
@@ -165,6 +175,19 @@ pub struct ClaudeCode;
 /// looked at yet outranks one that has been read. The point of a done dot is
 /// that it wants a human.
 const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
+    StatusKind {
+        // Above "needs you": a session that has been rate-limited or has run
+        // out of credit is not waiting for an answer, it is stopped, and that
+        // is worse news than a question.
+        id: FAILED,
+        label: "broken",
+        rank: 6,
+        role: Role::Err,
+        glyph: Glyph {
+            unicode: '×',
+            ascii: '!',
+        },
+    },
     StatusKind {
         id: NEEDS_FEEDBACK,
         label: "needs you",
@@ -237,9 +260,18 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
     },
 ];
 
+const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[HarnessAction {
+    id: RECLAIM,
+    label: "put this worktree away",
+}];
+
 impl Harness for ClaudeCode {
     fn statuses(&self) -> &[StatusKind] {
         CLAUDE_CODE_STATUSES
+    }
+
+    fn actions(&self) -> &[HarnessAction] {
+        CLAUDE_CODE_ACTIONS
     }
 }
 

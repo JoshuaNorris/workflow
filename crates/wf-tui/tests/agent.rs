@@ -1,0 +1,278 @@
+//! Starting a task, saying something to one, and putting one away — driven
+//! through the app, as a person would.
+//!
+//! The model here is built from a daemon snapshot rather than from the sample
+//! tree, because two of these decisions are not about the tree at all: whether
+//! a worktree is ours to remove is on the entity, and a request needs the id
+//! the daemon knows a row by.
+
+mod harness;
+
+use harness::App;
+
+use wf_core::proto::{Entity, EntityId, Event, Project, Request, Session, Worktree};
+use wf_tui::model::tree::Tree;
+use wf_tui::theme::{Caps, Theme};
+use wf_tui::{Effect, Key, Model, Msg};
+
+const PROJECT: EntityId = EntityId(1);
+const OURS: EntityId = EntityId(2);
+const THEIRS: EntityId = EntityId(3);
+const IN_A_WORKTREE: EntityId = EntityId(4);
+const IN_THE_PROJECT: EntityId = EntityId(5);
+
+/// A project with two worktrees under it — one we cut, one the user did — and a
+/// session in each shape the tree can take.
+fn world() -> Vec<Entity> {
+    vec![
+        Entity::Project(Project {
+            id: PROJECT,
+            name: "workflow".into(),
+            path: "C:/code/workflow".into(),
+        }),
+        Entity::Worktree(Worktree {
+            id: OURS,
+            project: PROJECT,
+            name: "feat/x".into(),
+            path: "C:/code/workflow-worktrees/feat-x".into(),
+            ours: true,
+        }),
+        Entity::Worktree(Worktree {
+            id: THEIRS,
+            project: PROJECT,
+            name: "hand-cut".into(),
+            path: "C:/code/elsewhere".into(),
+            ours: false,
+        }),
+        Entity::Session(Session {
+            id: IN_A_WORKTREE,
+            parent: OURS,
+            name: "fix the tree".into(),
+            status: "running".into(),
+        }),
+        Entity::Session(Session {
+            id: IN_THE_PROJECT,
+            parent: PROJECT,
+            name: "read the plan".into(),
+            status: "fresh".into(),
+        }),
+    ]
+}
+
+fn app() -> App {
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 90, 24);
+    app.send(Msg::Daemon(Event::Snapshot { entities: world() }));
+    app.draw();
+    app
+}
+
+/// Put the cursor on the row with this label.
+fn go_to(app: &mut App, label: &str) {
+    for _ in 0..20 {
+        if app.selected_label().contains(label) {
+            return;
+        }
+        app.feed(&[Key::Down]);
+    }
+    panic!("never reached {label:?}:\n{}", app.dump());
+}
+
+/// Type into whatever overlay is up.
+fn type_in(app: &mut App, text: &str) {
+    let keys: Vec<Key> = text.chars().map(Key::Char).collect();
+    app.feed(&keys);
+}
+
+/// The requests the app asked the daemon for.
+fn requests(app: &App) -> Vec<Request> {
+    app.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(req) => Some(req.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_task_cuts_a_branch_and_says_what_to_do() {
+    let mut app = app();
+    go_to(&mut app, "workflow");
+    app.feed(&[Key::Char('n')]);
+    assert!(app.overlay_shows("branch"), "{}", app.dump());
+
+    type_in(&mut app, "feat/y");
+    app.feed(&[Key::Tab]);
+    type_in(&mut app, "fix the flaky test");
+    app.feed(&[Key::Enter]);
+
+    assert!(
+        requests(&app).contains(&Request::Start {
+            parent: PROJECT,
+            branch: Some("feat/y".into()),
+            prompt: "fix the flaky test".into(),
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn leaving_the_branch_blank_works_in_the_project_itself() {
+    // Worktrees are first-class but optional, and this is where that is true
+    // for the person rather than in the daemon: one blank field.
+    let mut app = app();
+    go_to(&mut app, "workflow");
+    app.feed(&[Key::Char('n'), Key::Tab]);
+    type_in(&mut app, "read the plan");
+    app.feed(&[Key::Enter]);
+
+    assert!(
+        requests(&app).contains(&Request::Start {
+            parent: PROJECT,
+            branch: None,
+            prompt: "read the plan".into(),
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn a_new_task_on_a_session_starts_a_sibling_rather_than_refusing() {
+    let mut app = app();
+    go_to(&mut app, "fix the tree");
+    app.feed(&[Key::Char('n'), Key::Tab]);
+    type_in(&mut app, "and another");
+    app.feed(&[Key::Enter]);
+
+    let asked = requests(&app);
+    assert!(
+        asked.iter().any(|r| matches!(
+            r,
+            Request::Start { parent, .. } if *parent == OURS
+        )),
+        "started in the session's own worktree: {asked:?}"
+    );
+}
+
+#[test]
+fn a_prompt_reaches_the_selected_session_without_the_pane() {
+    let mut app = app();
+    go_to(&mut app, "fix the tree");
+    app.feed(&[Key::Char('p')]);
+    type_in(&mut app, "try it again");
+    app.feed(&[Key::Enter]);
+
+    assert!(
+        requests(&app).contains(&Request::Prompt {
+            session: IN_A_WORKTREE,
+            text: "try it again".into(),
+        }),
+        "{:?}",
+        requests(&app)
+    );
+    assert!(!app.model.pane_locked, "and the pane was never taken");
+}
+
+#[test]
+fn an_empty_prompt_wakes_nobody() {
+    let mut app = app();
+    go_to(&mut app, "fix the tree");
+    app.feed(&[Key::Char('p'), Key::Enter]);
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+}
+
+#[test]
+fn asking_a_project_to_say_something_explains_itself() {
+    let mut app = app();
+    go_to(&mut app, "workflow");
+    app.feed(&[Key::Char('p')]);
+    assert!(app.overlay_shows("Select a session"), "{}", app.dump());
+    assert!(requests(&app).is_empty());
+}
+
+#[test]
+fn putting_a_worktree_away_asks_first_and_takes_a_letter() {
+    let mut app = app();
+    go_to(&mut app, "feat/x");
+    wf_tui::update::harness(&mut app.model, wf_tui::harness::RECLAIM);
+    app.draw();
+    assert!(app.overlay_shows("Put feat/x away?"), "{}", app.dump());
+
+    // Enter is not yes: the one thing that cannot be undone needs a letter.
+    app.feed(&[Key::Enter]);
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+
+    wf_tui::update::harness(&mut app.model, wf_tui::harness::RECLAIM);
+    app.draw();
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Reclaim { worktree: OURS }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn a_checkout_we_did_not_cut_is_never_ours_to_remove() {
+    // The cleanup asymmetry, at the only place a person meets it.
+    let mut app = app();
+    go_to(&mut app, "hand-cut");
+    wf_tui::update::harness(&mut app.model, wf_tui::harness::RECLAIM);
+    app.draw();
+    assert!(app.overlay_shows("not made here"), "{}", app.dump());
+
+    app.feed(&[Key::Char('y')]);
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+}
+
+#[test]
+fn the_session_this_client_started_is_the_one_it_ends_up_on() {
+    let mut app = app();
+    go_to(&mut app, "workflow");
+
+    // The daemon says what it made; the row itself arrives separately, and may
+    // be either side of it.
+    app.send(Msg::Daemon(Event::Started {
+        session: EntityId(9),
+    }));
+    app.send(Msg::Daemon(Event::Upserted(Entity::Session(Session {
+        id: EntityId(9),
+        parent: OURS,
+        name: "the new one".into(),
+        status: "fresh".into(),
+    }))));
+    app.draw();
+    assert_eq!(app.selected_label(), "the new one", "{}", app.dump());
+}
+
+#[test]
+fn a_form_takes_a_pasted_prompt_as_one_line() {
+    let mut app = app();
+    go_to(&mut app, "fix the tree");
+    app.feed(&[Key::Char('p')]);
+    app.send(Msg::Paste("two lines\nof prompt".into()));
+    app.feed(&[Key::Enter]);
+
+    assert!(
+        requests(&app).contains(&Request::Prompt {
+            session: IN_A_WORKTREE,
+            text: "two lines of prompt".into(),
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn escape_closes_a_form_and_sends_nothing() {
+    let mut app = app();
+    go_to(&mut app, "fix the tree");
+    app.feed(&[Key::Char('p')]);
+    type_in(&mut app, "never mind");
+    app.feed(&[Key::Esc]);
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+    assert!(!app.quit_requested(), "and Esc did not leave the app");
+}

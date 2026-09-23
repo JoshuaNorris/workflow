@@ -9,7 +9,7 @@ use crate::input::Action;
 use crate::model::Model;
 use crate::msg::Effect;
 
-use super::{overlay, pane};
+use super::{agent, overlay, pane};
 
 pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
     match action {
@@ -37,6 +37,8 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         }
         Action::Help => overlay::help(m),
         Action::Jump => overlay::jump(m),
+        Action::NewTask => agent::new_task(m),
+        Action::Prompt => agent::prompt(m),
         Action::Select(key) => overlay::select(m, key),
     }
     // Selection moves are what push the viewport around, so follow it here as

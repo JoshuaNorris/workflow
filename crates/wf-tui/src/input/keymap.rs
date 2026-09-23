@@ -49,6 +49,12 @@ const DEFAULT: &[Binding] = &[
     // uses, and neither can be hit by mistyping a name.
     bind(KeyChord::char('?'), Action::Help),
     bind(KeyChord::char('/'), Action::Jump),
+    // The two letters M4 adds. Both earn their place by the rule below: no
+    // arrow starts a task or says something to one, and neither is reachable
+    // by mistyping a name, because the tree is not a text field — typing a name
+    // happens behind `/`.
+    bind(KeyChord::char('n'), Action::NewTask),
+    bind(KeyChord::char('p'), Action::Prompt),
     // Esc is the only way out. `q` is a letter like any other, and letters are
     // reserved (Q5) — a fold-all key that quits by mistype is worse than one
     // more Esc.

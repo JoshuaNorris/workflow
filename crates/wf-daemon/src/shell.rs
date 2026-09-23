@@ -5,6 +5,10 @@
 //! PowerShell if not; `$SHELL` on unix. Layer 4's harness replaces this with
 //! Claude Code.
 
+use std::path::Path;
+
+use crate::session::Spawn;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shell {
     pub program: String,
@@ -20,6 +24,16 @@ impl Shell {
         Shell {
             program,
             args: Vec::new(),
+        }
+    }
+
+    /// What to run, for a session in `cwd`.
+    pub fn spawn(&self, cwd: &Path) -> Spawn {
+        Spawn {
+            program: self.program.clone().into(),
+            args: self.args.clone(),
+            cwd: cwd.to_path_buf(),
+            env: Vec::new(),
         }
     }
 

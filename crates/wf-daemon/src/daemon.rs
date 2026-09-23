@@ -7,25 +7,36 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use tokio::sync::broadcast;
 
+use wf_agent::hooks::HookServer;
 use wf_core::proto::{Entity, EntityId, Event, Project, Session as SessionRow};
+use wf_core::status;
 
-use crate::session::Session;
-use crate::shell::Shell;
+use crate::agent::Agent;
+use crate::session::{Session, SessionEvent, Spawn};
+
+/// Where per-session files go unless a daemon is told otherwise.
+fn default_state_dir() -> PathBuf {
+    std::env::var_os("WORKFLOW_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("workflow-agents")
+}
 
 /// How many changes a slow client may fall behind before it is sent a fresh
 /// snapshot instead. Changes are rare — a session starting or ending — so this
 /// is never reached by anything but a client that has stopped reading.
 const BACKLOG: usize = 256;
 
-/// Where a status id comes from is Layer 4's table; these two are the only
-/// facts the daemon itself knows about a plain shell.
-pub const ALIVE: &str = "fresh";
-pub const EXITED: &str = "terminated";
+/// What a session is worth saying about it before Layer 4 has heard anything.
+/// The spellings are shared (`wf_core::status`); what they *mean* is the
+/// harness's table, and the daemon still never looks inside one.
+pub const ALIVE: &str = status::FRESH;
+pub const EXITED: &str = status::TERMINATED;
 
 /// What a session is opened at before any client has said how big its pane
 /// is. The first attach resizes it.
@@ -35,6 +46,16 @@ pub struct Daemon {
     world: Mutex<World>,
     sessions: Mutex<HashMap<EntityId, Arc<Session>>>,
     deltas: broadcast::Sender<Event>,
+    /// The supervised sessions, by the same id their row has — which is also
+    /// the id in their hook URL, so nothing has to be correlated.
+    pub(crate) agents: Mutex<HashMap<EntityId, Agent>>,
+    /// Set once, by whoever bound the port. Without it an agent still launches;
+    /// it just has no way to say what it is doing.
+    pub(crate) hooks: OnceLock<Arc<HookServer>>,
+    /// Where per-session files go. A field rather than a constant so that two
+    /// daemons in one process — which is what the tests are — cannot write over
+    /// each other's.
+    state: Mutex<PathBuf>,
 }
 
 #[derive(Default)]
@@ -49,7 +70,27 @@ impl Daemon {
             world: Mutex::new(World::default()),
             sessions: Mutex::new(HashMap::new()),
             deltas: broadcast::Sender::new(BACKLOG),
+            agents: Mutex::new(HashMap::new()),
+            hooks: OnceLock::new(),
+            state: Mutex::new(default_state_dir()),
         })
+    }
+
+    /// Where per-session files live — the settings file each agent is launched
+    /// with, and nothing a person is meant to read. Ours alone, and never a
+    /// directory Claude Code owns.
+    pub fn state_dir(&self) -> PathBuf {
+        self.state.lock().expect("state dir").clone()
+    }
+
+    /// Put them somewhere else. For a second daemon in the same process.
+    pub fn with_state_dir(&self, dir: PathBuf) {
+        *self.state.lock().expect("state dir") = dir;
+    }
+
+    /// Serve hook callbacks on this listener. Called once, at startup.
+    pub fn with_hooks(&self, server: Arc<HookServer>) {
+        let _ = self.hooks.set(server);
     }
 
     /// A project for a directory, named after its last component.
@@ -67,14 +108,28 @@ impl Daemon {
         })
     }
 
-    /// Start `shell` in `cwd` as a session under `parent`.
+    /// Start `what` as a session called `name` under `parent`.
     pub fn start_session(
         self: &Arc<Self>,
         parent: EntityId,
-        shell: &Shell,
-        cwd: &Path,
+        name: &str,
+        what: &Spawn,
     ) -> io::Result<EntityId> {
-        let name = shell.name();
+        self.start_session_with(parent, name, |_| Ok(what.clone()))
+    }
+
+    /// The same, for a session that cannot be spelled until it has an id.
+    ///
+    /// An agent is exactly that: its hook URL carries its own row's id, so the
+    /// row has to exist before the argv does. The row is taken away again if
+    /// `make` fails, so a launch that never happened leaves nothing behind.
+    pub fn start_session_with(
+        self: &Arc<Self>,
+        parent: EntityId,
+        name: &str,
+        make: impl FnOnce(EntityId) -> io::Result<Spawn>,
+    ) -> io::Result<EntityId> {
+        let name = name.to_string();
         let id = self.insert(|id| {
             Entity::Session(SessionRow {
                 id,
@@ -83,10 +138,21 @@ impl Daemon {
                 status: ALIVE.to_string(),
             })
         });
+        let what = match make(id) {
+            Ok(what) => what,
+            Err(e) => {
+                self.remove(id);
+                return Err(e);
+            }
+        };
         let daemon: Weak<Daemon> = Arc::downgrade(self);
-        let spawned = Session::spawn(id, shell, cwd, OPENING_SIZE, move |code| {
-            if let Some(daemon) = daemon.upgrade() {
-                daemon.exited(id, code);
+        let spawned = Session::spawn(id, &what, OPENING_SIZE, move |event| {
+            let Some(daemon) = daemon.upgrade() else {
+                return;
+            };
+            match event {
+                SessionEvent::Exited(code) => daemon.exited(id, code),
+                SessionEvent::Progress(busy) => daemon.progress(id, busy),
             }
         });
         match spawned {
@@ -123,16 +189,55 @@ impl Daemon {
         self.sessions.lock().expect("sessions lock").clear();
     }
 
-    fn exited(&self, id: EntityId, code: Option<i32>) {
+    /// End one session, and stop listening for anything it might still say.
+    pub(crate) fn end_session(&self, id: EntityId) {
+        self.sessions.lock().expect("sessions lock").remove(&id);
+        self.forget_agent(id);
+        self.remove(id);
+    }
+
+    /// Everything the world holds, for whoever needs to look something up.
+    pub(crate) fn with_world<T>(&self, look: impl FnOnce(&[Entity]) -> T) -> T {
+        let world = self.world.lock().expect("world lock");
+        look(&world.entities)
+    }
+
+    /// Say a session is in a new state. Broadcast only when it really changed,
+    /// so a client is woken by news rather than by repetition.
+    pub(crate) fn set_status(&self, id: EntityId, status: &str) {
         let mut world = self.world.lock().expect("world lock");
         let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
             return;
         };
-        row.status = EXITED.to_string();
+        if row.status == status {
+            return;
+        }
+        row.status = status.to_string();
         let row = Entity::Session(row.clone());
-        // No subscribers is not an error: nobody is watching.
         let _ = self.deltas.send(Event::Upserted(row));
+    }
+
+    fn exited(&self, id: EntityId, code: Option<i32>) {
+        // The row stays — its last screen is worth reading — but nothing is
+        // listening for this one any more, and the file it was launched with is
+        // of no further use to anybody.
+        self.forget_agent(id);
+        self.set_status(id, EXITED);
         let _ = self.deltas.send(Event::Exited { session: id, code });
+    }
+
+    pub(crate) fn insert_entity(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
+        self.insert(make)
+    }
+
+    /// A worktree row for one that already exists on disk. Adoption, and the
+    /// only way a row is made that we are not allowed to remove later.
+    pub fn insert_worktree(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
+        self.insert(make)
+    }
+
+    pub(crate) fn remove_entity(&self, id: EntityId) {
+        self.remove(id);
     }
 
     fn insert(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {

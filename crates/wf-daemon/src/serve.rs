@@ -6,6 +6,7 @@
 //! tree changes never interleave mid-frame (nebula's `server.rs` shape) — and
 //! this loop in between. A fourth, per attach, sends the screen as it changes.
 
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -150,6 +151,8 @@ impl Connection {
                     let message = format!("no session {}", session.0);
                     return self.out.send(Event::Error { message }).await.is_ok();
                 };
+                // Looking at it is what makes "finished" stop being news.
+                self.daemon.seen(session);
                 found.resize(cols, rows);
                 let task = tokio::spawn(send_screen(found, self.out.clone()));
                 self.attached = Some((session, task));
@@ -192,6 +195,44 @@ impl Connection {
                 };
                 self.out.send(reply).await.is_ok()
             }
+            // Cutting a worktree fetches, and launching resolves a program on
+            // PATH; neither belongs on the thread that answers everyone else.
+            // The answer comes back on the same connection when it is done.
+            Request::Start {
+                parent,
+                branch,
+                prompt,
+            } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let started = tokio::task::spawn_blocking(move || {
+                        daemon.start_agent(parent, branch, prompt)
+                    })
+                    .await;
+                    let _ = out
+                        .send(answer(started, |session| Event::Started { session }))
+                        .await;
+                });
+                true
+            }
+            Request::Prompt { session, text } => {
+                self.daemon.prompt(session, &text);
+                true
+            }
+            Request::Reclaim { worktree } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let done = tokio::task::spawn_blocking(move || daemon.reclaim(worktree)).await;
+                    // Nothing to say when it worked: the rows going away is the
+                    // whole of the news, and every client hears that.
+                    if let Err(message) = trouble(done) {
+                        let _ = out.send(Event::Error { message }).await;
+                    }
+                });
+                true
+            }
         }
     }
 
@@ -209,6 +250,29 @@ impl Connection {
                 self.attached = None;
             }
         }
+    }
+}
+
+/// What to send back for a job that ran somewhere else: what it made, or why
+/// it did not.
+fn answer<T>(
+    outcome: Result<io::Result<T>, tokio::task::JoinError>,
+    made: impl FnOnce(T) -> Event,
+) -> Event {
+    match trouble(outcome) {
+        Ok(value) => made(value),
+        Err(message) => Event::Error { message },
+    }
+}
+
+/// The same, for a job with nothing to hand back. A panic is reported as an
+/// error rather than swallowed: the client asked for something and is owed an
+/// answer either way.
+fn trouble<T>(outcome: Result<io::Result<T>, tokio::task::JoinError>) -> Result<T, String> {
+    match outcome {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("that did not finish".to_string()),
     }
 }
 

@@ -15,6 +15,9 @@
 //!   The emulator writes those answers as events, collected here for whoever
 //!   owns the PTY to write back — next to the PTY, whether or not anyone is
 //!   watching. That is the reason the emulator moved to the daemon.
+//! * **Say when the child is busy.** `OSC 9;4` is the only signal that survives
+//!   a person cancelling a turn, and the emulator drops it, so [`progress`]
+//!   scans it out of the bytes on their way past.
 //! * **Never move its own viewport.** Scrolling is the client's business; rows
 //!   are read directly, the display offset stays at zero.
 //! * **Number every line** (L3 D6). alacritty indexes history from the live
@@ -22,6 +25,8 @@
 //!   does not count what it drops off the far end. So it is given a little more
 //!   room than [`HISTORY`] and trimmed back after every [`CHUNK`] of input:
 //!   what the trim drops is counted, and the count is where numbering starts.
+
+mod progress;
 
 use std::sync::{Arc, Mutex};
 
@@ -32,6 +37,8 @@ use alacritty_terminal::term::cell::{Cell as TermCell, Flags};
 use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{self, NamedColor, Processor};
 use alacritty_terminal::Term;
+
+pub use progress::Progress;
 
 use wf_core::screen::{
     attr, color, Cell, Grid, History, Line, Modes, MouseEncoding, MouseMode, MouseReport,
@@ -49,6 +56,8 @@ const SLACK: usize = CHUNK;
 pub struct Screen {
     term: Term<Replies>,
     parser: Processor,
+    /// Busy or not, scanned out of the same bytes (L4 wants it; L1 owns it).
+    progress: Progress,
     replies: Arc<Mutex<Vec<u8>>>,
     /// Lines dropped off the far end of history, ever: the number of the
     /// oldest line still held.
@@ -70,6 +79,7 @@ impl Screen {
         Screen {
             term,
             parser: Processor::new(),
+            progress: Progress::default(),
             replies,
             dropped: 0,
             held: 0,
@@ -79,10 +89,18 @@ impl Screen {
 
     /// Bytes from the child.
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.progress.feed(bytes);
         for chunk in bytes.chunks(CHUNK) {
             self.parser.advance(&mut self.term, chunk);
             self.count();
         }
+    }
+
+    /// Whether the child has said anything about being busy since this was last
+    /// asked. `Some(false)` is the one that matters: with no hook of any kind
+    /// for a cancelled turn, this is how a stuck dot goes out.
+    pub fn progress(&mut self) -> Option<bool> {
+        self.progress.take()
     }
 
     /// Keep the numbering true after some input: trim history back to

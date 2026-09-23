@@ -30,7 +30,7 @@ fn start(test: &str, shell: Shell) -> (String, oneshot::Sender<()>) {
     let cwd = std::env::current_dir().unwrap();
     let project = daemon.add_project(&cwd);
     daemon
-        .start_session(project, &shell, Path::new(&cwd))
+        .start_session(project, &shell.name(), &shell.spawn(Path::new(&cwd)))
         .expect("spawn");
     let (stop, stopped) = oneshot::channel::<()>();
     tokio::spawn(run(listener, daemon, async {

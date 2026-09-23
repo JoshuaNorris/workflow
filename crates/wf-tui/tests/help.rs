@@ -144,11 +144,11 @@ fn a_short_terminal_scrolls_rather_than_losing_the_bottom() {
     );
 
     app.feed(&[Key::End]);
-    assert!(
-        app.shows("what the dots mean"),
-        "End reaches the end:\n{}",
-        app.dump()
-    );
+    // The last row rather than the heading above it: the help screen grows as
+    // the app does, and the legend is long enough now that reaching the end
+    // scrolls that heading off the top. What "the end" means is the last thing
+    // on the list, which is the idlest status.
+    assert!(app.shows("idle"), "End reaches the end:\n{}", app.dump());
 
     app.feed(&[Key::Home]);
     assert!(app.shows("keys"), "and Home comes back:\n{}", app.dump());

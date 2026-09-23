@@ -74,6 +74,13 @@ pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
                 pane::history(m, epoch, from, lines, fx);
             }
         }
+        // What this client asked for. The row may already be here, or may be
+        // one delta behind; either way the cursor ends up on it.
+        Event::Started { session } => {
+            m.pending_select = Some(session.0);
+            m.rebuild_tree();
+            pane::follow(m, fx);
+        }
         Event::Exited { session, code } => {
             if m.pane.as_ref().is_some_and(|p| p.session == session) {
                 pane::exited(m, code);

@@ -1,0 +1,355 @@
+//! A supervised session, end to end: the daemon launches it, the agent reports
+//! on the URL it was launched with, and a watching client sees the row change
+//! colour.
+//!
+//! The harness here is a plain shell rather than Claude Code — it takes no
+//! flags, it is certainly installed, and it does not cost anything to run. What
+//! is under test is everything *around* the agent: that the settings file says
+//! where to report, that the token in it is the one the listener wants, that a
+//! report moves the status machine, and that the change reaches a client.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+use wf_agent::harness::Harness;
+use wf_agent::hooks::HookServer;
+use wf_core::codec;
+use wf_core::proto::{Entity, EntityId, Event, Request};
+use wf_core::screen::Grid;
+use wf_core::status;
+use wf_core::transport::{self, ClientStream};
+use wf_core::WIRE_FINGERPRINT;
+use wf_daemon::{agents, run, Daemon};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A harness that runs something harmless and takes no flags at all: the
+/// process-level half of what a real one does, which is all this needs.
+fn quiet_shell() -> Harness {
+    Harness {
+        id: "test",
+        label: "a shell",
+        program: if cfg!(windows) { "cmd" } else { "sh" },
+        session_id_flag: None,
+        settings_flag: None,
+        name_flag: None,
+        model_flag: None,
+        effort_flag: None,
+        permission_mode_flag: None,
+        resume_flag: None,
+        positional_prompt: false,
+        extra_args: &[],
+    }
+}
+
+struct Started {
+    name: String,
+    /// This daemon's own, so tests running side by side cannot read each
+    /// other's settings files — and pick up each other's tokens with them.
+    state: std::path::PathBuf,
+    daemon: Arc<Daemon>,
+    session: EntityId,
+    /// Where the agent was told to report, and with what.
+    url: String,
+    token: String,
+    _stop: oneshot::Sender<()>,
+}
+
+/// A daemon with a hook channel, holding one project with one supervised
+/// session in it.
+async fn start(test: &str) -> Started {
+    let name = transport::address(&format!("{test}-{}", std::process::id()));
+    let listener = transport::bind(&name).expect("bind");
+    let daemon: Arc<Daemon> = Daemon::new();
+    let state = std::env::temp_dir().join(format!("workflow-test-{test}-{}", std::process::id()));
+    daemon.with_state_dir(state.clone());
+
+    let (server, hooks, hook_listener) = HookServer::bind().await.expect("a loopback port");
+    daemon.with_hooks(Arc::clone(&server));
+    tokio::spawn(server.run(hook_listener));
+    tokio::spawn(agents(Arc::clone(&daemon), hooks));
+
+    let cwd = std::env::current_dir().expect("a working directory");
+    let project = daemon.add_project(&cwd);
+    let session = daemon
+        .start_agent_with(&quiet_shell(), project, None, "watch this row".into())
+        .expect("an agent");
+
+    let (url, token) = reported_to(&state, session);
+    let (stop, stopped) = oneshot::channel::<()>();
+    tokio::spawn(run(listener, Arc::clone(&daemon), async {
+        let _ = stopped.await;
+    }));
+    Started {
+        name,
+        state,
+        daemon,
+        session,
+        url,
+        token,
+        _stop: stop,
+    }
+}
+
+/// What the agent was told, read back out of the file it was launched with —
+/// which is exactly what Claude Code itself would read.
+fn reported_to(state: &std::path::Path, session: EntityId) -> (String, String) {
+    let path = state.join(format!("hooks-{}.json", session.0));
+    let body = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("the settings file at {}: {e}", path.display()));
+    let settings: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+    let hook = &settings["hooks"]["Stop"][0]["hooks"][0];
+    let url = hook["url"].as_str().expect("a url").to_string();
+    let token = hook["headers"]["Authorization"]
+        .as_str()
+        .expect("an authorization header")
+        .trim_start_matches("Bearer ")
+        .to_string();
+    (url.split('?').next().expect("a path").to_string(), token)
+}
+
+/// Report something, the way the agent would.
+async fn report(at: &Started, event: &str, body: &str) {
+    let url = format!("{}?event={event}", at.url);
+    let rest = url.strip_prefix("http://").expect("an http url");
+    let (authority, path) = rest.split_once('/').expect("a path");
+    let mut stream = TcpStream::connect(authority).await.expect("connect");
+    let request = format!(
+        "POST /{path} HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {}\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        at.token,
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.expect("read");
+    assert!(answer.contains("200"), "the agent was refused: {answer}");
+}
+
+struct Client {
+    stream: ClientStream,
+    grid: Grid,
+}
+
+impl Client {
+    async fn connect(name: &str) -> Client {
+        let mut stream = transport::connect(name).await.expect("connect");
+        codec::write(
+            &mut stream,
+            &Request::Hello {
+                fingerprint: WIRE_FINGERPRINT,
+            },
+        )
+        .await
+        .expect("hello");
+        let mut client = Client {
+            stream,
+            grid: Grid::blank(1, 1),
+        };
+        assert!(matches!(client.next().await, Event::Welcome { .. }));
+        client.send(Request::Subscribe).await;
+        client
+    }
+
+    async fn send(&mut self, req: Request) {
+        codec::write(&mut self.stream, &req)
+            .await
+            .expect("a request");
+    }
+
+    async fn attach(&mut self, session: EntityId) {
+        self.send(Request::Attach {
+            session,
+            cols: 120,
+            rows: 12,
+        })
+        .await;
+    }
+
+    fn text(&self) -> String {
+        self.grid
+            .lines
+            .iter()
+            .map(|l| l.0.iter().map(|c| c.0).collect::<String>())
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            )
+    }
+
+    /// Read until the screen shows `needle` at least `times` times.
+    async fn until_shown(&mut self, needle: &str, times: usize) {
+        timeout(PATIENCE, async {
+            while self.text().matches(needle).count() < times {
+                self.next().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "{needle:?} never shown {times}x:
+{}",
+                self.text()
+            )
+        });
+    }
+
+    async fn next(&mut self) -> Event {
+        let event = timeout(PATIENCE, codec::read::<_, Event>(&mut self.stream))
+            .await
+            .expect("an event in time")
+            .expect("a readable frame")
+            .expect("the daemon is still there");
+        if let Event::Screen(frame) = &event {
+            self.grid.apply(frame);
+        }
+        event
+    }
+
+    /// Wait until the session's row says `status`, and fail saying what it did
+    /// say if it never does.
+    async fn until_status(&mut self, session: EntityId, want: &str) {
+        let mut seen = Vec::new();
+        timeout(PATIENCE, async {
+            loop {
+                let rows = match self.next().await {
+                    Event::Snapshot { entities } => entities,
+                    Event::Upserted(entity) => vec![entity],
+                    _ => continue,
+                };
+                for row in rows {
+                    if let Entity::Session(s) = row {
+                        if s.id == session {
+                            if s.status == want {
+                                return;
+                            }
+                            seen.push(s.status);
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never said {want:?}; it said {seen:?}"));
+    }
+}
+
+#[tokio::test]
+async fn a_row_goes_yellow_while_it_works_and_green_when_it_finishes() {
+    let at = start("agent-status").await;
+    let mut client = Client::connect(&at.name).await;
+
+    report(&at, "UserPromptSubmit", r#"{"prompt":"watch this row"}"#).await;
+    client.until_status(at.session, status::RUNNING).await;
+
+    report(
+        &at,
+        "Stop",
+        r#"{"last_assistant_message":"all done","background_tasks":[]}"#,
+    )
+    .await;
+    client
+        .until_status(at.session, status::FINISHED_UNREAD)
+        .await;
+}
+
+#[tokio::test]
+async fn a_turn_with_subagents_out_does_not_go_green_until_they_are_back() {
+    // The spike's finding, as a test of the whole chain rather than of the
+    // state machine alone: `background_tasks` is empty, and it is the pair of
+    // subagent hooks that decides.
+    let at = start("agent-subagents").await;
+    let mut client = Client::connect(&at.name).await;
+
+    report(&at, "UserPromptSubmit", r#"{"prompt":"spawn some help"}"#).await;
+    report(&at, "SubagentStart", r#"{"agent_id":"a1"}"#).await;
+    report(&at, "SubagentStart", r#"{"agent_id":"a2"}"#).await;
+    report(&at, "Stop", r#"{"background_tasks":[]}"#).await;
+    report(&at, "SubagentStop", r#"{"agent_id":"a1"}"#).await;
+    client.until_status(at.session, status::RUNNING).await;
+
+    report(&at, "SubagentStop", r#"{"agent_id":"a2"}"#).await;
+    client
+        .until_status(at.session, status::FINISHED_UNREAD)
+        .await;
+}
+
+#[tokio::test]
+async fn a_question_turns_the_row_red() {
+    let at = start("agent-asking").await;
+    let mut client = Client::connect(&at.name).await;
+
+    report(&at, "UserPromptSubmit", r#"{"prompt":"ask me something"}"#).await;
+    report(&at, "PermissionRequest", "{}").await;
+    client
+        .until_status(at.session, status::NEEDS_FEEDBACK)
+        .await;
+}
+
+#[tokio::test]
+async fn a_report_without_the_token_changes_nothing() {
+    let at = start("agent-untrusted").await;
+    let mut client = Client::connect(&at.name).await;
+
+    // Another local process, guessing. It can reach the port; that is the
+    // point of the token.
+    let url = format!("{}?event=UserPromptSubmit", at.url);
+    let rest = url.strip_prefix("http://").expect("an http url");
+    let (authority, path) = rest.split_once('/').expect("a path");
+    let mut stream = TcpStream::connect(authority).await.expect("connect");
+    let request = format!(
+        "POST /{path} HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer guess\r\n\
+         Content-Length: 2\r\n\r\n{{}}"
+    );
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.expect("read");
+    assert!(answer.contains("401"), "{answer}");
+
+    // And the row is still what it was. Proved by asking for the one thing a
+    // refused report would have changed it to, and timing out instead.
+    let heard = timeout(
+        Duration::from_millis(500),
+        client.until_status(at.session, status::RUNNING),
+    )
+    .await;
+    assert!(heard.is_err(), "a refused report moved the row anyway");
+}
+
+#[tokio::test]
+async fn a_prompt_lands_in_a_live_session_without_attaching_to_it() {
+    // The point of the feature: say something to an agent from the list, with
+    // the pane belonging to somebody else. The client here only watches.
+    let at = start("agent-prompt").await;
+    let mut client = Client::connect(&at.name).await;
+    client.attach(at.session).await;
+
+    at.daemon.prompt(at.session, "echo prompt-marker");
+    // Once as it arrives, once as the shell prints it. If the bracketed paste
+    // leaked through as text, neither happens and this says so.
+    client.until_shown("prompt-marker", 2).await;
+}
+
+#[tokio::test]
+async fn the_settings_file_goes_when_the_session_does() {
+    // Nothing we write lives in a file Claude Code owns, and nothing we write
+    // outlives the session it was written for.
+    let at = start("agent-cleanup").await;
+    let path = at.state.join(format!("hooks-{}.json", at.session.0));
+    assert!(path.exists(), "{path:?}");
+
+    at.daemon.prompt(at.session, "exit");
+    timeout(PATIENCE, async {
+        while path.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{} is still there", path.display()));
+}

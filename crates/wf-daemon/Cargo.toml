@@ -17,9 +17,13 @@ path = "src/main.rs"
 
 [dependencies]
 portable-pty.workspace = true
+wf-agent.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "signal"] }
 wf-core.workspace = true
 wf-screen.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util", "signal", "test-util"] }
+# Tests read the settings file an agent was launched with, the way the agent
+# itself would.
+serde_json.workspace = true

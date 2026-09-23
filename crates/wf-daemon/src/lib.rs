@@ -7,11 +7,14 @@
 //! sent as they change. What it does not have yet is recorded against M3.5 in
 //! `docs/plan/03-tui.md`: adding projects, worktrees, persistence, auto-start.
 //!
+//! * [`agent`] — supervised sessions: starting one, hearing from it, talking
+//!   to it, and putting its worktree away. Layer 4 used, never defined.
 //! * [`shell`] — which program a session runs.
 //! * [`session`] — one child under a PTY, with its screen beside it.
 //! * [`daemon`] — the world: entities, sessions, and the stream of changes.
 //! * [`serve`] — one client connection.
 
+pub mod agent;
 pub mod daemon;
 pub mod serve;
 pub mod session;
@@ -20,13 +23,40 @@ pub mod shell;
 use std::future::Future;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::task::JoinSet;
 
+use wf_agent::hooks::Hooks;
+use wf_core::proto::EntityId;
 use wf_core::transport::Listener;
 
 pub use daemon::Daemon;
 pub use shell::Shell;
+
+/// How often a held `Stop` is looked at again.
+///
+/// Nothing else needs a timer: every other transition is an event. This one
+/// exists because the thing it waits for — a subagent that never reported back
+/// — is defined by nothing happening.
+pub const TICK: Duration = Duration::from_secs(60);
+
+/// Hear from the agents, and look in on them now and then.
+pub async fn agents(daemon: Arc<Daemon>, mut hooks: Hooks) {
+    let mut tick = tokio::time::interval(TICK);
+    // The first tick is immediate, and there is nothing to look at yet.
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            report = hooks.recv() => match report {
+                Some((agent, event)) => daemon.on_hook(EntityId(agent), event),
+                // The listener has gone; so has anything it would have said.
+                None => return,
+            },
+            _ = tick.tick() => daemon.tick(),
+        }
+    }
+}
 
 /// Accept clients until `stop` resolves, then close every connection and end
 /// every session — what a client sees of a daemon exiting, whether or not the

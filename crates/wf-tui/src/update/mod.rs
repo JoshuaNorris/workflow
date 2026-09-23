@@ -5,12 +5,14 @@
 //! test with a list of keys, and why swapping the loop underneath it changes
 //! nothing here.
 
+mod agent;
 mod daemon;
 mod mouse;
 mod overlay;
 mod pane;
 mod tree;
 
+pub use agent::harness;
 pub use mouse::WHEEL_LINES;
 
 use crate::input::route::{route, settle, Route};

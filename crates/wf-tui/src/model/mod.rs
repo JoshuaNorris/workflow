@@ -54,6 +54,10 @@ pub struct Model {
     /// hatch and the child's exit clear it. One `bool` rather than a type in
     /// `model/pane.rs`, because that is all it is.
     pub pane_locked: bool,
+    /// A session this client asked for and has not seen yet. The daemon says
+    /// what it made as soon as it is made, which may be before the row itself
+    /// has arrived — so the wish is kept and granted when it does.
+    pub pending_select: Option<u64>,
     /// The last chord bound to nothing, for a "that key does nothing" hint.
     /// Recorded, never beeped (D5, stage 5); nothing displays it yet.
     pub last_unhandled: Option<KeyChord>,
@@ -85,6 +89,7 @@ impl Model {
             overlays: Vec::new(),
             pane: None,
             pane_locked: false,
+            pending_select: None,
             last_unhandled: None,
             tree_height: 0,
             pane_area: None,
@@ -132,6 +137,14 @@ impl Model {
     pub fn rebuild_tree(&mut self) {
         let next = self.world.tree(self.harness, self.link.is_down());
         self.tree.replace(next);
+        // A session this client started, now that it is really there: put the
+        // cursor on it, once, and unfold whatever was hiding it.
+        if let Some(key) = self.pending_select {
+            if let Some(id) = self.tree.find(key) {
+                self.tree.reveal(id);
+                self.pending_select = None;
+            }
+        }
         self.tree.clamp_scroll(self.tree_height);
     }
 

@@ -45,6 +45,8 @@ pub struct Harness {
     /// Whether a positional prompt may follow a `--` separator. Without it the
     /// first prompt has to be typed in after the session is up.
     pub positional_prompt: bool,
+    /// Anything else this CLI always wants, in front of the flags above.
+    pub extra_args: &'static [&'static str],
 }
 
 /// The only harness v1 has.
@@ -60,6 +62,7 @@ pub const CLAUDE_CODE: Harness = Harness {
     permission_mode_flag: Some("--permission-mode"),
     resume_flag: Some("--resume"),
     positional_prompt: true,
+    extra_args: &[],
 };
 
 /// Permission modes worth naming. Josh runs agents unattended (answered
@@ -103,7 +106,7 @@ impl Harness {
     /// Build the argv. Fails only when the program cannot be found.
     pub fn launch(&self, plan: &Plan) -> io::Result<Launch> {
         let program = resolve(self.program)?;
-        let mut args: Vec<String> = Vec::new();
+        let mut args: Vec<String> = self.extra_args.iter().map(|a| a.to_string()).collect();
 
         let mut flag = |name: Option<&str>, value: Option<&str>| {
             if let (Some(name), Some(value)) = (name, value) {
@@ -304,6 +307,13 @@ mod tests {
         let args = args(&local(), &plan);
         assert!(args.contains(&"--resume".to_string()), "{args:?}");
         assert!(!args.contains(&"--session-id".to_string()), "{args:?}");
+    }
+
+    #[test]
+    fn what_a_cli_always_wants_comes_first() {
+        let mut harness = local();
+        harness.extra_args = &["--always"];
+        assert_eq!(args(&harness, &plan())[0], "--always");
     }
 
     #[test]

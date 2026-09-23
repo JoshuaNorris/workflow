@@ -157,11 +157,11 @@ impl App {
                         io.send(req);
                     }
                 }
-                // Nothing carries these out until Layer 4 exists. Dropping one
-                // silently is the honest behaviour: the built-in harness offers
-                // no actions, so the only way to produce one is to supply a
-                // harness, and whoever does that supplies the other end too.
-                Effect::Harness(_) => {}
+                // Back into `update`, which is where the model may change: an
+                // action the harness offered opens something to confirm or to
+                // type into, exactly as a key would have. An id from a harness
+                // we do not have the other end of still falls through silently.
+                Effect::Harness(id) => crate::update::harness(&mut self.model, id),
             }
         }
         true

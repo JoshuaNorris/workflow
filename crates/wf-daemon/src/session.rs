@@ -13,7 +13,7 @@
 //! child and reports its exit.
 
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -23,7 +23,29 @@ use wf_core::proto::EntityId;
 use wf_core::screen::{Grid, Line};
 use wf_screen::Screen;
 
-use crate::shell::Shell;
+/// What to run, and where. Layer 4 builds one of these from a harness; the
+/// shell builds one of itself. Nothing here knows which it was handed, and the
+/// program is already an absolute path by the time it arrives — resolving it is
+/// Layer 4's job, because on Windows it is the job.
+#[derive(Clone, Debug)]
+pub struct Spawn {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    /// Added to the inherited environment.
+    pub env: Vec<(String, String)>,
+}
+
+/// What a session reports about itself, typed — never "here is the screen, go
+/// and look at it". The two Layer 4 asked for, and no more.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SessionEvent {
+    /// The child has gone, with its exit code if it had one.
+    Exited(Option<i32>),
+    /// The child said whether it is busy (OSC 9;4). The only word anyone gets
+    /// when a turn is cancelled.
+    Progress(bool),
+}
 
 pub struct Session {
     pub id: EntityId,
@@ -39,25 +61,28 @@ pub struct Session {
 }
 
 impl Session {
-    /// Start `shell` in `cwd` at `cols`×`rows`. `on_exit` runs on the waiter
-    /// thread once the child has exited and the session has recorded it.
+    /// Start `what` at `cols`×`rows`. `events` is called from whichever thread
+    /// noticed — the reader for progress, the waiter for the exit, once the
+    /// session has recorded it.
     pub fn spawn(
         id: EntityId,
-        shell: &Shell,
-        cwd: &Path,
+        what: &Spawn,
         (cols, rows): (u16, u16),
-        on_exit: impl FnOnce(Option<i32>) + Send + 'static,
+        events: impl Fn(SessionEvent) + Send + Sync + 'static,
     ) -> io::Result<Arc<Session>> {
         let pair = native_pty_system()
             .openpty(size(cols, rows))
             .map_err(io::Error::other)?;
 
-        let mut cmd = CommandBuilder::new(&shell.program);
-        cmd.args(&shell.args);
-        cmd.cwd(cwd);
+        let mut cmd = CommandBuilder::new(&what.program);
+        cmd.args(&what.args);
+        cmd.cwd(&what.cwd);
         // What the emulator actually is. Meaningless to a Windows console
         // program, and exactly what a unix one reads to choose its escapes.
         cmd.env("TERM", "xterm-256color");
+        for (name, value) in &what.env {
+            cmd.env(name, value);
+        }
 
         let mut child = pair.slave.spawn_command(cmd).map_err(io::Error::other)?;
         // The child holds its own handle now. Keeping ours would stop the
@@ -76,8 +101,10 @@ impl Session {
             exit: Mutex::new(None),
         });
 
+        let events = Arc::new(events);
         let weak = Arc::downgrade(&session);
-        std::thread::spawn(move || read_output(reader, weak));
+        let reading = Arc::clone(&events);
+        std::thread::spawn(move || read_output(reader, weak, reading));
         let weak = Arc::downgrade(&session);
         std::thread::spawn(move || {
             let code = child.wait().ok().map(|status| status.exit_code() as i32);
@@ -85,7 +112,7 @@ impl Session {
                 *session.exit.lock().expect("exit lock") = Some(code);
                 session.bump();
             }
-            on_exit(code);
+            events(SessionEvent::Exited(code));
         });
         Ok(session)
     }
@@ -95,6 +122,20 @@ impl Session {
     pub fn write(&self, bytes: &[u8]) {
         let mut writer = self.writer.lock().expect("writer lock");
         let _ = writer.write_all(bytes).and_then(|()| writer.flush());
+    }
+
+    /// Text for the child, wrapped as a bracketed paste.
+    ///
+    /// A paste rather than typing, and **without** the Enter: every agent TUI
+    /// gets confused by a paste that ends in a carriage return, which it reads
+    /// as submit-mid-paste. Whoever sends the Enter sends it afterwards, as a
+    /// write of its own (L4 D7).
+    pub fn paste(&self, text: &str) {
+        let mut bytes = Vec::with_capacity(text.len() + 12);
+        bytes.extend_from_slice(b"[200~");
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.extend_from_slice(b"[201~");
+        self.write(&bytes);
     }
 
     /// The PTY and the screen together, so the next frame is at the new size.
@@ -142,17 +183,19 @@ impl Session {
     }
 
     /// Output from the child: into the screen, and the screen's answers
-    /// straight back — the child may be blocked on one.
-    fn output(&self, bytes: &[u8]) {
-        let replies = {
+    /// straight back — the child may be blocked on one. Answers with whatever
+    /// the child said about being busy, for the caller to pass on.
+    fn output(&self, bytes: &[u8]) -> Option<bool> {
+        let (replies, progress) = {
             let mut screen = self.screen.lock().expect("screen lock");
             screen.feed(bytes);
-            screen.take_replies()
+            (screen.take_replies(), screen.progress())
         };
         if !replies.is_empty() {
             self.write(&replies);
         }
         self.bump();
+        progress
     }
 }
 
@@ -166,14 +209,24 @@ impl Drop for Session {
     }
 }
 
-fn read_output(mut reader: Box<dyn Read + Send>, session: Weak<Session>) {
+fn read_output(
+    mut reader: Box<dyn Read + Send>,
+    session: Weak<Session>,
+    events: Arc<impl Fn(SessionEvent)>,
+) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         match reader.read(&mut buf) {
             Ok(0) | Err(_) => return,
             Ok(n) => {
-                if let Some(session) = session.upgrade() {
-                    session.output(&buf[..n]);
+                // Upgraded and dropped around the call, so a session being
+                // dropped elsewhere is not held up by a burst of output.
+                let progress = match session.upgrade() {
+                    Some(session) => session.output(&buf[..n]),
+                    None => None,
+                };
+                if let Some(busy) = progress {
+                    events(SessionEvent::Progress(busy));
                 }
             }
         }
