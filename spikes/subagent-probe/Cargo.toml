@@ -1,0 +1,10 @@
+[package]
+name = "subagent-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Its own workspace, like paste-probe: a spike never enters the app's graph.
+[workspace]
+
+[dependencies]
