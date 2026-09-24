@@ -1,0 +1,50 @@
+size 120x30
+cursor 2,26
+modes alt-screen=true app-cursor=false bracketed-paste=true mouse=Motion/Sgr
+history oldest=0 top=0 epoch=0
+progress never said
+replies <ESC>[1;1R<ESC>[?6c<ESC>[?6c<ESC>[?6c
+
+--- screen ---
+  19
+  20
+  21
+  22
+  23
+  24
+  25
+  26
+  27
+  28
+  29
+  30
+  31
+  32
+  33
+  34
+  35
+  36
+  37
+  38
+  39
+  40
+
+✻ Cogitated for 2s · done 1:52 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_CODE_FORCE_SESSION_PE…
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+--- scrollback ---
+
+--- styles ---
+screen 23 0..0 fg=#999999
+screen 23 2..32 fg=#999999
+screen 25 0..119 fg=#888888
+screen 27 0..119 fg=#888888
+screen 28 2..72 fg=#ffc107
+screen 28 73..117 fg=#999999
+screen 29 2..16 fg=#ffc107
+screen 29 17..37 fg=#999999

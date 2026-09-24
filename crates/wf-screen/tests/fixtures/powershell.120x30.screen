@@ -1,0 +1,56 @@
+size 120x30
+cursor 0,29
+modes alt-screen=false app-cursor=false bracketed-paste=false mouse=Off/Legacy
+history oldest=0 top=2 epoch=0
+progress never said
+replies <ESC>[1;1R<ESC>[?6c
+
+--- screen ---
+
+PS C:\Users\Josh\Desktop\Workflow> Get-ChildItem
+
+
+    Directory: C:\Users\Josh\Desktop\Workflow
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+d-----         9/23/2026   5:00 PM                .cargo
+d-----         9/23/2026   5:57 PM                .github
+d-----         9/23/2026  12:46 PM                crates
+d-----         9/21/2026   6:26 PM                docs
+d-----         9/21/2026   5:43 PM                reference
+d-----         9/24/2026  12:09 PM                scripts
+d-----         9/23/2026  12:40 PM                spikes
+d-----         9/23/2026   7:06 PM                target
+-a----         9/21/2026   5:31 PM            510 .gitattributes
+-a----         9/22/2026  12:48 PM            262 .gitignore
+-a----         9/24/2026  11:48 AM          53791 Cargo.lock
+-a----         9/24/2026   1:47 PM           2816 Cargo.toml
+-a----         9/22/2026  11:00 AM           3551 CLAUDE.md
+-a----         9/21/2026   9:58 PM             66 rust-toolchain.toml
+
+
+PS C:\Users\Josh\Desktop\Workflow> Write-Host -ForegroundColor Green hello; Write-Host -ForegroundColor Red world
+hello
+world
+PS C:\Users\Josh\Desktop\Workflow> exit
+
+
+--- scrollback ---
+Windows PowerShell
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+--- styles ---
+screen 1 35..47 fg=idx11
+screen 25 35..44 fg=idx11
+screen 25 46..61 fg=idx8
+screen 25 63..67 fg=idx7
+screen 25 69..74 fg=idx7
+screen 25 76..85 fg=idx11
+screen 25 87..102 fg=idx8
+screen 25 104..106 fg=idx7
+screen 25 108..112 fg=idx7
+screen 26 0..4 fg=idx10
+screen 27 0..4 fg=idx9
+screen 28 35..38 fg=idx10

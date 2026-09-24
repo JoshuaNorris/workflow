@@ -17,3 +17,9 @@ Makefile  text eol=lf
 *.jpg binary
 *.gif binary
 *.cast binary
+
+# Conformance fixtures (L1 M1.6). A recorded byte log is bytes: a carriage
+# return in one is part of what the program sent, not a line ending to
+# normalise. The golden renders beside them are ordinary text.
+crates/wf-screen/tests/fixtures/*.log    binary
+crates/wf-screen/tests/fixtures/*.screen text eol=lf

@@ -1,0 +1,63 @@
+size 100x28
+cursor hidden
+modes alt-screen=false app-cursor=true bracketed-paste=false mouse=Off/Legacy
+history oldest=0 top=1 epoch=0
+progress never said
+replies none
+
+--- screen ---
+top - 13:57:32 up 1 min,  1 user,  load average: 0.28, 0.07, 0.02
+Tasks:  25 total,   1 running,  24 sleeping,   0 stopped,   0 zombie
+%Cpu(s):  0.0 us,  0.0 sy,  0.0 ni,100.0 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
+MiB Mem :   7785.2 total,   6983.0 free,    489.4 used,    464.2 buff/cache
+MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   7295.8 avail Mem
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+    402 josh      20   0   17636  12672   7168 S   1.0   0.2   0:00.04 python3
+      1 root      20   0   21668  12100   9028 S   0.0   0.2   0:00.50 systemd
+      2 root      20   0    3120   1920   1920 S   0.0   0.0   0:00.01 init-systemd(Ub
+      6 root      20   0    3120   1792   1792 S   0.0   0.0   0:00.00 init
+     42 root      19  -1   42112  15012  14116 S   0.0   0.2   0:00.16 systemd-journal
+     93 root      20   0   25064   6144   4864 S   0.0   0.1   0:00.13 systemd-udevd
+    148 systemd+  20   0   21336  12672  10624 S   0.0   0.2   0:00.05 systemd-resolve
+    159 systemd+  20   0   91028   7680   6784 S   0.0   0.1   0:00.03 systemd-timesyn
+    168 root      20   0    4236   2560   2304 S   0.0   0.0   0:00.00 cron
+    169 message+  20   0    9632   4736   4352 S   0.0   0.1   0:00.04 dbus-daemon
+    176 root      20   0   17976   8320   7424 S   0.0   0.1   0:00.05 systemd-logind
+    178 root      20   0 1756620  12928  10880 S   0.0   0.2   0:00.08 wsl-pro-service
+    179 root      20   0    3160   1920   1792 S   0.0   0.0   0:00.00 agetty
+    184 syslog    20   0  222508   5120   4352 S   0.0   0.1   0:00.05 rsyslogd
+    188 root      20   0    3116   1792   1664 S   0.0   0.0   0:00.01 agetty
+    202 root      20   0  107032  22528  13184 S   0.0   0.3   0:00.13 unattended-upgr
+    254 root      20   0   17284   7168   6400 S   0.0   0.1   0:00.03 systemd-timedat
+    297 root      20   0    3148    896    768 S   0.0   0.0   0:00.00 SessionLeader
+    298 root      20   0    3164   1164   1024 S   0.0   0.0   0:00.00 Relay(299)
+    299 josh      20   0    4884   3456   3200 S   0.0   0.0   0:00.01 bash
+    300 root      20   0    6824   4352   3712 S   0.0   0.1   0:00.01 login
+
+--- scrollback ---
+
+
+--- styles ---
+screen 1 6..10 bold
+screen 1 17..21 bold
+screen 1 30..34 bold
+screen 1 44..48 bold
+screen 1 57..61 bold
+screen 2 8..13 bold
+screen 2 17..22 bold
+screen 2 26..31 bold
+screen 2 35..40 bold
+screen 2 44..49 bold
+screen 2 53..58 bold
+screen 2 62..67 bold
+screen 2 71..76 bold
+screen 3 9..18 bold
+screen 3 25..34 bold
+screen 3 40..49 bold
+screen 3 55..64 bold
+screen 4 9..18 bold
+screen 4 25..34 bold
+screen 4 40..49 bold
+screen 4 55..64 bold
+screen 6 0..99 reverse

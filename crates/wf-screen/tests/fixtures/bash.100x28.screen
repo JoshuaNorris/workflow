@@ -1,0 +1,76 @@
+size 100x28
+cursor 0,27
+modes alt-screen=false app-cursor=false bracketed-paste=false mouse=Off/Legacy
+history oldest=0 top=9 epoch=0
+progress never said
+replies none
+
+--- screen ---
+bash.bashrc
+bash_completion
+bash_completion.d
+bindresvport.blacklist
+binfmt.d
+byobu
+ca-certificates
+ca-certificates.conf
+ca-certificates.conf.dpkg-old
+cloud
+console-setup
+credstore
+credstore.encrypted
+cron.d
+cron.daily
+cron.hourly
+bash-5.2$ /tmp/colours.sh
+red bold green underline reverse
+256-colour orange truecolour
+italic strikethrough dim
+wide: 日本語 and combining: é
+tab	    separated	      columns
+bash-5.2$ seq 1 40 | paste -sd" " -
+1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 3
+7 38 39 40
+bash-5.2$ exit
+exit
+
+
+--- scrollback ---
+bash-5.2$ ls --color=always /etc | head -24
+PackageKit
+X11
+adduser.conf
+alternatives
+apparmor
+apparmor.d
+apport
+apt
+
+--- styles ---
+back 1 0..9 fg=idx4 bold
+back 2 0..2 fg=idx4 bold
+back 4 0..11 fg=idx4 bold
+back 5 0..7 fg=idx4 bold
+back 6 0..9 fg=idx4 bold
+back 7 0..5 fg=idx4 bold
+back 8 0..2 fg=idx4 bold
+screen 2 0..16 fg=idx4 bold
+screen 4 0..7 fg=idx4 bold
+screen 5 0..4 fg=idx4 bold
+screen 6 0..14 fg=idx4 bold
+screen 9 0..4 fg=idx4 bold
+screen 10 0..12 fg=idx4 bold
+screen 11 0..8 fg=idx4 bold
+screen 12 0..18 fg=idx4 bold
+screen 13 0..5 fg=idx4 bold
+screen 14 0..9 fg=idx4 bold
+screen 15 0..10 fg=idx4 bold
+screen 17 0..2 fg=idx1
+screen 17 4..13 fg=idx2 bold
+screen 17 15..23 underline
+screen 17 25..31 reverse
+screen 18 0..16 fg=idx208
+screen 18 18..27 fg=#78c8ff
+screen 19 0..5 italic
+screen 19 7..19 strike
+screen 19 21..23 dim

@@ -1,0 +1,32 @@
+[1t[6n[c[?1004h[?9001h[1;1HWindows PowerShell
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+PS C:\Users\Josh\Desktop\Workflow> [?25l[4;36H[93mG[39;49m[0m[4;37H[?25h[?25l[4;36H[93mGet-[39;49m[0m[4;40H[?25h[?25l[4;36H[93mGet-C[39;49m[0m[4;41H[?25h[?25l[4;36H[93mGet-Ch[39;49m[0m[4;42H[?25h[?25l[4;36H[93mGet-Chi[39;49m[0m[4;43H[?25h[?25l[4;36H[93mGet-Chil[39;49m[0m[4;44H[?25h[?25l[4;36H[93mGet-Child[39;49m[0m[4;45H[?25h[?25l[4;36H[93mGet-ChildI[39;49m[0m[4;46H[?25h[?25l[4;36H[93mGet-ChildIt[39;49m[0m[4;47H[?25h[?25l[4;36H[93mGet-ChildIte[39;49m[0m[4;48H[?25h[?25l[4;36H[93mGet-ChildItem[39;49m[0m[4;49H[?25h[4;49H
+[0m[0m
+
+    Directory: C:\Users\Josh\Desktop\Workflow
+
+
+Mode                 LastWriteTime         Length Name                                                                 
+----                 -------------         ------ ----                                                                 
+d-----         9/23/2026   5:00 PM                .cargo                                                               
+d-----         9/23/2026   5:57 PM                .github                                                              
+d-----         9/23/2026  12:46 PM                crates                                                               
+d-----         9/21/2026   6:26 PM                docs                                                                 
+d-----         9/21/2026   5:43 PM                reference                                                            
+d-----         9/24/2026  12:09 PM                scripts                                                              
+d-----         9/23/2026  12:40 PM                spikes                                                               
+d-----         9/23/2026   7:06 PM                target                                                               
+-a----         9/21/2026   5:31 PM            510 .gitattributes                                                       
+-a----         9/22/2026  12:48 PM            262 .gitignore                                                           
+-a----         9/24/2026  11:48 AM          53791 Cargo.lock                                                           
+-a----         9/24/2026   1:47 PM           2816 Cargo.toml                                                           
+-a----         9/22/2026  11:00 AM           3551 CLAUDE.md                                                            
+-a----         9/21/2026   9:58 PM             66 rust-toolchain.toml                                                  
+
+
+PS C:\Users\Josh\Desktop\Workflow> [?25l[28;36H[93mW[39;49m[0m[28;37H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [39;49m[0m[28;105H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mR[39;49m[0m[28;106H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRe[39;49m[0m[28;107H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRed[39;49m[0m[28;108H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRed[39;49m [39;49m[0m[28;109H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRed[39;49m [37mw[39;49m[0m[28;110H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRed[39;49m [37mwo[39;49m[0m[28;111H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRed[39;49m [37mwor[39;49m[0m[28;112H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRed[39;49m [37mworl[39;49m[0m[28;113H[?25h[?25l[28;36H[93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mGreen[39;49m [37mhello;[39;49m [93mWrite-Host[39;49m [90m-ForegroundColor[39;49m [37mRed[39;49m [37mworld[39;49m[0m[28;114H[?25h[28;114H
+[0m[0m[0;92m[0;92mhello[0m[0m
+[0;91m[0;91mworld[0m[0m
+PS C:\Users\Josh\Desktop\Workflow> [?25l[30;36H[93me[39;49m[0m[30;37H[?25h[?25l[30;36H[93mex[39;49m[0m[30;38H[?25h[?25l[30;36H[93mexi[39;49m[0m[30;39H[?25h[?25l[30;36H[92mexit[39;49m[0m[30;40H[?25h[30;40H
+[0m[0m[?1004l[?9001l
