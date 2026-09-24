@@ -23,8 +23,12 @@
 //! `\e` and `\\` mean what they look like. The file name carries the size it
 //! was recorded at, which is what the conformance test reads it back with.
 //!
-//! On a machine with no toolchain — the Ubuntu on this one — `scripts/record.py`
-//! does the same job with the same options and writes the same file.
+//! **The log ends where the watching ends.** A child we stop is sent a hangup,
+//! and a full-screen program answers one by leaving the alternate screen and
+//! saying so; `vim` prints "Caught deadly signal HUP" over the file it was
+//! showing. That is us in the recording rather than the program, so the log is
+//! taken before the kill. A child that left on its own is drained first
+//! instead, because none of what it said is ours.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -218,6 +222,7 @@ fn record(options: &Options) -> Result<(), String> {
     sends.sort_by_key(|(at, _)| *at);
     resizes.sort_by_key(|(at, ..)| *at);
     let (mut next_send, mut next_resize) = (0, 0);
+    let mut left_on_its_own = false;
     while started.elapsed() < options.run_for {
         while next_send < sends.len() && sends[next_send].0 <= started.elapsed() {
             let mut writer = writer.lock().expect("writer");
@@ -232,17 +237,33 @@ fn record(options: &Options) -> Result<(), String> {
             next_resize += 1;
         }
         if child.try_wait().ok().flatten().is_some() {
+            left_on_its_own = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    let _ = child.kill();
-    let _ = child.wait();
-    drop(pair.master);
-    let _ = reading.join();
+    // **The fixture ends where the watching ends.** A child we end is sent a
+    // hangup, and a full-screen program answers one by leaving the alternate
+    // screen and saying so — `vim` prints "Caught deadly signal HUP" over the
+    // file it was showing. That is us in the recording, not the program, and a
+    // golden of it is a golden of our own teardown. So the log is taken before
+    // the kill. A child that left on its own is the other case: there is
+    // nothing of ours in what it said, and the last of it may still be in
+    // flight, so that one is drained first.
+    let bytes = if left_on_its_own {
+        drop(pair.master);
+        let _ = reading.join();
+        log.lock().expect("log").clone()
+    } else {
+        let bytes = log.lock().expect("log").clone();
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(pair.master);
+        let _ = reading.join();
+        bytes
+    };
 
-    let bytes = log.lock().expect("log").clone();
     if let Some(parent) = options.out.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

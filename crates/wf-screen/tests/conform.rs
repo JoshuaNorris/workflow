@@ -9,8 +9,8 @@
 //! Code's pane slightly differently.
 //!
 //! A fixture is `<name>.<cols>x<rows>.log`, raw bytes exactly as they arrived,
-//! made by `cargo run -p wf-daemon --example record` or — on a machine with no
-//! toolchain — `scripts/record.py`. Beside it, `<name>.<cols>x<rows>.screen`:
+//! made by `cargo run -p wf-daemon --example record` on the platform in
+//! question. Beside it, `<name>.<cols>x<rows>.screen`:
 //! the size, the cursor, the modes, the numbering, the visible grid, the
 //! scrollback, every run of non-default styling, what the screen wanted written
 //! back to the child, and whether the child ever said it was busy.

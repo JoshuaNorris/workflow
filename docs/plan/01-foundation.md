@@ -349,10 +349,14 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     Windows a child that is never answered produces no bytes at all, and without this test the
     symptom of losing that answer would be a pane that stays blank with nothing saying why.
 
-  *Not done:* only Windows has been watched by a person; the unix half is the same test and rides
-  on CI. And "answered on purpose" now means "a test fails if it stops" — the answer still comes
-  out of the emulator's own cursor position rather than a hard-coded reply, which is better than
-  the entry asked for and worth keeping.
+  **Both platforms, watched.** Green on `windows-latest` and `ubuntu-latest` (push of
+  2026-09-24), and green in the Ubuntu here once it had a toolchain: 417 tests, no failures. So a
+  resize reaching the child and the cursor query being answered are both true on unix as well,
+  which is the whole of what this entry was still owed.
+
+  *Not done:* "answered on purpose" now means "a test fails if it stops". The answer still comes
+  out of the emulator's own cursor position rather than the hard-coded reply the entry allowed,
+  which is better than it asked for and worth keeping.
 
 - **M1.2 — Windows PTY hardening.** ✔ **DONE 2026-09-24**
   Sideload the pinned `conpty.dll` + `OpenConsole.exe` pair (D2b) and verify it is being used, not
@@ -503,10 +507,19 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     crate, with a `Screen` answering the child while it runs, so what it captures is what a
     session would have seen. Without the answering, a Windows child never gets past its startup
     cursor query and the fixture is empty.
-  - **A second recorder for the Ubuntu** (`scripts/record.py`), because that machine has no Rust
-    toolchain and installing one to take three recordings was not worth it. Same options, same
-    output, one difference written down where its readers will meet it: it does not answer the
-    child, so `vim`'s fixture contains two unanswered cursor queries.
+  - **One recorder, on both platforms** (Josh, 2026-09-24). The first cut had a second one in
+    Python for the Ubuntu, which had no Rust toolchain; asked whether to keep it or install one,
+    the answer was install. It was the right call twice over. The Linux fixtures are now the same
+    animal as the Windows ones — `vim`'s queries are answered, and it sends a `DECRQM` in reply
+    that the Python recorder never saw — and the suite runs there, which is how M1.1's unix half
+    got looked at by a person rather than only by CI. The Ubuntu needed a C compiler as well as
+    rustup; nothing links without one.
+  - **The log ends where the watching ends.** A child we stop is sent a hangup, and a full-screen
+    program answers one by leaving the alternate screen and saying so — `vim` prints "Caught
+    deadly signal HUP" over the file it was showing, and the first Linux re-recording captured
+    exactly that instead of the editor. That is our teardown in the fixture, not the program, so
+    the log is taken before the kill. A child that left on its own is drained first instead,
+    because none of what it said is ours.
 
   **What this settled, and it is the important part: `alacritty_terminal` 0.26 handles the
   scroll-region rule correctly, both halves of it.** The two plan documents disagreed — this one

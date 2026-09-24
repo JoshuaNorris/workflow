@@ -3,7 +3,7 @@ cursor 23,26
 modes alt-screen=true app-cursor=true bracketed-paste=true mouse=Off/Legacy
 history oldest=0 top=0 epoch=0
 progress never said
-replies <ESC>[2;2R<ESC>[3;1R<ESC>[>0;2600;1c
+replies <ESC>[2;2R<ESC>[3;1R<ESC>[>0;2600;1c<ESC>[?12;2$y
 
 --- screen ---
  34 line 34$

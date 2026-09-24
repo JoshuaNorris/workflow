@@ -6,34 +6,34 @@ progress never said
 replies none
 
 --- screen ---
-top - 13:57:32 up 1 min,  1 user,  load average: 0.28, 0.07, 0.02
+top - 14:57:02 up 0 min,  1 user,  load average: 0.94, 0.22, 0.07
 Tasks:  25 total,   1 running,  24 sleeping,   0 stopped,   0 zombie
 %Cpu(s):  0.0 us,  0.0 sy,  0.0 ni,100.0 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
-MiB Mem :   7785.2 total,   6983.0 free,    489.4 used,    464.2 buff/cache
-MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   7295.8 avail Mem
+MiB Mem :   7785.2 total,   6592.6 free,    489.1 used,    856.4 buff/cache
+MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   7296.1 avail Mem
 
     PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
-    402 josh      20   0   17636  12672   7168 S   1.0   0.2   0:00.04 python3
-      1 root      20   0   21668  12100   9028 S   0.0   0.2   0:00.50 systemd
-      2 root      20   0    3120   1920   1920 S   0.0   0.0   0:00.01 init-systemd(Ub
+    177 root      20   0    4240   2560   2304 S   1.0   0.0   0:00.01 cron
+      1 root      20   0   21740  12516   9316 S   0.0   0.2   0:00.89 systemd
+      2 root      20   0    3120   2048   1920 S   0.0   0.0   0:00.01 init-systemd(Ub
       6 root      20   0    3120   1792   1792 S   0.0   0.0   0:00.00 init
-     42 root      19  -1   42112  15012  14116 S   0.0   0.2   0:00.16 systemd-journal
-     93 root      20   0   25064   6144   4864 S   0.0   0.1   0:00.13 systemd-udevd
-    148 systemd+  20   0   21336  12672  10624 S   0.0   0.2   0:00.05 systemd-resolve
-    159 systemd+  20   0   91028   7680   6784 S   0.0   0.1   0:00.03 systemd-timesyn
-    168 root      20   0    4236   2560   2304 S   0.0   0.0   0:00.00 cron
-    169 message+  20   0    9632   4736   4352 S   0.0   0.1   0:00.04 dbus-daemon
-    176 root      20   0   17976   8320   7424 S   0.0   0.1   0:00.05 systemd-logind
-    178 root      20   0 1756620  12928  10880 S   0.0   0.2   0:00.08 wsl-pro-service
-    179 root      20   0    3160   1920   1792 S   0.0   0.0   0:00.00 agetty
-    184 syslog    20   0  222508   5120   4352 S   0.0   0.1   0:00.05 rsyslogd
-    188 root      20   0    3116   1792   1664 S   0.0   0.0   0:00.01 agetty
-    202 root      20   0  107032  22528  13184 S   0.0   0.3   0:00.13 unattended-upgr
-    254 root      20   0   17284   7168   6400 S   0.0   0.1   0:00.03 systemd-timedat
-    297 root      20   0    3148    896    768 S   0.0   0.0   0:00.00 SessionLeader
-    298 root      20   0    3164   1164   1024 S   0.0   0.0   0:00.00 Relay(299)
-    299 josh      20   0    4884   3456   3200 S   0.0   0.0   0:00.01 bash
-    300 root      20   0    6824   4352   3712 S   0.0   0.1   0:00.01 login
+     45 root      19  -1   42104  15488  14592 S   0.0   0.2   0:00.19 systemd-journal
+     94 root      20   0   25152   6144   4864 S   0.0   0.1   0:00.23 systemd-udevd
+    164 systemd+  20   0   21340  12544  10624 S   0.0   0.2   0:00.18 systemd-resolve
+    168 systemd+  20   0   91032   7552   6656 S   0.0   0.1   0:00.10 systemd-timesyn
+    178 message+  20   0    9640   4864   4352 S   0.0   0.1   0:00.08 dbus-daemon
+    185 root      20   0   17972   8320   7424 S   0.0   0.1   0:00.07 systemd-logind
+    187 root      20   0 1830356  12672  10624 S   0.0   0.2   0:00.11 wsl-pro-service
+    190 root      20   0    3164   1920   1792 S   0.0   0.0   0:00.00 agetty
+    196 syslog    20   0  222512   5504   4352 S   0.0   0.1   0:00.07 rsyslogd
+    199 root      20   0    3120   1792   1664 S   0.0   0.0   0:00.01 agetty
+    209 root      20   0  107036  22400  13184 S   0.0   0.3   0:00.21 unattended-upgr
+    267 root      20   0   17288   7168   6400 S   0.0   0.1   0:00.08 systemd-timedat
+    316 root      20   0    3148    900    768 S   0.0   0.0   0:00.00 SessionLeader
+    317 root      20   0    3164   1168   1024 S   0.0   0.0   0:00.00 Relay(318)
+    318 josh      20   0    4888   3456   3200 S   0.0   0.0   0:00.05 bash
+    319 root      20   0    6828   4224   3584 S   0.0   0.1   0:00.02 login
+    364 josh      20   0   20112  11008   9216 S   0.0   0.1   0:00.13 systemd
 
 --- scrollback ---
 
