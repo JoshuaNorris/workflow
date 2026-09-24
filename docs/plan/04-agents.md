@@ -480,6 +480,68 @@ has no clock and no screen, so if the daemon ever stopped measuring the silence,
 **The `OSC 9;4` scanner stays.** It is correct, it costs a byte comparison per byte, and it is the
 better answer the day any harness does emit progress. The silence rule is the floor under it.
 
+### What a new checkout costs (T3, 2026-09-24, and the answer)
+
+**A task the app starts now starts working.** It did not before: every worktree this app cuts is a
+directory the CLI has never seen, and a directory the CLI has never seen opens on *"Quick safety
+check: Is this a project you created or one you trust?"* with `No, exit` selected. Nothing in the
+app can answer it, so the row said it had started over an agent that had done nothing and would go
+on doing nothing. It is the first thing a person meets after "new task", which makes it the worst
+place in the app to be stuck.
+
+**The app now says, of a checkout it cut itself, that it is trusted** — one boolean under the
+checkout's path in the CLI's own config, which is what the CLI's own error message offers as the
+alternative to answering by hand. Josh decided this on 2026-09-24 and accepted its cost: it is the
+first time this app writes into a file the CLI owns, which L4 D4 otherwise forbids. D4 forbids
+writing *hooks* into somebody's settings, because that is a clobber-avoidance protocol with an
+uninstall story attached; this is one field about one directory we made, written once, at the
+moment we make it.
+
+**Three things the ticket did not know, all found before a line of it was written:**
+
+- **There is not one config file; there is one per account.** `CLAUDE_CONFIG_DIR` moves it and on
+  this machine it is moved — the personal account's config is not the home directory's. Writing to
+  the wrong one would have left the dialog exactly where it was, having edited somebody's file for
+  nothing, and it would have looked like the feature simply not working.
+- **The key is not spelled the way Windows spells a path.** The CLI resolves the directory and
+  forward-slashes it, so its config holds `C:/Users/Josh/Desktop/Workflow`. A backslash key
+  matches nothing, silently — the same invisible failure.
+- **Trust reaches a worktree from the repository it was cut from.** So for a person's own
+  repository, which they have run the CLI in, the answer is already there and this writes
+  **nothing at all**. That is not a saving, it is the point: the app touches a file it does not own
+  only when there is no other way to start.
+
+All three were watched rather than reasoned about. A throwaway repository, a worktree cut from it,
+and the CLI started three times under our own pseudoconsole with nothing else changed: nothing
+written and it stops on the dialog; the worktree's key marked and it goes straight to its prompt
+with `accept edits on`; the worktree's key removed and the repository's marked and it goes straight
+to its prompt as well. M1.6's recorder is what made that a five-minute question rather than an
+afternoon, and it cost nothing to run, because the CLI never got as far as a turn.
+
+**Decisions in it:**
+
+- **Only a checkout we cut.** A directory a person pointed us at is theirs. The gate is a field on
+  the harness rather than an `if` in the daemon (L4 D5), which is also what keeps a harness that a
+  test invented from editing the machine the test runs on.
+- **Nothing is ever created.** A config file that is not there stays not there: an app that invents
+  the CLI's config is an app guessing at onboarding state it knows nothing about. The dialog then
+  appears and a person answers it once, exactly as today.
+- **A file we cannot read is never written.** Somebody who hand-edited it into a syntax error
+  should find it as they left it.
+- **The original is copied into our own state first**, not into theirs. We are already trespassing;
+  leaving litter as well is a separate offence.
+- **`WORKFLOW_TRUST=off` puts the dialog back**, because the first thing this app does to a file it
+  does not own should have a way to be undone by the person whose file it is.
+- **Read, modify, rename — and honest about the race.** The CLI rewrites that file constantly while
+  it runs and neither of us takes a lock, so a write of ours can still lose one of its writes. What
+  the rename buys is that it can only lose a *whole* write, never half a document, and the window
+  is the moment between our read and our rename. It happens once, when a worktree is cut, before
+  anything is running in it.
+
+*What is still owed:* nobody has watched the **app** cut a worktree and land in a working agent.
+Every part is proven — the write against the real CLI under a real pseudoconsole, the wiring by the
+suite — but the whole of it, in the app, with a person watching, is T17's sitting.
+
 - **`StopFailure`, `PermissionRequest` and `Notification` have never been seen live.** A headless
   run with no permission prompts fires none of them. They are parsed from what the docs and the
   plan say, and the `Notification` reading is deliberately liberal — an unrecognised one is
@@ -509,10 +571,11 @@ better answer the day any harness does emit progress. The silence rule is the fl
   which is what `git rebase`, `git bisect` and `git checkout <sha>` all do — so the sweep killed the
   agent working in it and forgot that the checkout was ours. A checkout with no branch is now named
   after its HEAD, the way git names it.
-- **Nothing has watched the interactive first launch succeed.** The live test runs the CLI
-  non-interactively precisely because the trust prompt cannot be answered reliably by a test, so
-  what is proven against the real CLI is the hook channel, the status machine and the wire — not
-  the interactive launch a person actually meets.
+- ~~**Nothing has watched the interactive first launch succeed.**~~ **Half answered 2026-09-24
+  (T3).** The trust prompt is no longer something a test has to answer: a checkout we cut says so
+  in the CLI's own config before the CLI starts, and an interactive launch in a fresh worktree was
+  watched going straight to its prompt. What is still unwatched is the *app* doing it — the live
+  tests drive the daemon, not the tree — which is T17's sitting.
 
 ---
 

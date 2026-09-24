@@ -45,6 +45,12 @@ pub struct Harness {
     /// Whether a positional prompt may follow a `--` separator. Without it the
     /// first prompt has to be typed in after the session is up.
     pub positional_prompt: bool,
+    /// Whether this CLI stops and asks about a directory it has not seen
+    /// before. Data rather than a match arm for the same reason every other
+    /// field here is (L4 D5) — and, more pointedly, so that a harness a test
+    /// invents never reaches [`crate::trust`] and edits the machine it is
+    /// running on.
+    pub asks_about_new_directories: bool,
     /// Anything else this CLI always wants, in front of the flags above.
     pub extra_args: &'static [&'static str],
 }
@@ -62,6 +68,8 @@ pub const CLAUDE_CODE: Harness = Harness {
     permission_mode_flag: Some("--permission-mode"),
     resume_flag: Some("--resume"),
     positional_prompt: true,
+    // Every worktree we cut is a directory it has not seen (T3).
+    asks_about_new_directories: true,
     extra_args: &[],
 };
 

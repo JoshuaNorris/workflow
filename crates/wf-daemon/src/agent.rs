@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use wf_agent::harness::{Harness, Plan, ACCEPT_EDITS, CLAUDE_CODE};
 use wf_agent::hooks::{HookEvent, Settings};
 use wf_agent::status::Machine;
-use wf_agent::{rand, worktree};
+use wf_agent::{rand, trust, worktree};
 use wf_core::proto::{Entity, EntityId, Worktree as WorktreeRow};
 
 use crate::daemon::Daemon;
@@ -45,6 +45,12 @@ pub const ENTER_DELAY: Duration = Duration::from_millis(150);
 /// the tests and one of them shortening a minute for the other is a flake
 /// nobody would find.
 pub const SILENCE: Duration = Duration::from_secs(60);
+
+/// Where a copy of the CLI's config goes before we edit it (T3). Ours, under
+/// this daemon's own state, rather than a file left beside theirs.
+fn dir_for_backups(state: &std::path::Path) -> PathBuf {
+    state.join("claude-config")
+}
 
 /// How long a name taken from a prompt may be.
 const NAME_WORDS: usize = 6;
@@ -121,6 +127,25 @@ impl Daemon {
                     ours: true,
                 })
             });
+            // **Only for a checkout we cut, and only before anything is in
+            // it** (T3). A CLI that stops on a directory it has not seen is
+            // stopped on every worktree this app makes, because each one is a
+            // new directory — and nothing in the app can answer the question,
+            // so the row says "started" over an agent that has done nothing.
+            // A directory a person pointed us at is never touched.
+            if harness.asks_about_new_directories {
+                let backups = dir_for_backups(&self.state_dir());
+                match trust::accept(&cut.path, std::slice::from_ref(&repo), Some(&backups)) {
+                    Ok(what) => crate::log(format_args!("{}", what.said())),
+                    // Not a reason to refuse a launch. The worst case is the
+                    // dialog we have today, in a pane, where a person can
+                    // answer it.
+                    Err(e) => crate::log(format_args!(
+                        "could not say that {} is trusted ({e}); the CLI will ask",
+                        cut.path.display()
+                    )),
+                }
+            }
             cwd = cut.path;
         }
 

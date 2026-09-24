@@ -11,6 +11,8 @@
 //!   with HTTP hooks in it, and the loopback listener they POST to.
 //! * [`status`] — a pure state machine over those reports. No I/O, no clock of
 //!   its own: the one part of this layer that must be testable to the corner.
+//! * [`trust`] — the one thing this layer writes into a file the CLI owns:
+//!   that a checkout we cut ourselves is one it need not ask about (T3).
 //! * [`worktree`] — cutting and reclaiming the checkout a task works in.
 //! * [`rand`] — session ids and hook tokens.
 //!
@@ -23,6 +25,7 @@ pub mod harness;
 pub mod hooks;
 pub mod rand;
 pub mod status;
+pub mod trust;
 pub mod worktree;
 
 pub use harness::{Harness, Launch, Plan, CLAUDE_CODE};

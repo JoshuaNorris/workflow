@@ -43,6 +43,8 @@ fn quiet_shell() -> Harness {
         permission_mode_flag: None,
         resume_flag: None,
         positional_prompt: false,
+        // Nothing invented by a test ever reaches the CLI's own config.
+        asks_about_new_directories: false,
         extra_args: &[],
     }
 }
