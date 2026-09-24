@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wf_agent::harness::{Harness, Plan, BYPASS, CLAUDE_CODE};
+use wf_agent::harness::{Harness, Plan, ACCEPT_EDITS, CLAUDE_CODE};
 use wf_agent::hooks::{HookEvent, Settings};
 use wf_agent::status::Machine;
 use wf_agent::{rand, worktree};
@@ -30,6 +30,21 @@ use crate::session::Spawn;
 /// a paste that ends in a carriage return, because it reads it as submit
 /// halfway through. The gap is what makes them two events.
 pub const ENTER_DELAY: Duration = Duration::from_millis(150);
+
+/// How long a session's screen may show nothing before the row stops claiming
+/// it is working (T18).
+///
+/// A minute is chosen against how the CLI behaves rather than by feel: a turn
+/// in flight redraws its own spinner several times a second, with an elapsed
+/// count in it, and keeps doing so through a long tool call. A session marked
+/// as working that has sent nothing for a whole minute has stopped working.
+///
+/// [`Daemon::with_silence`](crate::Daemon::with_silence) shortens it, which is
+/// what makes a test about a minute take a moment. A value on the daemon
+/// rather than an environment variable, because two daemons share a process in
+/// the tests and one of them shortening a minute for the other is a flake
+/// nobody would find.
+pub const SILENCE: Duration = Duration::from_secs(60);
 
 /// How long a name taken from a prompt may be.
 const NAME_WORDS: usize = 6;
@@ -134,9 +149,17 @@ impl Daemon {
                 settings: file,
                 name: name.clone(),
                 prompt: prompt.clone(),
-                // Unattended, on Josh's answer of 2026-09-23. The status
+                // **Not bypass** (Josh, 2026-09-24, reversing his answer of
+                // 2026-09-23). Free to edit files in the checkout it was given
+                // for that purpose; asked about everything else. The status
                 // machine handles either, so this is a value, not a fork.
-                permission_mode: Some(BYPASS.to_string()),
+                //
+                // It also takes one of T3's two dialogs off the launch path:
+                // the bypass disclaimer is shown once per account and blocks
+                // everything behind it, and nothing in the app could answer
+                // it. What is left there is the per-directory trust question,
+                // which this does not touch.
+                permission_mode: Some(ACCEPT_EDITS.to_string()),
                 ..Plan::default()
             };
             let launch = harness.launch(&plan)?;
@@ -229,19 +252,43 @@ impl Daemon {
         }
     }
 
-    /// Let go of any `Stop` that has been held long enough that the subagents
-    /// it waits on are plainly not coming back. Called on a timer.
+    /// Look in on every agent. Called on a timer, for the two things that are
+    /// defined by nothing happening: a `Stop` held long enough that the
+    /// subagents it waits on are plainly not coming back, and a session marked
+    /// as working whose screen has shown nothing at all (T18).
+    ///
+    /// **Which sessions have gone quiet is decided here rather than in the
+    /// status machine**, because it is the only question in the machine that
+    /// needs a clock and a screen, and the machine has neither by design. What
+    /// crosses the seam is still a typed fact: this one went quiet.
+    ///
+    /// The silences are read before the agents are locked for writing, so a
+    /// session's own lock is never taken while the map is held.
     pub fn tick(&self) {
         let now = Instant::now();
+        let silence = self.silence();
+        let quiet: Vec<EntityId> = {
+            let agents = self.agents.lock().expect("agents lock");
+            agents.keys().copied().collect()
+        };
+        let quiet: Vec<EntityId> = quiet
+            .into_iter()
+            .filter(|id| {
+                self.session(*id)
+                    .is_some_and(|session| session.silent_for() >= silence)
+            })
+            .collect();
+
         let changed: Vec<(EntityId, &'static str)> = {
             let mut agents = self.agents.lock().expect("agents lock");
             agents
                 .iter_mut()
                 .filter_map(|(id, agent)| {
-                    agent
-                        .machine
-                        .tick(now)
-                        .then(|| (*id, agent.machine.status()))
+                    let mut moved = agent.machine.tick(now);
+                    if quiet.contains(id) {
+                        moved |= agent.machine.quiet();
+                    }
+                    moved.then(|| (*id, agent.machine.status()))
                 })
                 .collect()
         };

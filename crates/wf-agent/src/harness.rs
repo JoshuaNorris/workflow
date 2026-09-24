@@ -65,10 +65,16 @@ pub const CLAUDE_CODE: Harness = Harness {
     extra_args: &[],
 };
 
-/// Permission modes worth naming. Josh runs agents unattended (answered
-/// 2026-09-23), so [`BYPASS`] is what this app launches with; the status
-/// machine handles either, and the difference is per launch rather than per
-/// build.
+/// Permission modes worth naming. [`ACCEPT_EDITS`] is what this app launches
+/// with (Josh, 2026-09-24, reversing his answer of the day before): free to
+/// change files in the checkout it was given for that purpose, asked about
+/// everything else. The status machine handles either, and the difference is
+/// per launch rather than per build.
+///
+/// [`BYPASS`] is kept named because it is the other real answer, but note what
+/// T3 found: the CLI will not enter it without a person accepting a
+/// full-screen disclaimer once per account, and nothing in this app can answer
+/// one. A launch that wants it has to have been accepted by hand first.
 pub const BYPASS: &str = "bypassPermissions";
 pub const ACCEPT_EDITS: &str = "acceptEdits";
 

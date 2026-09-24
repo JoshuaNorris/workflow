@@ -57,6 +57,10 @@ pub enum State {
     /// Launched, and not a word from it yet.
     Fresh,
     Working,
+    /// Marked as working, and silent for [`SILENCE`]. A cancelled turn, as far
+    /// as anything can tell. Behaves as `Working` for every incoming report —
+    /// it is the same turn — and differs only in what the row says.
+    Quiet,
     /// Stopped, and wants a person.
     Waiting,
     Done,
@@ -117,6 +121,7 @@ impl Machine {
         match self.state {
             State::Fresh => status::FRESH,
             State::Working => status::RUNNING,
+            State::Quiet => status::STALLED,
             State::Waiting => status::NEEDS_FEEDBACK,
             State::Done if self.read => status::FINISHED,
             State::Done => status::FINISHED_UNREAD,
@@ -236,7 +241,7 @@ impl Machine {
             // `SubagentStop` to empty the set — so a set-based guard left the
             // row yellow for ever, which is the exact bug this was written to
             // prevent. The subagents go with the turn that was cancelled.
-            (false, State::Working) if self.held.is_none() => {
+            (false, State::Working | State::Quiet) if self.held.is_none() => {
                 self.subagents.clear();
                 self.finish(true);
             }
@@ -276,6 +281,30 @@ impl Machine {
                 self.finish(false);
             }
         }
+        before != self.status()
+    }
+
+    /// The session has shown nothing for long enough that it is not working
+    /// (T18). **How long that is belongs to the caller**, which is the side
+    /// with a clock and a screen; this file only knows what to do about it.
+    ///
+    /// **Not while a `Stop` is held.** There the foreground turn really has
+    /// ended and the row is yellow on behalf of subagents, whose work shows up
+    /// nowhere near this session's screen — silence there means nothing, and
+    /// calling it quiet would say the session stopped while they were still
+    /// going.
+    ///
+    /// It is the one inference here, and it exists because nothing reports a
+    /// cancelled turn: no hook fires on Esc and the CLI sends no progress
+    /// sequence (T11), so a row interrupted by hand stayed yellow for ever.
+    /// The status it moves to says only that the session went quiet — never
+    /// that it finished — and whatever the agent says next puts it back.
+    pub fn quiet(&mut self) -> bool {
+        if self.state != State::Working || self.held.is_some() {
+            return false;
+        }
+        let before = self.status();
+        self.state = State::Quiet;
         before != self.status()
     }
 
@@ -486,6 +515,111 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_that_goes_quiet_stops_claiming_to_be_working() {
+        // The whole of T18. Nothing reports a cancelled turn — no hook fires on
+        // Esc and the CLI sends no progress sequence — so a row interrupted by
+        // hand stayed yellow for ever. What is left is the silence.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        assert_eq!(m.status(), status::RUNNING);
+
+        assert!(m.quiet());
+        assert_eq!(m.status(), status::STALLED);
+        assert!(!m.quiet(), "and it says so once");
+    }
+
+    #[test]
+    fn a_session_that_was_never_working_cannot_go_quiet() {
+        // Silence is only evidence against a claim that it is working. A fresh
+        // session, a finished one and one waiting for a person are all quiet
+        // by nature.
+        for setup in [None, Some(stop()), Some(HookEvent::Asking)] {
+            let (mut m, t) = machine();
+            if let Some(event) = setup {
+                m.on(&prompt(), t);
+                m.on(&event, t);
+            }
+            let before = m.status();
+            assert!(!m.quiet(), "{before} should not go quiet");
+            assert_eq!(m.status(), before);
+        }
+    }
+
+    #[test]
+    fn a_session_that_went_quiet_and_speaks_again_is_working_again() {
+        // A guess, and one that has to be cheap to be wrong about: whatever
+        // the agent says next puts the row back where it belongs.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.quiet();
+        assert_eq!(m.status(), status::STALLED);
+
+        assert!(m.on(
+            &HookEvent::Tool {
+                name: "Read".into()
+            },
+            t
+        ));
+        assert_eq!(m.status(), status::RUNNING);
+    }
+
+    #[test]
+    fn a_quiet_session_still_finishes_when_it_says_so() {
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.quiet();
+        assert!(m.on(&stop(), t));
+        assert_eq!(m.status(), status::FINISHED_UNREAD);
+    }
+
+    #[test]
+    fn going_quiet_is_not_the_same_as_having_been_read() {
+        // A turn cancelled by hand is marked read — you pressed Esc, so you
+        // were looking. A clock running out is not evidence of anybody.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.quiet();
+        m.on(&stop(), t);
+        assert_eq!(
+            m.status(),
+            status::FINISHED_UNREAD,
+            "nobody looked at it, so it is still news"
+        );
+    }
+
+    #[test]
+    fn a_held_stop_is_never_called_quiet() {
+        // The foreground turn has ended and the row is yellow on behalf of
+        // subagents, whose work shows up nowhere near this session's screen.
+        // Silence there means nothing, and calling it quiet would say the
+        // session stopped while its subagents were still going.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(&start("a"), t);
+        m.on(&stop(), t);
+        assert_eq!(m.status(), status::RUNNING, "held");
+
+        assert!(!m.quiet());
+        assert_eq!(m.status(), status::RUNNING);
+
+        // And the hold still releases on its own clock.
+        assert!(m.tick(t + QUIET));
+        assert_eq!(m.status(), status::FINISHED_UNREAD);
+    }
+
+    #[test]
+    fn a_quiet_session_that_asks_for_a_person_gets_one() {
+        // After a cancel the agent is sitting at its prompt, and the pane says
+        // so in as many words. An idle notice there is the truth, unlike the
+        // one that arrives after a turn genuinely finished.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.quiet();
+        assert!(m.on(&HookEvent::Asking, t + LATE_NOTICE * 20));
+        assert_eq!(m.status(), status::NEEDS_FEEDBACK);
+    }
+
+    #[test]
     fn a_finished_session_does_not_go_red_when_it_is_told_it_is_idle() {
         // Claude sends an idle notice about a minute after a turn ends. A turn
         // that has ended is idle, not blocked, and letting this through would
@@ -517,11 +651,12 @@ mod tests {
         // in the queue, a progress byte still in the pipe, someone attaching to
         // read the last screen, and the timer coming round.
         type Poke = dyn Fn(&mut Machine, Instant) -> bool;
-        let pokes: [(&str, &Poke); 4] = [
+        let pokes: [(&str, &Poke); 5] = [
             ("a hook", &|m, t| m.on(&stop(), t)),
             ("progress", &|m, t| m.progress(false, t)),
             ("an attach", &|m, _| m.seen()),
             ("the timer", &|m, t| m.tick(t)),
+            ("the silence", &|m, _| m.quiet()),
         ];
         for (what, apply) in pokes {
             let (mut m, t) = machine();

@@ -418,9 +418,9 @@ a worktree away says that uncommitted work goes with it, which it always did.
   and a frame lands during idle too. "The title stopped changing" is a heuristic with a timeout,
   not a signal.
 
-  The honest options are **T18**: ask the CLI for a hook that fires on cancel, or watch the pane
-  for the input prompt coming back, or accept a timeout. All three are a decision rather than a
-  fix, so this is a ticket and not a line of code.
+  The honest options were **T18**: ask the CLI for a hook that fires on cancel, or watch the pane
+  for the input prompt coming back, or accept a timeout. **Answered 2026-09-24: the timeout**, and
+  built — see *What a cancelled turn looks like* below.
 
 - **And no hook fires either — checked the same day, because nobody here had.** The claim that
   Esc fires nothing came from nebula and was carried into this plan untested. It holds:
@@ -445,6 +445,41 @@ a worktree away says that uncommitted work goes with it, which it always did.
     something concrete to answer.
   - **The pane says `Interrupted` in so many words**, which is the string option C of T18 would
     key on if it is ever chosen. Worth knowing; still version-brittle, still scraping.
+### What a cancelled turn looks like (T18, 2026-09-24)
+
+Nothing reports one. Both halves of M4.5's premise were measured and both are empty: the CLI sends
+no `OSC 9;4` (T11) and no hook fires on Esc either. So a row interrupted by hand stayed yellow for
+ever, which poisons the one thing the tree is for.
+
+**What is left is the silence, and that is what the row now reads.** A session marked as working
+whose screen has shown nothing for a minute stops claiming to be working and says **`stalled`** —
+"gone quiet" in the tree, in amber. Decisions in it:
+
+- **It never says "finished".** We do not know that, and a wrong green dot is the bug this product
+  exists to prevent. It says the one thing we do know.
+- **A minute, measured against the CLI rather than chosen by feel.** A turn in flight redraws its
+  spinner several times a second with an elapsed count in it, and keeps doing so through a long
+  tool call. A working session silent for a whole minute has stopped working.
+- **Not while a `Stop` is held.** There the foreground turn really has ended and the row is yellow
+  on behalf of subagents, whose work shows up nowhere near this session's screen. Silence there
+  means nothing.
+- **The threshold lives in the daemon, not the status machine.** It is the only question in the
+  machine that needs a clock and a screen, and the machine has neither by design (`status.rs` has
+  no `Instant::now()` in it). What crosses the seam is still a typed fact: this one went quiet.
+- **It is not marked read.** A turn cancelled by hand is — you pressed Esc, so you were looking.
+  A clock running out is not evidence of anybody.
+- **Whatever the agent says next takes it back.** It is a guess, so it has to be cheap to be wrong
+  about.
+- **Ranked with "needs you"** for the rollup, because both mean the row will not get anywhere
+  without you, where a running one will. It is amber rather than red because it is a guess.
+
+`wf-daemon/tests/agent.rs` has the wiring test, and it is there for a specific reason: the machine
+has no clock and no screen, so if the daemon ever stopped measuring the silence, every rule in
+`status.rs` would still pass and no row would ever move.
+
+**The `OSC 9;4` scanner stays.** It is correct, it costs a byte comparison per byte, and it is the
+better answer the day any harness does emit progress. The silence rule is the floor under it.
+
 - **`StopFailure`, `PermissionRequest` and `Notification` have never been seen live.** A headless
   run with no permission prompts fires none of them. They are parsed from what the docs and the
   plan say, and the `Notification` reading is deliberately liberal — an unrecognised one is
@@ -686,11 +721,21 @@ answer includes Codex, the table stays and Codex needs its own hook dialect (~3 
 someday" should be treated as "only Claude Code"; the table is easy to add later and the seam above
 is designed so that's true.
 
-**Q2 — Do you want to see permission prompts, or skip them?** — **answered 2026-09-23: skip them.**
-Sessions launch with `bypassPermissions`, so `Waiting` is left to the agent asking a question
-outright or sitting idle. The late-notification grace matters less for it and the subagent gate
-matters more, which is how M4.5 was prioritised. It is a value per launch, not a fork in the
-design.
+**Q2 — Do you want to see permission prompts, or skip them?** — **answered 2026-09-23: skip them.
+Reversed 2026-09-24: see them.** Sessions launch with `acceptEdits`, not `bypassPermissions`: an
+agent is free to change files in the checkout it was given for that purpose, and is asked about
+everything else. So `Waiting` — the red dot — is back to being a real state that happens often,
+which is what the late-notification grace was written for and what M4.2 was always demonstrating.
+
+Two things went into the reversal, and only the first is the reason. Josh asked for it. What made
+it easy was **T3**: bypass mode cannot be entered without a person accepting a full-screen
+disclaimer, once per account, and nothing in the app could answer that — so the mode chosen for
+running agents unattended was the one mode an unattended agent could not start in. Dropping it
+takes a whole dialog off the launch path for free. The per-directory trust question is untouched
+and is what is left of T3.
+
+The cost is real and is the point: an agent that would have run straight through now stops and
+waits, and its row says so.
 If sessions launch with `--permission-mode bypassPermissions`, `Waiting` almost never happens and
 the red dot loses most of its value — the product becomes "yellow vs green". If you want the red
 dot to be the point, sessions must run with prompts on, which means M4.5's late-notification grace

@@ -171,6 +171,7 @@ pub const START_AGAIN: &str = "start-again";
 // that holds right up until it does not: a drift renders every session as the
 // harness's idlest status, silently, and nothing anywhere would have said so.
 pub const NEEDS_FEEDBACK: StatusId = status::NEEDS_FEEDBACK;
+pub const STALLED: StatusId = status::STALLED;
 pub const RUNNING: StatusId = status::RUNNING;
 pub const FINISHED_UNREAD: StatusId = status::FINISHED_UNREAD;
 pub const FINISHED: StatusId = status::FINISHED;
@@ -208,6 +209,20 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
         glyph: Glyph {
             unicode: '●',
             ascii: '!',
+        },
+    },
+    StatusKind {
+        // Ranked with "needs you", because both mean the same thing for the
+        // rollup: this row will not get anywhere without you, where a running
+        // one will. It is a guess rather than a report, so it says so in
+        // amber and in the word, not by hiding further down the order.
+        id: STALLED,
+        label: "gone quiet",
+        rank: 5,
+        role: Role::Warn,
+        glyph: Glyph {
+            unicode: '◎',
+            ascii: '?',
         },
     },
     StatusKind {

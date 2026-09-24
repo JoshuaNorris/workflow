@@ -11,8 +11,11 @@
 //! — contains no `OSC 9` of any kind, and the sequence is nowhere in the CLI's
 //! binary either, so this is not a terminal it declined to send it to. **So
 //! cancel detection, today, quietly does nothing, and the symptom is precisely
-//! the stuck yellow dot it was written to prevent.** What replaces it is a
-//! decision rather than a fix, and it is **T18**.
+//! the stuck yellow dot it was written to prevent.** No hook fires on Esc
+//! either, which was checked at the same time. What stands in for both is
+//! **T18**, decided and built: a session marked as working whose screen has
+//! shown nothing for a minute says it has gone quiet. A guess, where this is a
+//! report.
 //!
 //! The scanner stays regardless. It is correct, it costs a byte comparison per
 //! byte, and the moment any harness does emit progress it works — which is more

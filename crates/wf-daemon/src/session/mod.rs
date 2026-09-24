@@ -22,7 +22,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tokio::sync::watch;
@@ -88,6 +88,15 @@ pub struct Session {
     watchers: AtomicUsize,
     /// When the last of them left. Where the idle clock starts.
     alone_since: Mutex<Instant>,
+    /// When the child last said anything at all.
+    ///
+    /// Layer 4 has no other way to tell a cancelled turn from a working one
+    /// (T18): no hook fires on Esc and the CLI sends no progress sequence, so
+    /// the silence is the whole of the evidence. Read once a minute by the
+    /// status tick rather than pushed, because a working agent redraws its
+    /// spinner several times a second and waking Layer 4 for each of those
+    /// would cost more than the fact is worth.
+    spoke: Mutex<Instant>,
 }
 
 impl Session {
@@ -131,6 +140,7 @@ impl Session {
             master: Mutex::new(Some(pair.master)),
             watchers: AtomicUsize::new(0),
             alone_since: Mutex::new(Instant::now()),
+            spoke: Mutex::new(Instant::now()),
             killer: Mutex::new(Some(child.clone_killer())),
             hold: Mutex::new(Some(Arc::new(hold))),
             stopped: AtomicBool::new(false),
@@ -248,6 +258,11 @@ impl Session {
         *self.exit.lock().expect("exit lock")
     }
 
+    /// How long the child has said nothing. Zero for one that just did.
+    pub fn silent_for(&self) -> Duration {
+        self.spoke.lock().expect("spoke lock").elapsed()
+    }
+
     fn bump(&self) {
         self.changed.send_modify(|n| *n = n.wrapping_add(1));
     }
@@ -256,6 +271,7 @@ impl Session {
     /// straight back — the child may be blocked on one. Answers with whatever
     /// the child said about being busy, for the caller to pass on.
     fn output(&self, bytes: &[u8]) -> Option<bool> {
+        *self.spoke.lock().expect("spoke lock") = Instant::now();
         let (replies, progress) = {
             let mut screen = self.screen.lock().expect("screen lock");
             screen.feed(bytes);

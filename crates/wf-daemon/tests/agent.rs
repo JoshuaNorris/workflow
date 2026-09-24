@@ -811,14 +811,11 @@ async fn the_progress_signal_reaches_the_row() {
 /// arrived. `agents` is deliberately not running: the events are read raw
 /// rather than after the status machine has had its way with them.
 ///
-/// **It launches without a permission mode**, which the app itself never does.
-/// The app launches with `bypassPermissions`, and the CLI answers that with a
-/// full-screen warning that has to be accepted before anything else happens —
-/// found by the first run of this test, and the first time anyone here has
-/// watched an interactive launch (T3). Pressing "Yes, I accept" from a test is
-/// not something to automate, and the permission mode has nothing to do with
-/// what a cancelled turn reports, so the flag is dropped through the harness
-/// seam instead.
+/// It launches exactly the way the app does. The first run of it could not:
+/// the app launched with `bypassPermissions` then, and the CLI answers that
+/// with a full-screen warning that blocks everything until a person accepts
+/// it — which is how T3 was found. Agents are launched with `acceptEdits` now,
+/// so there is no warning to get past and nothing here has to work around one.
 ///
 /// Ignored by default: it needs the CLI installed and logged in, it talks to
 /// the network, and it spends tokens. Run it deliberately:
@@ -846,14 +843,9 @@ async fn what_a_cancelled_turn_reports() {
         .expect("the repository")
         .to_path_buf();
     let project = daemon.add_project(&cwd).expect("a project");
-    // No `--permission-mode`, so no warning dialog to get past. See above.
-    let unattended = Harness {
-        permission_mode_flag: None,
-        ..wf_agent::harness::CLAUDE_CODE
-    };
     let session = daemon
         .start_agent_with(
-            &unattended,
+            &wf_agent::harness::CLAUDE_CODE,
             project,
             None,
             "Count slowly from 1 to 200, one number per line, with a sentence \
@@ -933,4 +925,32 @@ fn pane(session: &wf_daemon::session::Session) -> String {
         lines.pop();
     }
     lines.join("\n")
+}
+
+#[tokio::test]
+async fn a_session_that_stops_saying_anything_stops_claiming_to_work() {
+    // **The wiring for T18**, which the status machine is tested for on its own
+    // and which would otherwise be the exact kind of feature that quietly does
+    // nothing: the machine has no clock and no screen, so if the daemon ever
+    // stopped measuring the silence, every rule in `status.rs` would still pass
+    // and no row would ever move.
+    //
+    // A shell sitting at its prompt is a session that has said all it is going
+    // to. The prompt hook puts the row where a cancelled turn's would be —
+    // yellow, with nothing coming — and the tick is what notices.
+    let at = start("agent-silence").await;
+    at.daemon.with_silence(Duration::ZERO);
+    let mut client = Client::connect(&at.name).await;
+
+    report(&at, "UserPromptSubmit", r#"{"prompt":"say nothing"}"#).await;
+    client.until_status(at.session, status::RUNNING).await;
+
+    at.daemon.tick();
+    client
+        .until_status_within(at.session, status::STALLED, Duration::from_secs(10))
+        .await;
+
+    // And it is a guess, so anything the agent says takes it back.
+    report(&at, "PreToolUse", r#"{"tool_name":"Read"}"#).await;
+    client.until_status(at.session, status::RUNNING).await;
 }

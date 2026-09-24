@@ -17,6 +17,14 @@ pub const RUNNING: &str = "running";
 /// Stopped, and waiting for a person — a permission it needs, a question it
 /// asked, or a prompt it has been sitting at.
 pub const NEEDS_FEEDBACK: &str = "needs_feedback";
+/// Marked as working, and yet nothing has come out of it for a long time.
+///
+/// What a cancelled turn looks like from outside: no hook fires when a person
+/// presses Esc and the CLI sends no progress sequence either (T11, T18), so
+/// the only thing left to notice is the silence. It deliberately does not say
+/// "finished" — we do not know that — and it is the one status here that is a
+/// guess rather than a report.
+pub const STALLED: &str = "stalled";
 /// The turn ended and nobody has looked at it yet.
 pub const FINISHED_UNREAD: &str = "finished_unread";
 /// The turn ended and someone has since attached to it.

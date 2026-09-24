@@ -31,7 +31,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 |---|---|---|---|
 | T1 | **Hand-testing in Windows Terminal, VS Code and conhost.** Wheel delivery under termina's VT input, the light palette by eye, automatic dark/light over a real OSC 11 round trip, the ASCII frame in conhost. | M3.4, M3.6, M3.7 in [03-tui.md](03-tui.md) | Hands |
 | T2 | **Clicks inside the pane are not forwarded to the child.** Wheel only, so Claude Code's click-to-place-cursor does nothing through the pane. Small change in `update/mouse.rs`. | M3.6 in [03-tui.md](03-tui.md) | Hands |
-| T3 | **The app's own launch opens a modal nothing answers.** Launching with `bypassPermissions` makes the CLI show a full-screen warning with `No, exit` selected, and the first prompt sits behind it unread. Watched 2026-09-24 while chasing T18, which is the first time anyone here has seen an interactive launch. Needs a decision, not just a pair of eyes. | M4, M4.5 in [04-agents.md](04-agents.md) | Hands |
+| T3 | **A new worktree opens a modal nothing answers.** **Half fixed 2026-09-24**: agents no longer launch with `bypassPermissions`, so the disclaimer that blocked every launch is gone. What is left is the per-directory trust question — *"Is this a project you created or one you trust?"*, `No, exit` selected — which the app meets on **every worktree it cuts**, because each one is a new path. The fix is to write `projects[<path>].hasTrustDialogAccepted` for a checkout we made ourselves, which the CLI's own message offers; the cost is writing into a file the CLI owns, which L4 D4 never did. | M4, M4.5 in [04-agents.md](04-agents.md) | Hands |
 | T4 | **A large paste holds up the daemon's connection loop.** `Input` writes to the PTY synchronously. Flagged before Claude Code sees 100KB prompts. | M3.5 in [03-tui.md](03-tui.md) | Daemon I/O |
 | ~~T5~~ | ~~**Pipe squatting on Windows.**~~ **Done 2026-09-24 with M2.6.** The client asks the pipe which process is serving it and refuses anything but this user's — including a server it cannot ask about. | M3.5 in [03-tui.md](03-tui.md), M2.6 | Daemon I/O |
 | T6 | **Two apps starting in one instant both truncate `daemon.log`** and one writes past the other's end. | M2.1 in [02-daemon.md](02-daemon.md) | Daemon I/O |
@@ -46,7 +46,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | ~~T15~~ | ~~**Nothing has run on Linux.**~~ **Done 2026-09-24**, by pushing: the suite is green on ubuntu-latest and windows-latest, so the unix containment, reaping and restart tests have now run somewhere. | M1.2 in [01-foundation.md](01-foundation.md) | Hands |
 | T16 | **The assign-after-spawn window.** A child that forks in the microseconds between `CreateProcess` returning and the job assign escapes the job. The race-free fix needs a fork of the PTY crate. | M1.2 in [01-foundation.md](01-foundation.md) | Later |
 | T17 | **Nothing here has been watched by hand.** Starting a session again, letting go of finished ones, and the overnight soak the entry asks for are covered by tests and by nobody's eyes. | M2.5, M2.6 in [02-daemon.md](02-daemon.md) | Hands |
-| T18 | **A cancelled turn has no signal at all** (from T11). **Both halves confirmed 2026-09-24**: no progress sequence, and no hook either — a real turn, interrupted, produced nothing in forty-five seconds. So the dot stays yellow until something else moves it. The options are a hook that does not exist yet, watching the pane for `Interrupted` coming back, or a timeout — a decision, not a fix. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
+| ~~T18~~ | ~~**A cancelled turn has no signal at all**~~ **Done 2026-09-24.** Both halves were confirmed empty — no progress sequence, and no hook either — so the row now reads the silence: a session marked as working whose screen has shown nothing for a minute says `stalled`, "gone quiet", never "finished". A guess, worded as one, and taken back by anything the agent says next. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
 | T19 | **A fixture ages the day the CLI's UI changes** and nothing says so. The recordings in `wf-screen/tests/fixtures` are of one version of each program; re-recording is a person's job and is on nobody's list. | M1.6 in [01-foundation.md](01-foundation.md) | Later |
 
 ## Batches
@@ -58,10 +58,10 @@ Groupings that share a reason, so one Gate 1 can cover several:
   group with the graceful escalation on top of them, then letting go of what finished sessions
   hold. L1's open question 1 — whether native Windows is viable — is answered yes by M1.2: a
   session's whole process tree ends with it on Windows, which was the risk the question was about.
-- **Emulator trust — ~~M1.6~~, M1.3, ~~T11~~, T12, T18.** **Half done 2026-09-24**: the fixtures
-  exist and the first "does the CLI actually send what we handle" check came back *no*, which
-  turned into T18. What is left is the dumper the fixtures would test, terminal-reset recovery,
-  and deciding what a cancelled turn is allowed to look like.
+- **Emulator trust — ~~M1.6~~, M1.3, ~~T11~~, T12, ~~T18~~.** **Mostly done 2026-09-24**: the
+  fixtures exist, the "does the CLI actually send what we handle" check came back *no*, and what a
+  cancelled turn is allowed to look like has been decided and built. What is left is the dumper
+  the fixtures would test, and terminal-reset recovery.
 - **Daemon I/O — T4, T6, T7, T8.** Small, all on the daemon's I/O path, none needing Layer 1.
   (T5 was one of these and landed with M2.6.)
 - **Hands — T1, T2, T3, T17.** Everything that needs a person with a mouse and a clipboard

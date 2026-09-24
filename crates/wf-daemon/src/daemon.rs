@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
 
 use tokio::sync::broadcast;
 
@@ -60,6 +61,10 @@ pub struct Daemon {
     /// daemons in one process — which is what the tests are — cannot write over
     /// each other's.
     state: Mutex<PathBuf>,
+    /// How long a session's screen may show nothing before its row stops
+    /// claiming it is working (T18). A value rather than a constant so a test
+    /// about it takes a moment rather than a minute.
+    silence: Mutex<Duration>,
     /// What the next daemon will find. Written as it changes.
     store: Arc<dyn Store>,
     /// Held across "take a snapshot, write it out", so that two changes at once
@@ -124,6 +129,7 @@ impl Daemon {
             agents: Mutex::new(HashMap::new()),
             hooks: OnceLock::new(),
             state: Mutex::new(default_state_dir()),
+            silence: Mutex::new(crate::agent::SILENCE),
             spawning: Mutex::new(()),
             recipes: Mutex::new(HashMap::new()),
             store,
@@ -182,6 +188,17 @@ impl Daemon {
     /// Put them somewhere else. For a second daemon in the same process.
     pub fn with_state_dir(&self, dir: PathBuf) {
         *self.state.lock().expect("state dir") = dir;
+    }
+
+    /// How long a session may show nothing before its row stops claiming it is
+    /// working. See [`crate::agent::SILENCE`].
+    pub fn silence(&self) -> Duration {
+        *self.silence.lock().expect("silence")
+    }
+
+    /// Shorten it. For a test about a minute that has no minute to spend.
+    pub fn with_silence(&self, silence: Duration) {
+        *self.silence.lock().expect("silence") = silence;
     }
 
     /// Serve hook callbacks on this listener. Called once, at startup.
