@@ -45,6 +45,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_JobObjects",
     # Which pseudoconsole actually loaded, asked of the process (L1 D2b).
     "Win32_System_LibraryLoader",
+    # What the test probe asks the platform: the console window's size, and the
+    # input mode that turns a cursor report back into bytes (L1 M1.1).
+    "Win32_System_Console",
     # Who is answering on the pipe, asked of the pipe itself (T5).
     "Win32_System_Pipes",
     "Win32_System_Threading",

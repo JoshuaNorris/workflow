@@ -15,6 +15,12 @@ path = "src/lib.rs"
 name = "wf-daemon"
 path = "src/main.rs"
 
+# A child that answers questions about its own terminal, for the tests that ask
+# whether a resize reached it and whether its cursor query was answered.
+[[bin]]
+name = "wf-probe"
+path = "src/bin/probe.rs"
+
 [dependencies]
 portable-pty.workspace = true
 # The saved tree: one JSON document a person can read and fix (L2 D3).
