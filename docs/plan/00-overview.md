@@ -337,6 +337,10 @@ from inside the app, and git has the last word on which checkouts exist. What is
 M2.5's restart, rebinding and spawn gate, and the rest of M2.6 — idle reaping, graceful kill before
 force, and the D6 spawn-cost measurement; see [02-daemon.md](02-daemon.md).
 
+**Everything still open is listed once, with ids, in [05-tickets.md](05-tickets.md)** *(2026-09-24)* —
+the milestones that remain, and the loose ends gathered out of every finished entry's "not done"
+list so they can be named and batched.
+
 ### M0 — the CI matrix ✔ **DONE 2026-09-23**
 
 *(the plan said half a day with nothing blocking it; the workflow file was an hour, and the rest
