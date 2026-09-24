@@ -542,16 +542,54 @@ afternoon, and it cost nothing to run, because the CLI never got as far as a tur
 Every part is proven — the write against the real CLI under a real pseudoconsole, the wiring by the
 suite — but the whole of it, in the app, with a person watching, is T17's sitting.
 
-- **`StopFailure`, `PermissionRequest` and `Notification` have never been seen live.** A headless
-  run with no permission prompts fires none of them. They are parsed from what the docs and the
-  plan say, and the `Notification` reading is deliberately liberal — an unrecognised one is
-  ignored, because a dot that stays yellow is a smaller lie than one that goes red for nothing.
+### What the red dot is actually made of (T20, 2026-09-24, first half)
 
-  **This is now the most load-bearing unproven thing here, and it has an id: T20.** Q2 was
-  reversed on 2026-09-24, so agents launch with `acceptEdits` and permission prompts are the
-  normal case rather than a case that never happens. These two hooks are the whole of how the
-  tree says which agent wants you, and the late-notice grace was written for precisely the
-  notification nobody has ever received.
+`PermissionRequest` and `Notification` had never fired anywhere. Every test was headless with no
+prompts, so the entire mechanism by which the tree says *which agent wants you* was read out of
+documentation and never once seen. That was tolerable while agents ran with permissions bypassed.
+Since 2026-09-24 they launch with `acceptEdits`, so it is the main thing the tree is for.
+
+**Before spending a live run on it, the CLI itself was read** (v2.1.282), and the reading was
+short. Three corrections, none of which needed a token:
+
+- **`worker_permission_prompt` was missed entirely.** It is a *subagent* asking — which is the
+  question nobody is looking at, and therefore the one the red dot exists for most.
+- **There is an "answered" side, and we listened for none of it.** Saying *yes* to a permission
+  runs the tool, so `PostToolUse` says so and the row goes back to yellow by itself. Saying *no*
+  fires `PermissionDenied`, which this app never asked for — so a refused permission left the row
+  red over a question that had been dealt with, until the agent happened to do something else.
+  `Elicitation` and `ElicitationResult` — an MCP server asking the person a question of its own —
+  were invisible for the same reason.
+- **The old reading was loose in the wrong direction.** It matched the bare word `permission`, so a
+  `permission_granted` would have turned a row red. The ten types the CLI can send are now named
+  one by one, and anything unrecognised has to *look* like a question — in phrases, not in words —
+  or it is ignored.
+
+Two of the ten are judgement calls and are recorded as such: **`agent_completed`** is good news and
+good news is a `Stop`, and **`push_notification`** — the agent deliberately pinging you — is left
+out because it can arrive mid-turn, and a row that says "wants you" while the agent is still
+working is the wrong kind of wrong.
+
+**And a live run now leaves evidence instead of a memory.** `WORKFLOW_HOOK_LOG=<file>` makes the
+listener keep every payload as it arrived, one JSON object per line — **including the ones it
+turned away**, because "nothing arrived" and "something arrived and we refused it" are the two
+answers a live run is trying to tell apart, and from the row they look identical. Off unless asked
+for: the port is reachable by anything local, and a log nobody asked for is a disk anything local
+can fill. `hooks.rs` became `hooks/mod.rs` and `hooks/listen.rs` on the way, at the 500-line rule —
+the vocabulary, which is the part that has to be right, is now in a file with no HTTP in it.
+
+*What is still owed, and it is the whole point:* **none of this has met a real permission prompt
+either.** The corrections are better founded than what they replace, because they come from the
+program rather than from prose. But a person still has to sit in front of the app, let an agent ask
+for something, and watch the row. That is T17's sitting as well, and the recorder is there so the
+sitting leaves a file rather than an impression.
+
+- **`StopFailure`, `PermissionRequest` and `Notification` have still never been seen live**
+  (**T20**, half answered 2026-09-24 — see *What the red dot is actually made of* above). What
+  changed is that the reading of them comes out of the CLI now rather than out of prose, that the
+  answered side of a question is listened for at all, and that a live run keeps its payloads. What
+  has not changed is that no permission prompt has ever reached this app. The late-notice grace in
+  particular was written for a notification nobody has ever received.
 - **Nothing resumes after the daemon restarts.** Sessions survive the UI closing, not the daemon
   dying (overview, Josh's answer 2), so this is the decision holding rather than an omission.
 - ~~**A worktree we cut is not reconciled against git.**~~ **Done at M2.4 (2026-09-23)**: removing

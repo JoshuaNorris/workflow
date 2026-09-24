@@ -17,33 +17,49 @@
 //! * [`HookServer`] is the listener they POST to: loopback, one URL per agent,
 //!   a bearer token per agent. Any local process can reach a loopback port on
 //!   Windows, so the token is what stands between another process and a
-//!   session's status.
+//!   session's status. It is in [`listen`], with the HTTP reading and the
+//!   payload recorder a live run leaves its evidence in; this file is the
+//!   vocabulary, which is the part that has to be right.
 //!
 //! `SessionStart` is not asked for. HTTP hooks are not supported for it
 //! (verified), and minting our own session id (L4 D3) means we never needed it.
 
-use std::collections::HashMap;
 use std::io;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
 
-use crate::rand;
+pub mod listen;
+
+pub use listen::{HookServer, Hooks};
 
 /// The events we ask for, and why each one is worth a row in the file:
-/// what starts a turn, what a turn is doing, what stops it, and what a
-/// subagent is up to — the last pair being the spike's finding and the reason
-/// a green dot can be trusted at all.
+/// what starts a turn, what a turn is doing, what stops it, what a subagent is
+/// up to — the last pair being the spike's finding and the reason a green dot
+/// can be trusted at all — and **what is waiting on a person, and what stops
+/// waiting**.
+///
+/// That last pair is T20's. The red dot was built out of `PermissionRequest`
+/// and `Notification` alone, read from the documentation, and neither had ever
+/// fired anywhere: every test was headless with no prompts. Reading the CLI
+/// itself (v2.1.282) turned up two more that belong here on the same argument:
+///
+/// * **`PermissionDenied`** — the other end of a permission. Saying *yes*
+///   produces a `PostToolUse`, so the row goes back to yellow on its own;
+///   saying *no* produced nothing we listened for, so the row stayed red over
+///   a question that had been answered until the agent happened to do
+///   something else.
+/// * **`Elicitation` / `ElicitationResult`** — an MCP server asking the person
+///   a question of its own. It blocks the turn exactly as a permission does
+///   and was invisible here.
 pub const EVENTS: &[&str] = &[
     "UserPromptSubmit",
     "PreToolUse",
     "PostToolUse",
     "PermissionRequest",
+    "PermissionDenied",
+    "Elicitation",
+    "ElicitationResult",
     "Notification",
     "SubagentStart",
     "SubagentStop",
@@ -71,8 +87,15 @@ pub enum HookEvent {
     /// A tool finished — which is also the first word that a permission was
     /// answered, because saying yes fires no hook of its own.
     ToolDone,
-    /// It wants a person: a permission, a question it asked, an idle prompt.
+    /// It wants a person: a permission, a question it asked, an idle prompt,
+    /// an MCP server elicitation.
     Asking,
+    /// A person dealt with whatever was waiting for them. Saying *yes* to a
+    /// permission never arrives this way — that is a `PostToolUse`, because
+    /// the tool then runs — so this is the *other* answers: a permission
+    /// refused, an elicitation answered or dismissed. Without it a red row
+    /// stayed red after the question had been dealt with.
+    Answered,
     SubagentStart {
         id: String,
     },
@@ -156,7 +179,8 @@ impl HookEvent {
                 }
             }
             "PostToolUse" => Some(HookEvent::ToolDone),
-            "PermissionRequest" => Some(HookEvent::Asking),
+            "PermissionRequest" | "Elicitation" => Some(HookEvent::Asking),
+            "PermissionDenied" | "ElicitationResult" => Some(HookEvent::Answered),
             "Notification" => wants_a_person(&payload).then_some(HookEvent::Asking),
             "SubagentStart" => Some(HookEvent::SubagentStart {
                 id: payload.agent_id.unwrap_or_default(),
@@ -194,28 +218,78 @@ impl HookEvent {
     }
 }
 
+/// The `notification_type`s that mean a person is being waited on.
+///
+/// **Taken out of the CLI rather than out of the documentation** (T20,
+/// v2.1.282). The plan named three and had seen none of them: `permission_prompt`
+/// and `idle_prompt` are real, `agent_needs_input` is real, and
+/// `worker_permission_prompt` — a *subagent* asking — was missed entirely,
+/// which is the one that matters most, since a subagent's question is the one
+/// nobody is looking at.
+const ASKS: &[&str] = &[
+    "permission_prompt",
+    "worker_permission_prompt",
+    "idle_prompt",
+    "agent_needs_input",
+];
+
+/// And the ones that do not, named rather than left to a substring rule.
+///
+/// The old rule matched the bare word `permission`, which would have reddened
+/// a row for a hypothetical `permission_granted` as readily as for a question.
+/// Two here are judgement calls rather than obvious:
+///
+/// * **`agent_completed`** is good news, and good news is a `Stop`. A row that
+///   went red on finishing would erase the one signal this product is for.
+/// * **`push_notification`** is the agent deliberately pinging you, and it is
+///   tempting. It is left out because it can arrive mid-turn, and a row that
+///   says "wants you" while the agent is still working is the wrong kind of
+///   wrong: a missed red dot stays yellow, a wrong one is a lie.
+const DOES_NOT_ASK: &[&str] = &[
+    "agent_completed",
+    "auth_success",
+    "push_notification",
+    "computer_use_exit",
+    "elicitation_response",
+    "elicitation_complete",
+];
+
 /// Whether a `Notification` is one that wants a human.
 ///
-/// Read by what it says rather than by an exact set, because the set is
-/// undocumented and was not observed live. A notification we do not recognise
-/// is ignored, which is the safe direction: a missed red dot is a dot that
-/// stays yellow, and a wrong red dot is a lie.
+/// The named sets decide. Anything else falls back to what the notice *says* —
+/// in phrases rather than in bare words, so that a type we have never seen has
+/// to look like a question rather than merely mention one. A notification we
+/// still cannot place is ignored, which is the safe direction.
 fn wants_a_person(payload: &Payload) -> bool {
-    let what = payload
+    let kind = payload
         .notification_type
         .clone()
-        .or_else(|| payload.message.clone())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    if ASKS.contains(&kind.as_str()) {
+        return true;
+    }
+    if DOES_NOT_ASK.contains(&kind.as_str()) {
+        return false;
+    }
+    let said = if kind.is_empty() {
+        payload.message.clone().unwrap_or_default()
+    } else {
+        kind
+    }
+    .to_ascii_lowercase();
     [
-        "permission",
-        "idle",
+        "permission_prompt",
+        "permission to",
         "needs_input",
         "needs input",
-        "waiting",
+        "needs your",
+        "waiting for you",
+        "waiting for your",
+        "idle_prompt",
     ]
     .iter()
-    .any(|word| what.contains(word))
+    .any(|phrase| said.contains(phrase))
 }
 
 /// The per-session settings file.
@@ -249,167 +323,6 @@ impl Settings {
         format!(r#"{{"hooks":{{{}}}}}"#, events.join(","))
     }
 }
-
-/// The loopback listener. One for the daemon, not one per session.
-pub struct HookServer {
-    addr: SocketAddr,
-    tokens: Mutex<HashMap<u64, String>>,
-    events: mpsc::UnboundedSender<(u64, HookEvent)>,
-}
-
-/// The most we will read of one POST. Generous for a hook payload, and a limit
-/// rather than none, because the port is reachable by anything local.
-const MAX_BODY: usize = 1 << 20;
-
-/// And the most of its request line and headers, for the same reason.
-const MAX_HEAD: usize = 16 * 1024;
-
-/// How long one connection may take to say what it wants. A hook that has not
-/// finished asking by now is not a hook.
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
-
-impl HookServer {
-    /// Take a port on loopback. Answers with the server and the stream of
-    /// events every agent will report on.
-    pub async fn bind() -> io::Result<(Arc<HookServer>, Hooks, TcpListener)> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let addr = listener.local_addr()?;
-        let (events, rx) = mpsc::unbounded_channel();
-        let server = Arc::new(HookServer {
-            addr,
-            tokens: Mutex::new(HashMap::new()),
-            events,
-        });
-        Ok((server, rx, listener))
-    }
-
-    /// Give this agent a token and its own URL. Called before the process is
-    /// spawned, which is the whole point of minting the id ourselves.
-    pub fn register(&self, agent: u64) -> String {
-        let token = rand::token();
-        self.tokens
-            .lock()
-            .expect("hook tokens")
-            .insert(agent, token.clone());
-        token
-    }
-
-    pub fn forget(&self, agent: u64) {
-        self.tokens.lock().expect("hook tokens").remove(&agent);
-    }
-
-    pub fn url(&self, agent: u64) -> String {
-        format!("http://127.0.0.1:{}/hooks/{agent}", self.addr.port())
-    }
-
-    pub fn port(&self) -> u16 {
-        self.addr.port()
-    }
-
-    /// Serve until the listener is dropped.
-    pub async fn run(self: Arc<Self>, listener: TcpListener) {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
-            };
-            let server = Arc::clone(&self);
-            tokio::spawn(async move {
-                // **Every connection is on a clock, and the clock starts before
-                // the token is checked.** Reading a request is the part of this
-                // an unauthorised caller controls: a `Content-Length` that
-                // never arrives, or a header line with no end to it, would
-                // otherwise hold a task and its buffers open for ever, and
-                // nothing caps how many of those another local process may
-                // open at once.
-                let _ = tokio::time::timeout(PATIENCE, server.one(stream)).await;
-            });
-        }
-    }
-
-    async fn one(&self, mut stream: TcpStream) -> io::Result<()> {
-        let (r, mut w) = stream.split();
-        // Capped, so the head of a request cannot grow without limit either.
-        let mut reader = BufReader::new(r).take(MAX_HEAD as u64);
-
-        let mut line = String::new();
-        reader.read_line(&mut line).await?;
-        let mut words = line.split_whitespace();
-        let method = words.next().unwrap_or_default().to_string();
-        let target = words.next().unwrap_or_default().to_string();
-
-        let mut length = 0usize;
-        let mut bearer = String::new();
-        loop {
-            let mut header = String::new();
-            if reader.read_line(&mut header).await? == 0 || header.trim().is_empty() {
-                break;
-            }
-            let (name, value) = header.split_once(':').unwrap_or_default();
-            match name.trim().to_ascii_lowercase().as_str() {
-                "content-length" => length = value.trim().parse().unwrap_or(0),
-                "authorization" => {
-                    let value = value.trim();
-                    bearer = value
-                        .strip_prefix("Bearer ")
-                        .unwrap_or(value)
-                        .trim()
-                        .to_string();
-                }
-                _ => {}
-            }
-        }
-
-        // The head's budget is spent; the body gets its own.
-        let mut reader = reader.into_inner().take(MAX_BODY as u64);
-        let mut body = vec![0u8; length.min(MAX_BODY)];
-        reader.read_exact(&mut body).await?;
-        let body = String::from_utf8_lossy(&body);
-
-        let answer = match method == "POST" && self.accept(&target, &bearer, &body) {
-            true => "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
-            // Deliberately the same answer for a bad token and an unknown
-            // agent: neither tells a caller which it got wrong.
-            false => "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        };
-        w.write_all(answer.as_bytes()).await?;
-        w.flush().await
-    }
-
-    /// Authorise and deliver. False means the answer is a 401.
-    fn accept(&self, target: &str, bearer: &str, body: &str) -> bool {
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        let Some(agent) = path
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .and_then(|id| id.parse::<u64>().ok())
-        else {
-            return false;
-        };
-        let expected = self
-            .tokens
-            .lock()
-            .expect("hook tokens")
-            .get(&agent)
-            .cloned();
-        // Not constant-time. The token is 128 bits over loopback and the
-        // attacker who could use a timing difference here can read our memory.
-        if expected.is_none_or(|want| want != bearer) {
-            return false;
-        }
-        let event = query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("event="))
-            .unwrap_or_default();
-        if let Some(event) = HookEvent::parse(event, body) {
-            let _ = self.events.send((agent, event));
-        }
-        true
-    }
-}
-
-/// Every agent's reports, in the order they arrive.
-pub type Hooks = mpsc::UnboundedReceiver<(u64, HookEvent)>;
 
 #[cfg(test)]
 mod tests {
@@ -494,17 +407,80 @@ mod tests {
         );
     }
 
+    fn notification(kind: &str) -> Option<HookEvent> {
+        HookEvent::parse(
+            "Notification",
+            &format!(r#"{{"hook_event_name":"Notification","notification_type":"{kind}"}}"#),
+        )
+    }
+
     #[test]
-    fn a_notification_is_read_by_what_it_says() {
-        let asks = r#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#;
+    fn every_notification_the_cli_can_send_is_placed() {
+        // The full set, read out of v2.1.282 rather than out of the docs
+        // (T20). Every one of these is decided by name; none of them reaches
+        // the fallback.
+        for asks in ASKS {
+            assert_eq!(notification(asks), Some(HookEvent::Asking), "{asks}");
+        }
+        for quiet in DOES_NOT_ASK {
+            assert_eq!(notification(quiet), None, "{quiet}");
+        }
+        // And the two that are easiest to get wrong, said outright: finishing
+        // is not a question, and a subagent's question is.
+        assert_eq!(notification("agent_completed"), None);
         assert_eq!(
-            HookEvent::parse("Notification", asks),
+            notification("worker_permission_prompt"),
             Some(HookEvent::Asking)
         );
-        // Unrecognised: ignored rather than guessed at. A dot that stays
-        // yellow is a smaller lie than one that goes red for nothing.
-        let chatter = r#"{"hook_event_name":"Notification","notification_type":"tip_of_the_day"}"#;
+    }
+
+    #[test]
+    fn a_type_nobody_has_seen_has_to_look_like_a_question() {
+        // Unrecognised: read by what it says, and ignored if that is not a
+        // question. A dot that stays yellow is a smaller lie than one that
+        // goes red for nothing.
+        assert_eq!(notification("tip_of_the_day"), None);
+        // The old rule matched the bare word `permission`, so this would have
+        // reddened a row for something being *granted*.
+        assert_eq!(notification("permission_granted"), None);
+        assert_eq!(
+            notification("mcp_permission_prompt"),
+            Some(HookEvent::Asking)
+        );
+        // No type at all: what the notice says, in phrases.
+        let by_message = r#"{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash"}"#;
+        assert_eq!(
+            HookEvent::parse("Notification", by_message),
+            Some(HookEvent::Asking)
+        );
+        let chatter = r#"{"hook_event_name":"Notification","message":"Claude finished the thing"}"#;
         assert_eq!(HookEvent::parse("Notification", chatter), None);
+    }
+
+    #[test]
+    fn the_other_end_of_a_question_arrives_too() {
+        // Saying yes is a `PostToolUse`; saying no was nothing at all until
+        // T20 (v2.1.282 sends `PermissionDenied`, and the plan never asked for
+        // it), so a refused permission left the row red over a question that
+        // had been answered.
+        let denied =
+            r#"{"hook_event_name":"PermissionDenied","tool_name":"Bash","reason":"user_refused"}"#;
+        assert_eq!(
+            HookEvent::parse("PermissionDenied", denied),
+            Some(HookEvent::Answered)
+        );
+        // An MCP server's own question blocks a turn the same way a permission
+        // does, and was invisible here.
+        let asked = r#"{"hook_event_name":"Elicitation","mcp_server_name":"linear","message":"Which team?"}"#;
+        assert_eq!(
+            HookEvent::parse("Elicitation", asked),
+            Some(HookEvent::Asking)
+        );
+        let answered = r#"{"hook_event_name":"ElicitationResult","mcp_server_name":"linear","action":"decline"}"#;
+        assert_eq!(
+            HookEvent::parse("ElicitationResult", answered),
+            Some(HookEvent::Answered)
+        );
     }
 
     #[test]

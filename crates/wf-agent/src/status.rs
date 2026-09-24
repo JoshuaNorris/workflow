@@ -167,6 +167,17 @@ impl Machine {
                 }
                 self.state = State::Waiting;
             }
+            HookEvent::Answered => {
+                // Whatever was waiting has been dealt with, so the row stops
+                // saying it wants you (T20). Only from `Waiting`: a refusal or
+                // a dismissal is not news about a turn that has already ended,
+                // and talking a finished or failed row back into working would
+                // be the same mistake the late notice was guarded against, in
+                // the other direction.
+                if self.state == State::Waiting {
+                    self.working(now);
+                }
+            }
             HookEvent::SubagentStart { id } => {
                 // Joins the set, but does **not** clear a held `Stop`: the
                 // foreground turn really did end, and it is the last subagent
@@ -458,6 +469,57 @@ mod tests {
         // Saying yes fires no hook of its own; the gated tool simply runs, and
         // its `PostToolUse` is the first word that the person answered.
         assert!(m.on(&HookEvent::ToolDone, t));
+        assert_eq!(m.status(), status::RUNNING);
+    }
+
+    #[test]
+    fn saying_no_to_a_question_also_turns_the_row_back() {
+        // T20. Saying *yes* runs the tool, so `PostToolUse` says so; saying
+        // *no* runs nothing, and until `PermissionDenied` was asked for there
+        // was no word of it at all — the row stayed red over a question that
+        // had been answered, until the agent happened to do something else.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(&HookEvent::Asking, t);
+        assert_eq!(m.status(), status::NEEDS_FEEDBACK);
+        assert!(m.on(&HookEvent::Answered, t));
+        assert_eq!(m.status(), status::RUNNING);
+    }
+
+    #[test]
+    fn an_answer_with_nothing_waiting_on_it_changes_nothing() {
+        // The guard that keeps this from being the late notice in reverse: a
+        // refusal or a dismissal must not talk a finished or failed turn back
+        // into a working one.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(&stop(), t);
+        assert_eq!(m.status(), status::FINISHED_UNREAD);
+        assert!(!m.on(&HookEvent::Answered, t + LATE_NOTICE * 20));
+        assert_eq!(m.status(), status::FINISHED_UNREAD);
+
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(
+            &HookEvent::Failed {
+                why: "rate_limit".into(),
+            },
+            t,
+        );
+        assert!(!m.on(&HookEvent::Answered, t));
+        assert_eq!(m.status(), status::FAILED);
+    }
+
+    #[test]
+    fn answering_leaves_the_late_notice_guard_armed() {
+        // The notice is sent from a timer once a dialog has sat untouched, so
+        // one can land just after the answer — including the answer that is a
+        // refusal, which is the path T20 added.
+        let (mut m, t) = machine();
+        m.on(&prompt(), t);
+        m.on(&HookEvent::Asking, t);
+        m.on(&HookEvent::Answered, t);
+        assert!(!m.on(&HookEvent::Asking, t + LATE_NOTICE / 2));
         assert_eq!(m.status(), status::RUNNING);
     }
 

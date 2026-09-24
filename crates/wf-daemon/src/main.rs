@@ -86,6 +86,12 @@ async fn hook_channel(daemon: &Arc<Daemon>) {
     match HookServer::bind().await {
         Ok((server, hooks, listener)) => {
             log(format_args!("hooks on 127.0.0.1:{}", server.port()));
+            if let Some(path) = server.recording() {
+                log(format_args!(
+                    "keeping every hook payload in {}",
+                    path.display()
+                ));
+            }
             daemon.with_hooks(Arc::clone(&server));
             tokio::spawn(server.run(listener));
             tokio::spawn(agents(Arc::clone(daemon), hooks));
