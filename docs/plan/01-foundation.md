@@ -514,11 +514,17 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   the way `vt100` does and passed that on as a warning to whoever built Layer 1. The warning was
   inherited from `vt100` and does not apply. See L3's M3.6/M3.7 entries, now corrected.
 
-  *Not done:* **codex** is not installed on either machine and **htop** is not on the Ubuntu, so
-  neither is here; `top` covers the same ground as htop. There is no Linux recording of Claude
-  Code, because the `claude` on that machine's `PATH` is the Windows one reached through `/mnt/c`.
-  And nothing runs the recorders on a schedule — a fixture ages the day the CLI's UI changes, and
-  nothing will say so.
+  **codex is deliberately not here** (Josh, 2026-09-24). It is the CLI whose inline viewport is the
+  reason this case exists at all, and it is installed on neither machine. Asked whether to install
+  it just to record it, the answer was no, and the reason is the right one: the rule it motivated
+  is now asserted in both directions, which is stronger than one recording of it, and a recording
+  would only age. If codex is ever actually used here, record it then — the recorder is one
+  command.
+
+  *Not done:* **htop** is not on the Ubuntu, so `top` covers that ground instead. There is no
+  Linux recording of Claude Code, because the `claude` on that machine's `PATH` is the Windows one
+  reached through `/mnt/c`. And nothing runs the recorders on a schedule — a fixture ages the day
+  the CLI's UI changes, and nothing will say so (**T19**).
 
 *(M1.7 was here; it is **R2** in the restore series below.)*
 

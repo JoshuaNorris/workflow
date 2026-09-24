@@ -786,3 +786,151 @@ async fn the_progress_signal_reaches_the_row() {
         .until_status_within(at.session, status::RUNNING, Duration::from_secs(30))
         .await;
 }
+
+/// **Nothing reports a cancelled turn.** (T18, from T11. Run 2026-09-24.)
+///
+/// T11 disproved half of M4.5's premise: Claude Code sends no `OSC 9;4`, so the
+/// emulator route to cancel detection is empty. The other half — that no hook
+/// fires when a person presses Esc — was inherited from nebula and had never
+/// been tested here. It holds. A turn forty numbers deep, interrupted, with the
+/// pane showing `Interrupted - What should Claude do instead?`, produced **no
+/// hook at all** in the forty-five seconds after. So both routes are empty and
+/// T18 is a real decision rather than a missing line of code.
+///
+/// This stays as a test rather than a note because the day it starts failing is
+/// the day T18 answers itself for free.
+///
+/// It launches the CLI **interactively**, which the other live test cannot: a
+/// directory the CLI has not seen before opens with a trust prompt only a
+/// person can answer. So it runs in this repository, which is already trusted
+/// on a machine that has used the CLI here — and that is a real limit on where
+/// this test can run at all.
+///
+/// The prompt asks for something long and toolless, the Esc goes in while it is
+/// still going, and every hook that arrives is printed with the moment it
+/// arrived. `agents` is deliberately not running: the events are read raw
+/// rather than after the status machine has had its way with them.
+///
+/// **It launches without a permission mode**, which the app itself never does.
+/// The app launches with `bypassPermissions`, and the CLI answers that with a
+/// full-screen warning that has to be accepted before anything else happens —
+/// found by the first run of this test, and the first time anyone here has
+/// watched an interactive launch (T3). Pressing "Yes, I accept" from a test is
+/// not something to automate, and the permission mode has nothing to do with
+/// what a cancelled turn reports, so the flag is dropped through the harness
+/// seam instead.
+///
+/// Ignored by default: it needs the CLI installed and logged in, it talks to
+/// the network, and it spends tokens. Run it deliberately:
+/// `cargo test -p wf-daemon --test agent -- --ignored --nocapture cancelled`
+#[tokio::test]
+#[ignore = "launches a real agent interactively: needs Claude Code, the network, and tokens"]
+async fn what_a_cancelled_turn_reports() {
+    let working = Duration::from_secs(60);
+    let after_escape = Duration::from_secs(45);
+
+    let daemon: Arc<Daemon> = Daemon::new();
+    let state = std::env::temp_dir().join(format!("workflow-cancel-{}", std::process::id()));
+    daemon.with_state_dir(state);
+    let (server, mut hooks, hook_listener) = HookServer::bind().await.expect("a loopback port");
+    daemon.with_hooks(Arc::clone(&server));
+    tokio::spawn(server.run(hook_listener));
+
+    // This repository: the one directory on this machine the CLI is certain to
+    // trust, which is what makes an interactive launch possible at all.
+    let cwd = std::env::current_dir()
+        .expect("a working directory")
+        .parent()
+        .expect("crates/")
+        .parent()
+        .expect("the repository")
+        .to_path_buf();
+    let project = daemon.add_project(&cwd).expect("a project");
+    // No `--permission-mode`, so no warning dialog to get past. See above.
+    let unattended = Harness {
+        permission_mode_flag: None,
+        ..wf_agent::harness::CLAUDE_CODE
+    };
+    let session = daemon
+        .start_agent_with(
+            &unattended,
+            project,
+            None,
+            "Count slowly from 1 to 200, one number per line, with a sentence \
+             of your own between each. Use no tools."
+                .into(),
+        )
+        .expect("claude launches");
+
+    let started = std::time::Instant::now();
+    let mut seen: Vec<(Duration, String)> = Vec::new();
+
+    // Wait for the turn to be under way, then interrupt it.
+    let first = timeout(working, hooks.recv()).await;
+    if let Ok(Some((_, event))) = first {
+        seen.push((started.elapsed(), format!("{event:?}")));
+    }
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    let live = daemon.session(session).expect("the session");
+    println!("--- the pane, just before Esc ---\n{}", pane(&live));
+    live.write(b"\x1b");
+    let escaped = started.elapsed();
+    println!("--- Esc written at {escaped:?} ---");
+
+    // Everything that arrives afterwards, for long enough that a slow report
+    // would still be caught.
+    let deadline = tokio::time::Instant::now() + after_escape;
+    loop {
+        match timeout(Duration::from_millis(500), hooks.recv()).await {
+            Ok(Some((_, event))) => seen.push((started.elapsed(), format!("{event:?}"))),
+            Ok(None) => break,
+            Err(_) if tokio::time::Instant::now() >= deadline => break,
+            Err(_) => {}
+        }
+    }
+
+    println!("--- the pane, after Esc ---\n{}", pane(&live));
+    println!("--- every hook, and when ---");
+    for (at, event) in &seen {
+        let mark = if *at > escaped { "after " } else { "before" };
+        println!("  {mark} {:>6}ms  {event}", at.as_millis());
+    }
+    let after: Vec<&String> = seen
+        .iter()
+        .filter(|(at, _)| *at > escaped)
+        .map(|(_, event)| event)
+        .collect();
+    println!("--- {} hook(s) after Esc: {after:?} ---", after.len());
+
+    // The turn really was running, or this measures nothing.
+    assert!(
+        seen.iter().any(|(_, event)| event.starts_with("Prompt")),
+        "the turn never started, so the Esc cancelled nothing"
+    );
+    assert!(
+        after.is_empty(),
+        "something now reports a cancelled turn: {after:?}. That is good news          — T18 may be answerable with this instead of a timeout or a scrape.          Read what arrived and update the status machine."
+    );
+}
+
+/// A session's screen as text, trailing blank lines dropped.
+fn pane(session: &wf_daemon::session::Session) -> String {
+    let grid = session.grid();
+    let mut lines: Vec<String> = grid
+        .lines
+        .iter()
+        .map(|line| {
+            line.0
+                .iter()
+                .filter(|cell| cell.1 != 0)
+                .map(|cell| cell.0)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}

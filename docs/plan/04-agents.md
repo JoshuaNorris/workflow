@@ -421,6 +421,30 @@ a worktree away says that uncommitted work goes with it, which it always did.
   The honest options are **T18**: ask the CLI for a hook that fires on cancel, or watch the pane
   for the input prompt coming back, or accept a timeout. All three are a decision rather than a
   fix, so this is a ticket and not a line of code.
+
+- **And no hook fires either — checked the same day, because nobody here had.** The claim that
+  Esc fires nothing came from nebula and was carried into this plan untested. It holds:
+  `wf-daemon/tests/agent.rs::what_a_cancelled_turn_reports` launches the real CLI interactively,
+  lets a turn get forty numbers deep, writes an Esc, and watches the hook channel for
+  forty-five seconds. The pane shows `Interrupted - What should Claude do instead?`. **Nothing
+  arrives.** Run twice.
+
+  It is left as a test rather than a note on purpose: the day it starts failing is the day T18
+  answers itself for free, and the assertion says so.
+
+  Two things that run found which were not what it was looking for:
+
+  - **The app's own launch opens a modal a person has to answer.** `start_agent_with` launches
+    with `bypassPermissions` (Josh's answer of 2026-09-23, agents run unattended), and the CLI
+    answers that with a full-screen warning — *"In Bypass Permissions mode, Claude Code will not
+    ask for your approval…"*, with `No, exit` selected — that blocks everything until somebody
+    presses Enter on `Yes, I accept`. The first prompt sits behind it unread. **This is T3's
+    unproven case, and this is the first time anyone here has watched it.** The probe sidesteps
+    it by dropping the permission-mode flag through the harness seam, which is what that seam is
+    for; the app cannot, and what the app should do about it is T3's to answer now that there is
+    something concrete to answer.
+  - **The pane says `Interrupted` in so many words**, which is the string option C of T18 would
+    key on if it is ever chosen. Worth knowing; still version-brittle, still scraping.
 - **`StopFailure`, `PermissionRequest` and `Notification` have never been seen live.** A headless
   run with no permission prompts fires none of them. They are parsed from what the docs and the
   plan say, and the `Notification` reading is deliberately liberal — an unrecognised one is
