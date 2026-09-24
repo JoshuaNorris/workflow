@@ -7,8 +7,13 @@
 //! Windows and a process group on unix.
 //!
 //! The grandchild is deliberately one that survives the polite path — it
-//! ignores the interrupt, the way a backgrounded process is entitled to — so
-//! what this proves is the hold and not the courtesy.
+//! ignores the interrupt and the hangup, the way a backgrounded process is
+//! entitled to — so what this proves is the hold and not the courtesy.
+//!
+//! The third test is the one that could not be written with the library alone:
+//! a real daemon, killed outright, must take its sessions' trees with it. That
+//! is the kill-on-close half of the job object, and nothing about it is
+//! exercised by a tidy shutdown, which terminates the job by hand.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,6 +26,13 @@ use wf_daemon::Daemon;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// Shorten the grace every stop waits out. The escalation is the same; what
+/// changes is that a test which is about containment does not spend most of
+/// its time being polite.
+fn hurry() {
+    std::env::set_var("WORKFLOW_GRACE_MS", "400");
+}
+
 /// A file of this test's own, gone before it starts and after it ends.
 fn scratch(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("workflow-{name}-{}.pid", std::process::id()));
@@ -28,11 +40,11 @@ fn scratch(name: &str) -> PathBuf {
     path
 }
 
-/// Run something that starts a grandchild, write the grandchild's process id
-/// to `pidfile`, and then sit there.
-fn starts_a_grandchild(cwd: &Path, pidfile: &Path) -> Spawn {
+/// What to run to start a grandchild that outlives its parent and writes its
+/// own process id to `pidfile`, as a program and its arguments.
+fn grandchild_maker(pidfile: &Path) -> (String, Vec<String>) {
     let pid = pidfile.display().to_string();
-    let (program, args) = if cfg!(windows) {
+    if cfg!(windows) {
         // `Start-Process` is a launch of its own rather than a pipeline child,
         // so the grandchild is not tied to this shell's lifetime and does not
         // die with it — which is exactly the leak the job object is for.
@@ -51,11 +63,18 @@ fn starts_a_grandchild(cwd: &Path, pidfile: &Path) -> Spawn {
             ],
         )
     } else {
-        // Asynchronous, so the shell sets the child's interrupt to ignored —
-        // and `exec` keeps that disposition on the program that replaces it.
-        let script = format!("sh -c 'echo $$ > {pid}; exec sleep 300' & sleep 300");
+        // Asynchronous, so the shell sets the child's interrupt to ignored,
+        // and the trap adds the hangup; `exec` keeps both dispositions on the
+        // program that replaces the shell. So the grandchild survives
+        // everything but the force, which is the leg under test.
+        let script =
+            format!("sh -c 'trap \"\" HUP INT; echo $$ > {pid}; exec sleep 300' & sleep 300");
         ("/bin/sh".to_string(), vec!["-c".to_string(), script])
-    };
+    }
+}
+
+fn starts_a_grandchild(cwd: &Path, pidfile: &Path) -> Spawn {
+    let (program, args) = grandchild_maker(pidfile);
     Spawn {
         program: program.into(),
         args,
@@ -95,6 +114,7 @@ async fn until_gone(pid: u32) {
 
 #[tokio::test]
 async fn ending_a_session_ends_what_its_child_started() {
+    hurry();
     let cwd = std::env::current_dir().expect("a working directory");
     let pidfile = scratch("grandchild");
     let daemon = Daemon::new();
@@ -110,7 +130,10 @@ async fn ending_a_session_ends_what_its_child_started() {
     tokio::task::spawn_blocking(move || held.stop())
         .await
         .expect("stopping finishes");
-    until_gone(grandchild).await;
+    // Nothing to wait for: stopping does not return until the tree is quiet,
+    // which is the promise `reclaim` leans on when it removes the directory
+    // those processes were sitting in.
+    assert!(!alive(grandchild), "the grandchild went with the session");
 
     // And a session we ended reports no exit code, rather than whatever number
     // the platform attaches to a process it was told to terminate.
@@ -133,6 +156,7 @@ async fn ending_a_session_ends_what_its_child_started() {
 /// session's whole process tree with it, not just the children it spawned.
 #[tokio::test]
 async fn a_daemon_stopping_leaves_no_grandchildren_behind() {
+    hurry();
     let cwd = std::env::current_dir().expect("a working directory");
     let pidfile = scratch("orphan");
     let daemon = Daemon::new();
@@ -150,4 +174,121 @@ async fn a_daemon_stopping_leaves_no_grandchildren_behind() {
         .expect("shutdown finishes");
     until_gone(grandchild).await;
     let _ = std::fs::remove_file(&pidfile);
+}
+
+/// The kill-on-close half, which nothing else here touches.
+///
+/// A tidy shutdown terminates each job by hand, so it would pass with the flag
+/// removed. What the flag is *for* is the untidy case: a daemon that panics or
+/// is killed outright loses its handles, the job closes with them, and
+/// everything inside dies. Proving that needs a real daemon in a process of
+/// its own and a kill it cannot run any code after.
+///
+/// Windows only, because the guarantee is: unix has no equivalent of a handle
+/// whose closing ends a process group, and a daemon killed with `SIGKILL`
+/// there really does leave its sessions running.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_daemon_killed_outright_takes_the_trees_with_it() {
+    use std::process::{Command, Stdio};
+
+    use wf_core::codec;
+    use wf_core::proto::{Entity, Event, Request};
+    use wf_core::transport;
+    use wf_core::WIRE_FINGERPRINT;
+
+    /// Kills the daemon however this test ends, so a failure does not leave a
+    /// stray one holding a pipe name.
+    struct Daemonised(std::process::Child);
+    impl Drop for Daemonised {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+        }
+    }
+
+    let cwd = std::env::current_dir().expect("a working directory");
+    let pidfile = scratch("outright");
+    let instance = format!("contain-kill-{}", std::process::id());
+    let data = std::env::temp_dir().join(format!("workflow-{instance}"));
+    let name = transport::address(&instance);
+
+    // A real daemon, in a process of its own, holding a shell we can type into.
+    let mut daemon = Daemonised(
+        Command::new(env!("CARGO_BIN_EXE_wf-daemon"))
+            .current_dir(&cwd)
+            .env("WORKFLOW_INSTANCE", &instance)
+            .env("WORKFLOW_DATA_DIR", &data)
+            .env("WORKFLOW_SHELL", "powershell.exe")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the daemon binary"),
+    );
+
+    let mut stream = timeout(PATIENCE, async {
+        loop {
+            if let Ok(stream) = transport::connect(&name).await {
+                return stream;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("it comes up");
+    codec::write(
+        &mut stream,
+        &Request::Hello {
+            fingerprint: WIRE_FINGERPRINT,
+        },
+    )
+    .await
+    .expect("hello");
+    codec::write(&mut stream, &Request::Subscribe)
+        .await
+        .expect("subscribe");
+
+    let session = timeout(PATIENCE, async {
+        loop {
+            match codec::read::<_, Event>(&mut stream).await {
+                Ok(Some(Event::Snapshot { entities })) => {
+                    if let Some(id) = entities.iter().find_map(|e| match e {
+                        Entity::Session(s) => Some(s.id),
+                        _ => None,
+                    }) {
+                        return id;
+                    }
+                }
+                Ok(Some(_)) => {}
+                _ => panic!("the daemon stopped talking"),
+            }
+        }
+    })
+    .await
+    .expect("a shell to type into");
+
+    // Typed at its prompt, because the daemon only ever starts one program of
+    // its own and this test needs that program to start something else.
+    let (_, args) = grandchild_maker(&pidfile);
+    let typed = format!("{}\r", args.last().expect("the script"));
+    codec::write(
+        &mut stream,
+        &Request::Input {
+            session,
+            data: typed.into_bytes(),
+        },
+    )
+    .await
+    .expect("input");
+
+    let grandchild = grandchild(&pidfile).await;
+    assert!(alive(grandchild), "the grandchild is running to begin with");
+
+    // No shutdown, no notice, nothing it can run code after.
+    daemon.0.kill().expect("kill the daemon");
+    let _ = daemon.0.wait();
+    until_gone(grandchild).await;
+
+    let _ = std::fs::remove_file(&pidfile);
+    let _ = std::fs::remove_dir_all(&data);
 }

@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
 
 use tokio::sync::broadcast;
 
@@ -49,7 +48,7 @@ pub const OPENING_SIZE: (u16, u16) = (80, 24);
 
 pub struct Daemon {
     world: Mutex<World>,
-    sessions: Mutex<HashMap<EntityId, Arc<Session>>>,
+    pub(crate) sessions: Mutex<HashMap<EntityId, Arc<Session>>>,
     deltas: broadcast::Sender<Event>,
     /// The supervised sessions, by the same id their row has — which is also
     /// the id in their hook URL, so nothing has to be correlated.
@@ -134,17 +133,25 @@ impl Daemon {
         })
     }
 
-    /// Held while a session is being started again. Everything that starts one
-    /// takes it first; see [`crate::restart`].
+    /// Held while a session is being started again — by [`crate::restart`],
+    /// which is its only taker. Starting a *new* session does not take it:
+    /// two of those are two sessions, which is what was asked for. Two of the
+    /// same one are a duplicate, which is what this prevents.
     pub(crate) fn spawn_gate(&self) -> std::sync::MutexGuard<'_, ()> {
         self.spawning.lock().expect("spawn gate")
     }
 
-    /// What a session was started with, and the last time anyone may have it:
-    /// a recipe handed out is a recipe gone, so a row cannot be started again
-    /// twice into two sessions of the same thing.
-    pub(crate) fn take_recipe(&self, id: EntityId) -> Option<Spawn> {
-        self.recipes.lock().expect("recipes lock").remove(&id)
+    /// What a session was started with, for starting it again.
+    pub(crate) fn recipe(&self, id: EntityId) -> Option<Spawn> {
+        self.recipes.lock().expect("recipes lock").get(&id).cloned()
+    }
+
+    /// The same, and the last time anyone may have it: a recipe handed over is
+    /// a recipe gone, so a row cannot be started again twice into two sessions
+    /// of the same thing. Spent only once something has really taken its
+    /// place — a launch that failed leaves the row able to try again.
+    pub(crate) fn spend_recipe(&self, id: EntityId) {
+        self.recipes.lock().expect("recipes lock").remove(&id);
     }
 
     /// Held while a checkout on disk and its row are being brought into line.
@@ -264,76 +271,6 @@ impl Daemon {
             .cloned()
     }
 
-    /// End every session. Their children go with them, and so do the files
-    /// they were launched with — a daemon stopping should leave nothing of ours
-    /// behind, and the exit callbacks that would have tidied up do not reliably
-    /// run before the process is gone.
-    pub fn shutdown(&self) {
-        let ours: Vec<EntityId> = self
-            .sessions
-            .lock()
-            .expect("sessions lock")
-            .keys()
-            .copied()
-            .collect();
-        for id in ours {
-            self.retire_agent(id);
-        }
-        let sessions: Vec<Arc<Session>> = self
-            .sessions
-            .lock()
-            .expect("sessions lock")
-            .drain()
-            .map(|(_, session)| session)
-            .collect();
-        stop_together(&sessions);
-    }
-
-    /// End these sessions, and stop listening for anything they might still
-    /// say.
-    ///
-    /// Each is asked before it is made to, and the asking takes a moment; done
-    /// one after another, putting a worktree with four sessions in it away
-    /// would take four of those moments.
-    pub(crate) fn end_sessions(&self, ids: &[EntityId]) {
-        // Stopped rather than merely dropped: an attached client holds a
-        // reference of its own, and waiting for it to notice is waiting.
-        let ending: Vec<Arc<Session>> = {
-            let mut sessions = self.sessions.lock().expect("sessions lock");
-            ids.iter().filter_map(|id| sessions.remove(id)).collect()
-        };
-        stop_together(&ending);
-        for &id in ids {
-            self.forget_agent(id);
-            self.remove(id);
-        }
-    }
-
-    /// Let go of what finished sessions nobody is watching are still holding
-    /// (see [`crate::reap`]). Answers with the ones it let go of.
-    ///
-    /// A live session is never touched, however long it has been alone: an
-    /// agent working unattended is the normal case here, not a leak.
-    pub fn let_go_of_idle(&self, after: Duration) -> Vec<EntityId> {
-        let sessions = self.sessions.lock().expect("sessions lock");
-        let idle: Vec<EntityId> = sessions
-            .iter()
-            .filter(|(_, session)| {
-                session.holding()
-                    && session.exit().is_some()
-                    && !session.watched()
-                    && session.alone_for() >= after
-            })
-            .map(|(id, _)| *id)
-            .collect();
-        for id in &idle {
-            if let Some(session) = sessions.get(id) {
-                session.let_go();
-            }
-        }
-        idle
-    }
-
     /// Everything the world holds, for whoever needs to look something up.
     pub(crate) fn with_world<T>(&self, look: impl FnOnce(&[Entity]) -> T) -> T {
         let world = self.world.lock().expect("world lock");
@@ -437,19 +374,6 @@ impl Daemon {
             Saved::of(world.next_id, &world.entities)
         };
         self.store.save(&saved);
-    }
-}
-
-/// Ask all of these to end, at the same time, and wait until they have.
-fn stop_together(sessions: &[Arc<Session>]) {
-    match sessions {
-        [] => {}
-        [only] => only.stop(),
-        many => std::thread::scope(|threads| {
-            for session in many {
-                threads.spawn(|| session.stop());
-            }
-        }),
     }
 }
 

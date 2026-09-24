@@ -62,7 +62,9 @@ async fn main() -> ExitCode {
         daemon.projects().len(),
         state.display()
     ));
-    if let Some(console) = wf_daemon::session::console() {
+    // After the first session, because that is when the library is loaded and
+    // therefore when the question has an answer.
+    if let Some(console) = wf_daemon::console::in_use() {
         log(format_args!("{console}"));
     }
     tokio::spawn(reconcile::reconcile(Arc::clone(&daemon)));

@@ -163,7 +163,11 @@ impl Connection {
                 // Looking at it is what makes "finished" stop being news.
                 self.daemon.seen(session);
                 found.resize(cols, rows);
-                let task = tokio::spawn(send_screen(found, self.out.clone()));
+                // Counted here rather than inside the task: the task is
+                // spawned, not run, and a sweep landing in between would let
+                // go of a session somebody is in the act of attaching to.
+                let watching = Watching::on(Arc::clone(&found));
+                let task = tokio::spawn(send_screen(found, self.out.clone(), watching));
                 self.attached = Some((session, task));
                 true
             }
@@ -362,11 +366,11 @@ async fn next_delta(
 
 /// The whole screen first, then only what changes. Tells the client if the
 /// child has already gone, since it will not hear it from the tree twice.
-async fn send_screen(session: Arc<Session>, out: mpsc::Sender<Event>) {
+async fn send_screen(session: Arc<Session>, out: mpsc::Sender<Event>, watching: Watching) {
     // Held for as long as the frames go out, and dropped however this ends —
     // a detach, a client going away, or this task being cancelled. What it
     // counts is what "nobody is looking at this" means to the reaper.
-    let _watching = Watching::on(Arc::clone(&session));
+    let _watching = watching;
     let mut changed = session.watch();
     let mut prev: Option<Grid> = None;
     let mut told_exit = false;

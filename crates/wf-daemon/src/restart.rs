@@ -20,7 +20,9 @@
 //! each other in the same conversation. What makes the second ask fail rather
 //! than duplicate is that starting again *consumes* what it needs — the
 //! agent's conversation, or the recipe — so the old row has nothing left to
-//! start from.
+//! start from. Consumed on success only: an attempt that failed leaves the row
+//! exactly as it was, able to be tried again when whatever went wrong is
+//! fixed.
 
 use std::io;
 use std::sync::Arc;
@@ -47,19 +49,32 @@ impl Daemon {
         if self.session(session).is_some_and(|s| s.exit().is_none()) {
             return Err(io::Error::other("that session is still running"));
         }
-        // Taken whichever way this goes, so the row that has been started
-        // again is spent. An agent's old argv would otherwise still be here
-        // and would start a *fresh* conversation under a row that looks
-        // resumed, which is the one wrong answer available.
-        let recipe = self.take_recipe(session);
-        if self.knows_agent(session) {
+        let started = if self.knows_agent(session) {
             self.resume(session)
         } else {
-            let what =
-                recipe.ok_or_else(|| io::Error::other("nothing is known about that session"))?;
-            let (parent, name) = self.row(session)?;
-            self.start_session(parent, &name, &what)
+            self.run_again(session)
+        };
+        // **Spent only once something has taken its place.** Both halves
+        // matter. Without it, a row could be started again for ever; and it
+        // has to happen on the agent path too, or an agent's old argv would
+        // still be lying here and the next ask would start a *fresh*
+        // conversation under a row that looks resumed. But a launch that
+        // *failed* spends nothing: the program may be back tomorrow, and a row
+        // that can never be started again because of one bad afternoon is a
+        // worse answer than an error the person can read.
+        if started.is_ok() {
+            self.spend_recipe(session);
         }
+        started
+    }
+
+    /// Anything that is not an agent: the same program, in the same place.
+    fn run_again(self: &Arc<Self>, session: EntityId) -> io::Result<EntityId> {
+        let what = self
+            .recipe(session)
+            .ok_or_else(|| io::Error::other("nothing is known about that session"))?;
+        let (parent, name) = self.row(session)?;
+        self.start_session(parent, &name, &what)
     }
 
     /// Where a session sits and what it is called.

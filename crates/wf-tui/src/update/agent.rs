@@ -82,17 +82,21 @@ pub fn harness(m: &mut Model, id: &str) {
     }
 }
 
-/// Carry on where a session left off, in a session of its own. The daemon
-/// refuses while the old one is still running, which is the only case worth
-/// guarding and is guarded where the truth is.
+/// Start a session again, in a session of its own.
+///
+/// Deliberately not worded as picking a conversation up: the daemon applies
+/// this to a plain shell as readily as to an agent, and it is the one that
+/// knows which this is. The daemon also refuses while the old session is still
+/// running, which is the only case worth guarding and is guarded where the
+/// truth is.
 fn resume(m: &mut Model) {
     let Some(session) = selected(m, NodeKind::Session) else {
-        return say(m, "pick up again", "Select a session first.");
+        return say(m, "start again", "Select a session first.");
     };
     let label = m.tree.node(m.tree.selected()).label.clone();
     let confirm = Confirm::ask(
-        "pick up again",
-        format!("Carry on where {label} left off, in a session of its own?"),
+        "start again",
+        format!("Start {label} again, in a session of its own?"),
         Effect::Send(Request::Resume { session }),
     );
     m.overlays.push(Box::new(confirm));

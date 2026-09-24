@@ -46,10 +46,17 @@ pub fn every() -> Duration {
 }
 
 /// Keep looking, for as long as the daemon runs.
+///
+/// **On a blocking thread**, because letting go closes a pseudoconsole and
+/// that waits for a console host to drain and exit. The daemon's runtime is a
+/// single thread; a sweep done on it would stop every pane on the screen for
+/// as long as it took.
 pub async fn reap(daemon: Arc<Daemon>) {
     loop {
         tokio::time::sleep(every()).await;
-        for id in daemon.let_go_of_idle(after()) {
+        let sweeping = Arc::clone(&daemon);
+        let done = tokio::task::spawn_blocking(move || sweeping.let_go_of_idle(after())).await;
+        for id in done.unwrap_or_default() {
             crate::log(format_args!(
                 "let go of session {}: finished, and nobody has looked at it",
                 id.0

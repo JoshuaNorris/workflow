@@ -161,7 +161,9 @@ const FALLBACK: StatusKind = StatusKind {
 /// thing in the app that cannot be undone.
 pub const RECLAIM: &str = "reclaim";
 
-/// Pick a finished session's conversation up again, in a session of its own.
+/// Start a finished session again, in a session of its own. What that means is
+/// the other side's business: an agent carries on where it left off, anything
+/// else runs the same program again. This side offers the verb and no more.
 pub const RESUME: &str = "resume";
 
 // **Taken from the wire's own vocabulary, not spelled again here.** These were
@@ -273,7 +275,7 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
 const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[
     HarnessAction {
         id: RESUME,
-        label: "pick this session up again",
+        label: "start this session again",
     },
     HarnessAction {
         id: RECLAIM,

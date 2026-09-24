@@ -140,7 +140,9 @@ fn ours(pipe: &NamedPipeClient) -> io::Result<()> {
     }
     let theirs = user_of(server)
         .map_err(|e| refused(format!("cannot tell who is answering on this name: {e}")))?;
-    if theirs != current_user_sid()? {
+    let ours = current_user_sid()
+        .map_err(|e| refused(format!("cannot tell who we are ourselves: {e}")))?;
+    if theirs != ours {
         return Err(refused(
             "something else has taken this name; it is not our daemon answering".to_string(),
         ));

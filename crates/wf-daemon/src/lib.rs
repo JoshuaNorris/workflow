@@ -16,12 +16,16 @@
 //! * [`shell`] — which program a session runs.
 //! * [`session`] — one child under a PTY, with its screen beside it.
 //! * [`contain`] — what its processes are held in, and how they are let go.
+//! * [`lifecycle`] — ending sessions, and letting go of the ended ones.
+//! * [`console`] — which pseudoconsole is behind them, on Windows.
 //! * [`daemon`] — the world: entities, sessions, and the stream of changes.
 //! * [`serve`] — one client connection.
 
 pub mod agent;
+pub mod console;
 pub mod contain;
 pub mod daemon;
+pub mod lifecycle;
 pub mod projects;
 pub mod reap;
 pub mod reconcile;
