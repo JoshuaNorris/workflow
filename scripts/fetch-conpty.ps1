@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Put the pinned ConPTY pair beside the built binaries (L1 D2b).
 
@@ -37,14 +37,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') {
+if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
     throw 'There is nothing to sideload off Windows: a unix pty is the kernel''s.'
 }
 
 $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
-    'ARM64' { 'win-arm64' }
-    'x86'   { 'win-x86' }
-    default { 'win-x64' }
+    'ARM64' { 'arm64' }
+    'x86'   { 'x86' }
+    default { 'x64' }
 }
 
 $package = "https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/$Version"
@@ -56,14 +56,20 @@ Invoke-WebRequest -Uri $package -OutFile $zip -UseBasicParsing
 try {
     Expand-Archive -Path $zip -DestinationPath $work -Force
 
-    # Found by name rather than by a hardcoded path: the package's own layout is
-    # Microsoft's to change, and the two files are unmistakable.
+    # The two files live in different trees and the package spells the
+    # architecture differently in each — runtimes\win-x64\native\conpty.dll,
+    # build\native\runtimes\x64\OpenConsole.exe — so they are found by name and
+    # by an architecture segment anywhere in the path. That survives Microsoft
+    # tidying either tree, and it is obvious when it does not: the count below.
     $wanted = 'conpty.dll', 'OpenConsole.exe'
+    $tokens = @("win-$arch", $arch)
     $found = Get-ChildItem -Path $work -Recurse -File |
-        Where-Object { $wanted -contains $_.Name -and $_.FullName -like "*$arch*" }
+        Where-Object { $wanted -contains $_.Name } |
+        Where-Object { ($_.FullName -split '\\' | Where-Object { $tokens -contains $_ }) }
 
-    if ($found.Count -lt 2) {
-        throw "Expected $($wanted -join ' and ') for $arch in the package; found $($found.Count). Look in $work."
+    $names = $found | ForEach-Object { $_.Name } | Sort-Object -Unique
+    if ($names.Count -ne $wanted.Count) {
+        throw "Expected $($wanted -join ' and ') for $arch; found $($names -join ', '). The package layout has moved — look in $work."
     }
 
     $target = (New-Item -ItemType Directory -Force -Path $Into).FullName
@@ -71,7 +77,7 @@ try {
         Copy-Item -Path $file.FullName -Destination (Join-Path $target $file.Name) -Force
         Write-Host "  $($file.Name) -> $target"
     }
-    Write-Host 'Done. The daemon''s first log line will now name this pair.'
+    Write-Host 'Done. The daemon''s startup line will now name this pair.'
 }
 finally {
     Remove-Item -Path $zip -Force -ErrorAction SilentlyContinue

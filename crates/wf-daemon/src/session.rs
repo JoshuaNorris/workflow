@@ -425,7 +425,7 @@ pub fn console() -> Option<String> {
         .filter(|dll| dll.is_file());
     Some(match beside {
         Some(dll) => format!("console: the pinned {}", dll.display()),
-        None => "console: the one Windows came with (scripts/fetch-conpty.ps1 pins a known one                  beside the binary)"
+        None => "console: the one Windows came with; scripts/fetch-conpty.ps1 pins a known pair"
             .to_string(),
     })
 }
