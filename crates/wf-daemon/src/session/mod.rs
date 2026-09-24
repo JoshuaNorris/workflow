@@ -56,8 +56,9 @@ pub struct Spawn {
 pub enum SessionEvent {
     /// The child has gone, with its exit code if it had one.
     Exited(Option<i32>),
-    /// The child said whether it is busy (OSC 9;4). The only word anyone gets
-    /// when a turn is cancelled.
+    /// The child said whether it is busy (OSC 9;4). Meant as the only word
+    /// anyone gets when a turn is cancelled — though no harness we have
+    /// actually sends it, which is T11's answer and T18's problem.
     Progress(bool),
 }
 

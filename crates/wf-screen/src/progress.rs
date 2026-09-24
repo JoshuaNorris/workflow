@@ -6,12 +6,17 @@
 //! a turn.** No hook fires there at all, so without this a cancelled turn
 //! leaves a yellow dot that never goes out.
 //!
-//! **Nobody has watched Claude Code emit one.** The plan says it does and
-//! nebula relies on it; this machine has not been shown doing it, and the
-//! scanner below is tested against bytes we wrote ourselves. If it turns out
-//! the CLI is silent here, cancel detection is the part of M4.5 that quietly
-//! does nothing — and the symptom is precisely the stuck yellow dot it was
-//! written to prevent.
+//! **Claude Code does not emit one** (T11, 2026-09-24). A recorded session of
+//! v2.1.281 under our own PTY — kept as `tests/fixtures/claude-code.120x30.log`
+//! — contains no `OSC 9` of any kind, and the sequence is nowhere in the CLI's
+//! binary either, so this is not a terminal it declined to send it to. **So
+//! cancel detection, today, quietly does nothing, and the symptom is precisely
+//! the stuck yellow dot it was written to prevent.** What replaces it is a
+//! decision rather than a fix, and it is **T18**.
+//!
+//! The scanner stays regardless. It is correct, it costs a byte comparison per
+//! byte, and the moment any harness does emit progress it works — which is more
+//! than can be said for the alternatives, all of which need something to watch.
 //!
 //! This is the typed event Layer 4 asked Layer 1 for, and the reason it is
 //! *here* rather than there: Layer 4 never reads a screen. It is handed

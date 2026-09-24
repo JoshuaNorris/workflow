@@ -883,7 +883,7 @@ pulled forward:
 
 | From | What landed | Left for that milestone |
 |---|---|---|
-| L1 M1.3 | Absolute line numbers in `wf-screen`, counted across eviction and `ESC[3J`; `scrollback(from, count)` | The dumper; the DECSTBM gap (below) |
+| L1 M1.3 | Absolute line numbers in `wf-screen`, counted across eviction and `ESC[3J`; `scrollback(from, count)` | The dumper. *(The DECSTBM gap was also left here; L1 M1.6 found there was none.)* |
 | L2 (protocol) | `Request::History` / `Event::History`; mouse mode and numbering in every frame | — |
 
 Decisions made while building:
@@ -931,9 +931,12 @@ Not done, with reasons:
   `update/mouse.rs` once it is wanted.
 - **Selecting text in the pane.** With the mouse captured, the terminal's own selection needs
   Shift in Windows Terminal (X6). A selection of our own, over history, is not planned.
-- **The DECSTBM gap** (Seams, below). alacritty, like vt100, does not put lines scrolled out of a
-  region with a top margin into history. Codex's inline viewport will show little scrollback until
-  Layer 1 deals with it.
+- ~~**The DECSTBM gap** (Seams, below).~~ **There is no gap — settled 2026-09-24 by L1 M1.6.**
+  This said alacritty loses those lines the way `vt100` does. It does not: a region anchored at
+  the top of the screen puts what scrolls out of it into history, in order, readable by number,
+  and a region with a *top margin* correctly does not, because nothing has left the screen. Both
+  halves are asserted in `wf-screen/tests/conform.rs`. The warning was inherited from `vt100`,
+  where the bug is real, and was never checked against the emulator we actually use.
 
 **M3.7 — Overlays, theme, the Layer 4 seam and hardening.** ✔ **DONE 2026-09-23 — M3.7
 through M3.10, built as one** *(depends: M3.2, M3.5)*
@@ -1128,6 +1131,12 @@ clipboard write, a title change), it parks it and Layer 3 drains it on the next 
   DECSTBM region on the primary screen. Nebula had to vendor a patched fork because of it — without
   the patch, Codex's ratatui inline viewport left the scrollback empty and wheel-up over a Codex
   agent did nothing. Any emulator we write must put those rows in scrollback.
+
+  > **Passed on and checked, 2026-09-24 (L1 M1.6).** `alacritty_terminal` 0.26 already does it
+  > right, and right in both directions: top-anchored regions feed scrollback, regions with a top
+  > margin do not. No patch and no fork. The check is `wf-screen/tests/conform.rs`, and it stays
+  > as the regression test for the day the emulator is swapped — which is what this warning was
+  > really for.
 - **Parsing is the hot path.** Nebula sets `opt-level = 3` for dependencies in *dev* builds
   specifically because a 1MB scrollback replay parses in 50–140ms unoptimised versus under 15ms
   optimised, and every session switch paid it. Budget accordingly.

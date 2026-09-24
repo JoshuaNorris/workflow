@@ -311,12 +311,48 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   on both. A `wf-pty` crate containing nothing but the `Pty` trait.
   *~1 day. Depends on nothing. Real work: there is no Rust toolchain on the machine today.*
 
-- **M1.1 — Spawn under a PTY, both platforms.**
+- **M1.1 — Spawn under a PTY, both platforms.** ✔ **DONE 2026-09-24**
   A `ptycat` binary: runs `cmd.exe` on Windows / `$SHELL` on unix under a PTY, pipes the child's
   bytes to stdout and terminal stdin to the child, forwards resize. Must answer ConPTY's startup
   DSR-CPR (D0(2)) — a minimal hard-coded reply is fine at this stage. Demonstrable: you can run
   `dir`, or `vim`, through it interactively.
   *~3 days. Depends on M1.0.*
+
+  **Works, as built — and `ptycat` was never built.** The substance landed inside the daemon at
+  M3.5 instead: `wf-daemon`'s `session.rs` spawns under `portable-pty`, writes, resizes, and feeds
+  a `wf-screen` whose replies go straight back into the PTY. A standalone pipe-it-to-stdout binary
+  would have been a second copy of that path, kept alive only to be demonstrated. So what was
+  owed here was never the code; it was **the two verifications the entry asks for**, and they are
+  what 2026-09-24 added.
+
+  Both are read off a real child under a real pseudoconsole, because both are questions only the
+  child can answer. `wf-probe` (`wf-daemon/src/bin/probe.rs`) is that child: `wf-probe size`
+  prints its terminal's size whenever the platform says it changed, and `wf-probe cursor` writes
+  the cursor query, reads whatever comes back on its own input, and prints it. `tests/terminal.rs`
+  reads both off the screen.
+
+  Decisions made while building:
+
+  - **A probe rather than a shell one-liner.** `stty size` and `$Host.UI.RawUI.WindowSize` would
+    almost do the first job, but nothing in PowerShell reads a raw escape reply off its own input
+    without a fight, and two platform-specific one-liners buried in a test are two things nobody
+    can debug. The probe asks the platform the way a real program does — `GetConsoleScreenBufferInfo`
+    on Windows, `TIOCGWINSZ` on unix — and on Windows it must also set
+    `ENABLE_VIRTUAL_TERMINAL_INPUT`, without which the console hands a child key events and the
+    escape sequence being waited for never exists at all.
+  - **The resize test starts at the spawn size**, so it cannot pass because the child was always
+    100 columns wide, and it shrinks as well as grows: growing a pseudoconsole and shrinking one
+    are not the same call underneath.
+  - **Risk 5 is answered** — a resize does reach the child on Windows, through the console API,
+    with no `SIGWINCH` and no re-notification needed.
+  - **The cursor test fails loudly on silence.** `cursor none` is the interesting outcome: on
+    Windows a child that is never answered produces no bytes at all, and without this test the
+    symptom of losing that answer would be a pane that stays blank with nothing saying why.
+
+  *Not done:* only Windows has been watched by a person; the unix half is the same test and rides
+  on CI. And "answered on purpose" now means "a test fails if it stops" — the answer still comes
+  out of the emulator's own cursor position rather than a hard-coded reply, which is better than
+  the entry asked for and worth keeping.
 
 - **M1.2 — Windows PTY hardening.** ✔ **DONE 2026-09-24**
   Sideload the pinned `conpty.dll` + `OpenConsole.exe` pair (D2b) and verify it is being used, not
@@ -431,7 +467,7 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   L2's M2.1, which owns auto-spawn and the single-instance question from the other side; whichever
   is built first should be the one that keeps it.*
 
-- **M1.6 — Conformance harness.**
+- **M1.6 — Conformance harness.** ✔ **DONE 2026-09-24**
   Recorded byte-log fixtures from real agent CLIs on *both* platforms (Claude Code, codex, plus
   `vim`/`htop` on unix and PowerShell on Windows), with golden screen renders. Must include the
   top-anchored-DECSTBM case explicitly, since that is the one that broke nebula and it is the
@@ -440,6 +476,49 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   defer past the point where something depends on the emulator being right.** That point has
   passed — the pane, the scrollback and the progress scanner all rest on it, and there are no
   recorded fixtures behind any of them.*
+
+  **Works, as built:** five recordings in `crates/wf-screen/tests/fixtures`, each with the screen
+  it drew beside it, replayed by `tests/conform.rs`. Windows PowerShell and Claude Code through
+  ConPTY; `vim`, `top` and `bash` on the Ubuntu. `fixtures/README.md` says where each came from
+  and what it is for.
+
+  Decisions made while building:
+
+  - **The golden is more than the text.** It holds the size, the cursor, the modes, where the line
+    numbering stands, the visible grid, the scrollback, **every run of non-default styling**, and
+    what the screen wanted written back to the child. A text-only golden would pass a change that
+    drew Claude Code's pane in the wrong colours, which is most of what that pane is.
+  - **The size is in the file name** (`<what>.<cols>x<rows>.log`). A recording replayed at a size
+    it was never made at is a golden of nothing in particular.
+  - **Every recording is replayed again at one byte at a time, seven, and 997**, and must draw the
+    identical screen. A sequence split across two reads from the PTY is the case a parser written
+    as a search gets wrong, and it happens for real on every burst bigger than one read. This is
+    the test that would catch a replacement emulator with a stateless parser.
+  - **The scroll-region case is a rule, not a picture, so it is asserted rather than recorded.**
+    Both halves of it: a region anchored at the top of the screen puts what leaves it into
+    scrollback, and a region with a top margin does not, because nothing has left the screen. A
+    golden would freeze one rendering of that; the assertions survive a change of emulator, which
+    is the only moment either matters.
+  - **The recorder is the daemon's own path** (`wf-daemon/examples/record.rs`): the same PTY
+    crate, with a `Screen` answering the child while it runs, so what it captures is what a
+    session would have seen. Without the answering, a Windows child never gets past its startup
+    cursor query and the fixture is empty.
+  - **A second recorder for the Ubuntu** (`scripts/record.py`), because that machine has no Rust
+    toolchain and installing one to take three recordings was not worth it. Same options, same
+    output, one difference written down where its readers will meet it: it does not answer the
+    child, so `vim`'s fixture contains two unanswered cursor queries.
+
+  **What this settled, and it is the important part: `alacritty_terminal` 0.26 handles the
+  scroll-region rule correctly, both halves of it.** The two plan documents disagreed — this one
+  said "no patch, no fork, no day-one debt", and L3's M3.6 notes said alacritty loses those lines
+  the way `vt100` does and passed that on as a warning to whoever built Layer 1. The warning was
+  inherited from `vt100` and does not apply. See L3's M3.6/M3.7 entries, now corrected.
+
+  *Not done:* **codex** is not installed on either machine and **htop** is not on the Ubuntu, so
+  neither is here; `top` covers the same ground as htop. There is no Linux recording of Claude
+  Code, because the `claude` on that machine's `PATH` is the Windows one reached through `/mnt/c`.
+  And nothing runs the recorders on a schedule — a fixture ages the day the CLI's UI changes, and
+  nothing will say so.
 
 *(M1.7 was here; it is **R2** in the restore series below.)*
 
@@ -583,7 +662,7 @@ pub trait Screen: Send {
 | 2 | **Bit `0x8` is now `GLYPH_WIDTH_GRAPHEMES`, not `PASSTHROUGH_MODE`.** Setting it silently changes text measurement, no error. | Real footgun | N/A | Never set it. Delete the constant in any fork. |
 | 3 | **VT fidelity depends on which ConPTY services you**, and I could not confirm which inbox build first shipped post-#17510 passthrough. | Real, unquantified | N/A | D2b: ship the pinned NuGet `conpty.dll`+`OpenConsole.exe` pair. |
 | 4 | **ConPTY mediates the stream**, so byte logs are not faithful transcripts across a resize. | Real | N/A | D3: host-side screen is authoritative; never replay old bytes across a geometry change. |
-| 5 | **No `SIGWINCH`.** Resize is `ResizePseudoConsole`; the child learns via the console API. Node reads `process.stdout.columns`. | Should work, **unverified for Claude Code specifically** | Fine | Verify in M1.1. If a CLI misses resizes, re-notify explicitly — not a size jiggle. |
+| 5 | **No `SIGWINCH`.** Resize is `ResizePseudoConsole`; the child learns via the console API. Node reads `process.stdout.columns`. | **Verified 2026-09-24 (M1.1)**: a resize reaches the child, growing and shrinking | Fine | Was "verify in M1.1"; `wf-daemon/tests/terminal.rs` is that verification. No re-notification needed. |
 | 6 | **No signals.** | Write `0x03` into the PTY, then `TerminateJobObject`. `GenerateConsoleCtrlEvent` needs console attachment and is unusable from a detached host. | `killpg` | — |
 | 7 | **Orphan containment.** | Job Object; `CREATE_BREAKAWAY_FROM_JOB` children escape; nesting limits if already inside someone's job | `setsid` + `killpg` | Accept the rare orphan. Do **not** build a `ps`-scan fallback. |
 | 8 | **`.cmd`/`.bat` shims.** npm installs `claude` as `claude.cmd`; portable-pty does its own quoting, not std's hardened path (CVE-2024-24576). | Real, week one | N/A | **Done, better than this said (M4.0):** read the shim, spawn the real `.exe` it names. No `cmd`, no quoting, no shell in the launch path. |

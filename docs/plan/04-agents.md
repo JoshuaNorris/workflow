@@ -59,6 +59,11 @@ nothing today. If a future event we need is command-only, that one event falls b
    (nebula learned this the hard way; see its `status.rs` header). I am asking Layer 1 to parse
    OSC 9;4 into a typed `Progress { busy: bool }` event. That is a 20-line parser, not scraping.
 
+   > **This premise is false, found 2026-09-24 (T11).** Claude Code v2.1.281 emits no `OSC 9` at
+   > all, and the sequence is not in its binary. The parser was built and is correct; the signal
+   > it parses never arrives, so the second fallback does not exist and a cancelled turn has no
+   > structured signal of any kind. See the M4.5 write-up below, and **T18**.
+
 **Cost of being wrong:** low and recoverable. If HTTP hooks are removed or regress, the same
 payloads are available via exec-form command hooks pointed at a tiny `workflow-hook` binary we
 already ship — same daemon endpoint, same JSON, ~1 day of work to switch. The status *machine*
@@ -305,7 +310,9 @@ one, or rows start calling themselves `<task-notification>`.
 - **Cancelling is caught by the emulator, not by a hook,** because no hook fires when someone
   presses Esc. `wf-screen` now scans `OSC 9;4` out of the byte stream — a 100-line state machine,
   not a search, because the sequence can split across two reads. Layer 4 is handed `busy: bool` and
-  still never sees a grid.
+  still never sees a grid. *(The mechanism works end to end and is tested there. What T11 later
+  found is that Claude Code never sends the sequence, so nothing arrives through it — see the
+  "not done" list below.)*
 - **A cancelled turn is marked as read.** You pressed Esc, so you were looking; a green "done, and
   nobody has seen it" dot would be a lie about the only person involved.
 - **Putting a worktree away is not on a key.** It is the one thing in the app that cannot be undone,
@@ -396,11 +403,24 @@ a worktree away says that uncommitted work goes with it, which it always did.
 - **No badge shows how freely a session may act.** Every payload carries `permission_mode` and the
   row has room for a tag, but with every agent launched the same way it would distinguish nothing.
   The moment a launch can choose, it is worth adding.
-- **Nobody has watched Claude Code actually emit `OSC 9;4`.** The scanner is unit-tested to the
-  corner and the plan says the CLI emits progress, but this machine has not been shown doing it.
-  If it turns out not to, cancel detection is the one part of M4.5 that quietly does nothing, and
-  the symptom is a yellow dot after Esc — the exact thing it was written to prevent. Worth ten
-  minutes with a byte log the next time a session is up.
+- ~~**Nobody has watched Claude Code actually emit `OSC 9;4`.**~~ **Watched 2026-09-24 (T11), and
+  it does not.** A recorded session of Claude Code v2.1.281 under our own PTY — two whole turns,
+  8,211 bytes, kept as `crates/wf-screen/tests/fixtures/claude-code.120x30.log` — contains no
+  `OSC 9` of any kind. Nor does the string `]9;4` appear anywhere in the 240MB CLI binary, so this
+  is not a terminal it declined to send it to; it is a sequence the program does not emit.
+  **So cancel detection is the part of M4.5 that quietly does nothing, exactly as feared, and the
+  symptom is the stuck yellow dot it was written to prevent.** The scanner itself is fine and
+  stays: it is correct, it is cheap, and the moment any CLI does emit progress it works.
+
+  What the recording shows instead is that the only thing the CLI says about itself out of band is
+  its **window title** (`OSC 0`), and that is not a substitute. The title carries a spinner glyph
+  that cycles while a turn runs, but there is no idle form of it — the last frame simply stays up,
+  and a frame lands during idle too. "The title stopped changing" is a heuristic with a timeout,
+  not a signal.
+
+  The honest options are **T18**: ask the CLI for a hook that fires on cancel, or watch the pane
+  for the input prompt coming back, or accept a timeout. All three are a decision rather than a
+  fix, so this is a ticket and not a line of code.
 - **`StopFailure`, `PermissionRequest` and `Notification` have never been seen live.** A headless
   run with no permission prompts fires none of them. They are parsed from what the docs and the
   plan say, and the `Notification` reading is deliberately liberal — an unrecognised one is

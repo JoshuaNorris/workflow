@@ -13,11 +13,11 @@ When one lands, strike it here and write it up against its home entry, the way t
 
 | Id | What | Where | State |
 |---|---|---|---|
-| M1.1 | Spawn under a PTY, both platforms | [01-foundation.md](01-foundation.md) | The substance exists inside the daemon via `portable-pty`. What is left is the verification the entry asked for: resize reaching the child, and answering ConPTY's startup DSR-CPR deliberately rather than by luck. |
+| ~~M1.1~~ | ~~Spawn under a PTY, both platforms~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-24.** Both verifications, read off a real child under a real pseudoconsole: a resize reaches it, growing and shrinking, and its cursor query is answered by something a test fails without. `ptycat` was never built and never will be — the substance is the daemon's session. |
 | ~~M1.2~~ | ~~Windows PTY hardening~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-24.** A job object per session on Windows and the process group on unix, the graceful→forceful escalation, no exit code for a session we ended, and a test that watches a grandchild die. The ConPTY pair is fetched by a script rather than shipped, for want of an install layout. |
 | M1.3 | The screen dumper | [01-foundation.md](01-foundation.md) | The emulator is done (M3.5, M3.6). `dump()` — grid to VT bytes — is not, and only R2 needs it. |
 | M1.5 | Detached host + single-instance lock | [01-foundation.md](01-foundation.md) | Delivered by M2.1 in all but one line: nobody has watched a detached daemon survive its terminal closing on Linux. |
-| M1.6 | Conformance harness | [01-foundation.md](01-foundation.md) | Nothing built. Recorded byte logs from real CLIs on both platforms, golden renders, the top-anchored DECSTBM case. Overdue by the entry's own rule. |
+| ~~M1.6~~ | ~~Conformance harness~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-24.** Five recordings with golden renders — PowerShell and Claude Code on Windows, `vim`/`top`/`bash` on the Ubuntu — each also replayed a byte at a time. The scroll-region case is asserted rather than recorded, and it settled the disagreement: alacritty gets it right, both halves. |
 | ~~M2.5~~ | ~~Session registry, remainder~~ | [02-daemon.md](02-daemon.md) | **Done 2026-09-24.** Starting a session again — an agent resumes, anything else re-runs — behind one spawn gate, as a row of its own. Rebinding was declined with its reason. |
 | ~~M2.6~~ | ~~Lifecycle hardening, remainder~~ | [02-daemon.md](02-daemon.md) | **Done 2026-09-24.** Finished sessions nobody has read give their terminals back; live ones never do. The graceful kill landed with M1.2. The client checks who answered (T5). D6's measurement is moot — hooks post over HTTP and spawn nothing. |
 | ~~M2.7~~ | ~~Agent seam~~ | [02-daemon.md](02-daemon.md) | **Recorded 2026-09-24.** Delivered by Layer 4 and now written up against its entry, including the two places it came out differently: the harness is data rather than a trait object, and `wf _report` was never built because hooks post over HTTP. |
@@ -39,13 +39,15 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | T8 | **Store hardening.** No `.bak` generation; no retry when an antivirus scan makes the rename `ACCESS_DENIED`. Neither has been provoked. | M2.2 in [02-daemon.md](02-daemon.md) | Daemon I/O |
 | T9 | **Forgetting a project loses checkout ownership.** The row is where "we cut this one" lives; adding the project back finds the checkouts and marks them all not ours. The honest fix remembers cut checkouts past the project that held them. | M2.2 in [02-daemon.md](02-daemon.md) | Store |
 | T10 | **A checkout row's name does not follow a branch rename.** | M2.4 in [02-daemon.md](02-daemon.md) | Store |
-| T11 | **Nobody has watched Claude Code emit `OSC 9;4`.** If it does not, cancel detection quietly does nothing and the symptom is a yellow dot after Esc. Ten minutes with a byte log. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
+| ~~T11~~ | ~~**Nobody has watched Claude Code emit `OSC 9;4`.**~~ **Answered 2026-09-24: it does not.** No `OSC 9` in a recorded two-turn session, and the sequence is not in the CLI binary either. So cancel detection does nothing today, exactly as feared. What to do instead is **T18**. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
 | T12 | **Terminal-reset recovery.** A child that resets the host terminal out from under the app is unhandled; wants a redraw-everything path. | M3.7 in [03-tui.md](03-tui.md) | Emulator trust |
 | T13 | **Permission-mode badge.** Every payload carries `permission_mode` and the row has room; deferred until a launch can choose, since today it would distinguish nothing. | M4 in [04-agents.md](04-agents.md) | Later |
 | T14 | **No test drives a panic mid-frame.** The M3.0 hook is the whole story. | M3.7 in [03-tui.md](03-tui.md) | Later |
 | ~~T15~~ | ~~**Nothing has run on Linux.**~~ **Done 2026-09-24**, by pushing: the suite is green on ubuntu-latest and windows-latest, so the unix containment, reaping and restart tests have now run somewhere. | M1.2 in [01-foundation.md](01-foundation.md) | Hands |
 | T16 | **The assign-after-spawn window.** A child that forks in the microseconds between `CreateProcess` returning and the job assign escapes the job. The race-free fix needs a fork of the PTY crate. | M1.2 in [01-foundation.md](01-foundation.md) | Later |
 | T17 | **Nothing here has been watched by hand.** Starting a session again, letting go of finished ones, and the overnight soak the entry asks for are covered by tests and by nobody's eyes. | M2.5, M2.6 in [02-daemon.md](02-daemon.md) | Hands |
+| T18 | **A cancelled turn has no signal at all** (from T11). No hook fires on Esc and the CLI sends no progress sequence, so the dot stays yellow until something else moves it. The options are a hook that does not exist yet, watching the pane for the prompt coming back, or a timeout — a decision, not a fix. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
+| T19 | **A fixture ages the day the CLI's UI changes** and nothing says so. The recordings in `wf-screen/tests/fixtures` are of one version of each program; re-recording is a person's job and is on nobody's list. | M1.6 in [01-foundation.md](01-foundation.md) | Later |
 
 ## Batches
 
@@ -56,8 +58,10 @@ Groupings that share a reason, so one Gate 1 can cover several:
   group with the graceful escalation on top of them, then letting go of what finished sessions
   hold. L1's open question 1 — whether native Windows is viable — is answered yes by M1.2: a
   session's whole process tree ends with it on Windows, which was the risk the question was about.
-- **Emulator trust — M1.6, M1.3, T11, T12.** Fixtures, the dumper that would be tested against
-  them, and the two "does the CLI actually send what we handle" checks.
+- **Emulator trust — ~~M1.6~~, M1.3, ~~T11~~, T12, T18.** **Half done 2026-09-24**: the fixtures
+  exist and the first "does the CLI actually send what we handle" check came back *no*, which
+  turned into T18. What is left is the dumper the fixtures would test, terminal-reset recovery,
+  and deciding what a cancelled turn is allowed to look like.
 - **Daemon I/O — T4, T6, T7, T8.** Small, all on the daemon's I/O path, none needing Layer 1.
   (T5 was one of these and landed with M2.6.)
 - **Hands — T1, T2, T3, T17.** Everything that needs a person with a mouse and a clipboard
@@ -65,5 +69,6 @@ Groupings that share a reason, so one Gate 1 can cover several:
   the daemon is holding. Not a build; an afternoon and a list of what was seen. (T15 wanted a
   machine this is not, and a push answered it.)
 - **Store — T9, T10.** Two changes to what a row remembers.
-- **Closeouts — M1.1, M1.5.** Paragraphs, not code, plus one Linux observation. (M2.7 was one of
-  these and was written up with M2.6.)
+- **Closeouts — ~~M1.1~~, M1.5.** Paragraphs, not code, plus one Linux observation. (M2.7 was one
+  of these and was written up with M2.6. M1.1 turned out not to be a paragraph — the two
+  verifications it was owed needed a probe and two tests, and they are done.)

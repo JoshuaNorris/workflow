@@ -98,7 +98,8 @@ impl Screen {
 
     /// Whether the child has said anything about being busy since this was last
     /// asked. `Some(false)` is the one that matters: with no hook of any kind
-    /// for a cancelled turn, this is how a stuck dot goes out.
+    /// for a cancelled turn, this is how a stuck dot goes out — for a harness
+    /// that says so, which Claude Code does not (see [`progress`], T11).
     pub fn progress(&mut self) -> Option<bool> {
         self.progress.take()
     }
