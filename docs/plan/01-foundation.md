@@ -400,10 +400,9 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     named in D0(2) and in no line of our code; the rule that matters is never to set bit `0x8`,
     which is now `GLYPH_WIDTH_GRAPHEMES`.
 
-  *Not done:* only Windows has been watched **run**. The unix half is the same test, and it is
-  type-checked for `x86_64-unknown-linux-gnu` with clippy's warnings fatal, but nothing has
-  executed it: this machine is Windows and none of this has been pushed, so no CI run exists for it
-  (**T15**). The assign-after-spawn window is real: a child that forks in the microseconds before
+  *Not done:* only Windows has been watched **by a person**. The unix half is the same test and it
+  is green on ubuntu-latest — pushed 2026-09-24, both jobs passing — so it has run, but nobody has
+  sat in front of it. The assign-after-spawn window is real: a child that forks in the microseconds before
   the assign escapes the job, which is the fork-the-PTY-crate conversation if it is ever seen
   happening (**T16**). And the unix force leg is only reached because the test's grandchild traps
   the hangup; a real one that does not would die politely, so what is proven there is the group

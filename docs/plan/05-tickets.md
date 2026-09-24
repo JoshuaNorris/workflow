@@ -43,7 +43,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | T12 | **Terminal-reset recovery.** A child that resets the host terminal out from under the app is unhandled; wants a redraw-everything path. | M3.7 in [03-tui.md](03-tui.md) | Emulator trust |
 | T13 | **Permission-mode badge.** Every payload carries `permission_mode` and the row has room; deferred until a launch can choose, since today it would distinguish nothing. | M4 in [04-agents.md](04-agents.md) | Later |
 | T14 | **No test drives a panic mid-frame.** The M3.0 hook is the whole story. | M3.7 in [03-tui.md](03-tui.md) | Later |
-| T15 | **Nothing has run on Linux.** The unix half of containment, reaping and starting again is type-checked for the linux target with warnings fatal, and has never executed: this machine is Windows and none of it has been pushed, so no CI run exists for it. | M1.2 in [01-foundation.md](01-foundation.md) | Hands |
+| ~~T15~~ | ~~**Nothing has run on Linux.**~~ **Done 2026-09-24**, by pushing: the suite is green on ubuntu-latest and windows-latest, so the unix containment, reaping and restart tests have now run somewhere. | M1.2 in [01-foundation.md](01-foundation.md) | Hands |
 | T16 | **The assign-after-spawn window.** A child that forks in the microseconds between `CreateProcess` returning and the job assign escapes the job. The race-free fix needs a fork of the PTY crate. | M1.2 in [01-foundation.md](01-foundation.md) | Later |
 | T17 | **Nothing here has been watched by hand.** Starting a session again, letting go of finished ones, and the overnight soak the entry asks for are covered by tests and by nobody's eyes. | M2.5, M2.6 in [02-daemon.md](02-daemon.md) | Hands |
 
@@ -60,10 +60,10 @@ Groupings that share a reason, so one Gate 1 can cover several:
   them, and the two "does the CLI actually send what we handle" checks.
 - **Daemon I/O — T4, T6, T7, T8.** Small, all on the daemon's I/O path, none needing Layer 1.
   (T5 was one of these and landed with M2.6.)
-- **Hands — T1, T2, T3, T15, T17.** Everything that needs a person with a mouse and a clipboard
-  rather than a test, plus the two that need a machine this is not and a night this was not: a
-  push, so Linux runs the suite, and a morning after, so somebody can see what the daemon is
-  holding. Not a build; an afternoon and a list of what was seen.
+- **Hands — T1, T2, T3, T17.** Everything that needs a person with a mouse and a clipboard
+  rather than a test, plus the night nobody has spent: a morning after, so somebody can see what
+  the daemon is holding. Not a build; an afternoon and a list of what was seen. (T15 wanted a
+  machine this is not, and a push answered it.)
 - **Store — T9, T10.** Two changes to what a row remembers.
 - **Closeouts — M1.1, M1.5.** Paragraphs, not code, plus one Linux observation. (M2.7 was one of
   these and was written up with M2.6.)
