@@ -270,7 +270,17 @@ impl Session {
     /// Output from the child: into the screen, and the screen's answers
     /// straight back — the child may be blocked on one. Answers with whatever
     /// the child said about being busy, for the caller to pass on.
+    ///
+    /// **Nothing once the session has been let go.** The reader keeps draining
+    /// after that on purpose — closing a pseudoconsole can wait on output
+    /// nobody is reading — but a chunk that arrives after the terminal was
+    /// given back has nowhere to go: the screen it would fill is the blank one
+    /// handed to whoever attaches next, and a session whose output nobody kept
+    /// must not sprout half a line of it a moment later.
     fn output(&self, bytes: &[u8]) -> Option<bool> {
+        if !self.holding() {
+            return None;
+        }
         *self.spoke.lock().expect("spoke lock") = Instant::now();
         let (replies, progress) = {
             let mut screen = self.screen.lock().expect("screen lock");

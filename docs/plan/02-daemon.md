@@ -750,6 +750,15 @@ Decisions made while building:
   gets an empty screen and the border that already says the session has exited. The child's handle
   and the job's go too, so what a daemon holds does not climb with the number of sessions that have
   ended.
+- **A session that has been let go takes no more output** *(added 2026-09-24, after a CI failure
+  on Windows)*. The reader thread keeps draining after a session is let go, deliberately — closing
+  a pseudoconsole can wait on output nobody is reading — but it was still feeding what it drained
+  into the screen. Nothing orders the reader against the waiter, so the last chunk of a child's
+  output can arrive after the row has been reaped: the blank screen handed to whoever attaches next
+  sprouts half a line of a session that was supposed to have been let go of. It is a real race by
+  construction, it showed up as `a_finished_session_nobody_is_watching_gives_its_terminal_back`
+  failing on a loaded runner, and it has never reproduced locally. Draining still happens; feeding
+  a released screen does not.
 - **The sweep never holds the map of sessions while it works**, and never runs on the daemon's own
   thread. Both were wrong in the first cut and a review caught them: closing a pseudoconsole waits
   for a console host to drain and exit, so a sweep that held the lock stopped every other session's
