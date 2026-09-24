@@ -484,6 +484,12 @@ better answer the day any harness does emit progress. The silence rule is the fl
   run with no permission prompts fires none of them. They are parsed from what the docs and the
   plan say, and the `Notification` reading is deliberately liberal — an unrecognised one is
   ignored, because a dot that stays yellow is a smaller lie than one that goes red for nothing.
+
+  **This is now the most load-bearing unproven thing here, and it has an id: T20.** Q2 was
+  reversed on 2026-09-24, so agents launch with `acceptEdits` and permission prompts are the
+  normal case rather than a case that never happens. These two hooks are the whole of how the
+  tree says which agent wants you, and the late-notice grace was written for precisely the
+  notification nobody has ever received.
 - **Nothing resumes after the daemon restarts.** Sessions survive the UI closing, not the daemon
   dying (overview, Josh's answer 2), so this is the decision holding rather than an omission.
 - ~~**A worktree we cut is not reconciled against git.**~~ **Done at M2.4 (2026-09-23)**: removing

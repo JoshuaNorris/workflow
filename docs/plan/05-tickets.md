@@ -31,7 +31,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 |---|---|---|---|
 | T1 | **Hand-testing in Windows Terminal, VS Code and conhost.** Wheel delivery under termina's VT input, the light palette by eye, automatic dark/light over a real OSC 11 round trip, the ASCII frame in conhost. | M3.4, M3.6, M3.7 in [03-tui.md](03-tui.md) | Hands |
 | T2 | **Clicks inside the pane are not forwarded to the child.** Wheel only, so Claude Code's click-to-place-cursor does nothing through the pane. Small change in `update/mouse.rs`. | M3.6 in [03-tui.md](03-tui.md) | Hands |
-| T3 | **A new worktree opens a modal nothing answers.** **Half fixed 2026-09-24**: agents no longer launch with `bypassPermissions`, so the disclaimer that blocked every launch is gone. What is left is the per-directory trust question — *"Is this a project you created or one you trust?"*, `No, exit` selected — which the app meets on **every worktree it cuts**, because each one is a new path. The fix is to write `projects[<path>].hasTrustDialogAccepted` for a checkout we made ourselves, which the CLI's own message offers; the cost is writing into a file the CLI owns, which L4 D4 never did. | M4, M4.5 in [04-agents.md](04-agents.md) | Hands |
+| T3 | **A new worktree opens a modal nothing answers.** **Half fixed 2026-09-24**: agents no longer launch with `bypassPermissions`, so the disclaimer that blocked every launch is gone. What is left is the per-directory trust question — *"Is this a project you created or one you trust?"*, `No, exit` selected — which the app meets on **every worktree it cuts**, because each one is a new path. **Decided 2026-09-24:** write `projects[<path>].hasTrustDialogAccepted` for a checkout we cut ourselves, which the CLI's own message offers as the alternative to answering by hand. Josh accepted the cost, which is that this is the first time the app writes into a file the CLI owns — L4 D4 never did. | M4, M4.5 in [04-agents.md](04-agents.md) | Start to finish |
 | T4 | **A large paste holds up the daemon's connection loop.** `Input` writes to the PTY synchronously. Flagged before Claude Code sees 100KB prompts. | M3.5 in [03-tui.md](03-tui.md) | Daemon I/O |
 | ~~T5~~ | ~~**Pipe squatting on Windows.**~~ **Done 2026-09-24 with M2.6.** The client asks the pipe which process is serving it and refuses anything but this user's — including a server it cannot ask about. | M3.5 in [03-tui.md](03-tui.md), M2.6 | Daemon I/O |
 | T6 | **Two apps starting in one instant both truncate `daemon.log`** and one writes past the other's end. | M2.1 in [02-daemon.md](02-daemon.md) | Daemon I/O |
@@ -48,6 +48,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | T17 | **Nothing here has been watched by hand.** Starting a session again, letting go of finished ones, and the overnight soak the entry asks for are covered by tests and by nobody's eyes. | M2.5, M2.6 in [02-daemon.md](02-daemon.md) | Hands |
 | ~~T18~~ | ~~**A cancelled turn has no signal at all**~~ **Done 2026-09-24.** Both halves were confirmed empty — no progress sequence, and no hook either — so the row now reads the silence: a session marked as working whose screen has shown nothing for a minute says `stalled`, "gone quiet", never "finished". A guess, worded as one, and taken back by anything the agent says next. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
 | T19 | **A fixture ages the day the CLI's UI changes** and nothing says so. The recordings in `wf-screen/tests/fixtures` are of one version of each program; re-recording is a person's job and is on nobody's list. | M1.6 in [01-foundation.md](01-foundation.md) | Later |
+| T20 | **The hooks the red dot depends on have never fired.** `PermissionRequest` and `Notification` are read from what the docs and the plan say and nothing else: every test is headless with no prompts, so not one has been seen live. That was tolerable while agents launched with permissions bypassed. Since 2026-09-24 they launch with `acceptEdits`, so these two are the whole mechanism by which the tree says which agent wants you — and the five-second late-notice grace written for exactly this case has never met a real notification either. | M4.5 in [04-agents.md](04-agents.md) | Start to finish |
 
 ## Batches
 
@@ -64,10 +65,16 @@ Groupings that share a reason, so one Gate 1 can cover several:
   the fixtures would test, and terminal-reset recovery.
 - **Daemon I/O — T4, T6, T7, T8.** Small, all on the daemon's I/O path, none needing Layer 1.
   (T5 was one of these and landed with M2.6.)
-- **Hands — T1, T2, T3, T17.** Everything that needs a person with a mouse and a clipboard
-  rather than a test, plus the night nobody has spent: a morning after, so somebody can see what
-  the daemon is holding. Not a build; an afternoon and a list of what was seen. (T15 wanted a
-  machine this is not, and a push answered it.)
+- **A task, start to finish — T3, T20, T17, and T1 for free.** *(Recommended next, 2026-09-24.)*
+  One question: **does a task you start actually run, and does the tree tell you the truth about
+  it?** Until that afternoon the normal case was an agent that never stops — permissions bypassed,
+  the red dot all but unused. That is now reversed, and three things on the newly-primary path are
+  unproven or broken: a fresh worktree stops on a dialog nothing answers (T3), the two hooks the
+  red dot is made of have never fired anywhere (T20), and nobody has watched any of it by hand
+  (T17). They are the same person at the same keyboard, so splitting them wastes the setup. T1 is
+  wheel delivery and palette checks by eye and rides along free.
+- **Hands — T2.** What is left of the old Hands batch once the three above are taken out of it: a
+  mouse, a clipboard and a change to how a click is spelled.
 - **Store — T9, T10.** Two changes to what a row remembers.
 - **Closeouts — ~~M1.1~~, M1.5.** Paragraphs, not code, plus one Linux observation. (M2.7 was one
   of these and was written up with M2.6. M1.1 turned out not to be a paragraph — the two
