@@ -1960,6 +1960,7 @@ dependencies = [
 name = "wf-daemon"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "portable-pty",
  "serde",
  "serde_json",
@@ -1967,6 +1968,7 @@ dependencies = [
  "wf-agent",
  "wf-core",
  "wf-screen",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

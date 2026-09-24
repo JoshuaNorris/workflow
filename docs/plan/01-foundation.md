@@ -318,13 +318,59 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   `dir`, or `vim`, through it interactively.
   *~3 days. Depends on M1.0.*
 
-- **M1.2 — Windows PTY hardening.**
+- **M1.2 — Windows PTY hardening.** ✔ **DONE 2026-09-24**
   Sideload the pinned `conpty.dll` + `OpenConsole.exe` pair (D2b) and verify it is being used, not
   the inbox one. Job Object containment (assign-after-spawn first). Graceful→forceful termination
   escalation. Exit-status normalisation. `.cmd`/`.bat` resolution — spawn `claude.cmd` correctly.
   Delete `PSEUDOCONSOLE_PASSTHROUGH_MODE` from anything we fork. Demonstrable: spawn a child that
   spawns grandchildren, kill the session, verify nothing survives — both platforms.
   *~1 week. Depends on M1.1. **Highest-risk milestone in the layer.** *
+
+  **Works, as built:** ending a session ends everything it started. `tests/contain.rs` is the
+  demonstration the entry asked for, twice over: a child that starts a grandchild which outlives it
+  and ignores the interrupt, ended by hand and then again by the daemon stopping, with the
+  grandchild's process id read back and watched until it is gone. It is one test on both platforms.
+
+  Decisions made while building:
+
+  - **A job object per session, assigned immediately after spawn** (`contain.rs`), with
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. The cheap version D6 said to start with; the race-free
+    `PROC_THREAD_ATTRIBUTE_JOB_LIST` placement needs a fork of the PTY crate and buys only the
+    microseconds between `CreateProcess` returning and the assign. The kill-on-close flag turned
+    out to be the better half of the bargain anyway: a daemon that is killed outright takes its
+    sessions' trees with it rather than orphaning them, which no amount of tidy shutdown code can
+    promise.
+  - **Unix is the process group**, which the PTY crate already gives us by `setsid`ing the child.
+    `killpg`, no `ps`, no tree walk — the kernel knows.
+  - **The escalation is interrupt → wait → hangup → wait → kill**, in `Session::stop`, and it
+    always ends with the hold being emptied. That last part was not in the plan and is the part
+    that matters: a polite exit does *not* take an agent's workers with it, and a backgrounded
+    child is entitled to ignore the interrupt — which the test's grandchild does, deliberately. So
+    the child we spawned gets its moment, and what it started is ended regardless.
+  - **`WORKFLOW_GRACE_MS`** sets how long that moment is, so a test about containment costs a
+    second rather than several.
+  - **A session we ended has no exit code.** The platform's number for a process it was told to
+    terminate is an artefact of how it was killed — 137 from a job, 1 from a signal — and putting
+    it on the pane invites the reader to look for meaning that is not there. A session that ended
+    on its own still reports exactly what it exited with.
+  - **The ConPTY pair is fetched, not shipped** (`scripts/fetch-conpty.ps1`), and the daemon says
+    at startup which console is serving its PTYs. D2b asked for the pair to be shipped beside the
+    binary; there is no install layout to ship it in yet, and inventing one to hold two files is
+    the wrong order. The script puts the pinned pair where the loader looks, the log line makes the
+    difference visible instead of silent, and the day there is an installer this becomes a line in
+    it.
+  - **`.cmd` resolution was already built**, at M4, and cost a live run to get right: resolving
+    `claude` to `claude.cmd` is not enough, because `cmd` strips the outer quotes off the line it
+    is given and the path breaks at its first space. The shim is read and the real `.exe` behind it
+    is spawned, with no shell in the launch path at all. See M4.0 in 04-agents.md.
+  - **Nothing is forked, so there is no `PSEUDOCONSOLE_PASSTHROUGH_MODE` to delete.** The flag is
+    named in D0(2) and in no line of our code; the rule that matters is never to set bit `0x8`,
+    which is now `GLYPH_WIDTH_GRAPHEMES`.
+
+  *Not done:* only Windows has been watched. The unix half is the same test and the CI matrix runs
+  it on Linux on every push, but nobody has sat in front of it. And the assign-after-spawn window
+  is real: a child that forks in the microseconds before the assign escapes the job, which is the
+  fork-the-PTY-crate conversation if it is ever seen happening.
 
 - **M1.3 — `Screen` trait + `alacritty_terminal` implementation.**
   *Started at M3.5 as crate `wf-screen`: bytes in, a `Grid` out, queries answered. See M3.5 in

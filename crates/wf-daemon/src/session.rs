@@ -14,7 +14,9 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tokio::sync::watch;
@@ -22,6 +24,8 @@ use tokio::sync::watch;
 use wf_core::proto::EntityId;
 use wf_core::screen::{Grid, Line};
 use wf_screen::Screen;
+
+use crate::contain::{self, Hold};
 
 /// What to run, and where. Layer 4 builds one of these from a harness; the
 /// shell builds one of itself. Nothing here knows which it was handed, and the
@@ -53,6 +57,11 @@ pub struct Session {
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// The child and everything it starts (L1 D6). Dropping it ends them.
+    hold: Hold,
+    /// Set when we are the reason it is ending. What makes the difference
+    /// between "it exited" and "we stopped it" in what the row reports.
+    stopped: AtomicBool,
     /// Bumped whenever the screen may have changed. Only the latest value
     /// matters, which is exactly what makes a burst of output one frame.
     changed: watch::Sender<u64>,
@@ -85,6 +94,9 @@ impl Session {
         }
 
         let mut child = pair.slave.spawn_command(cmd).map_err(io::Error::other)?;
+        // **Immediately**, before the child has had time to start anything of
+        // its own: from here on its descendants are ours to end as well.
+        let hold = Hold::around(child.as_ref());
         // The child holds its own handle now. Keeping ours would stop the
         // reader ever seeing the end of the output.
         drop(pair.slave);
@@ -97,6 +109,8 @@ impl Session {
             writer: Mutex::new(writer),
             master: Mutex::new(pair.master),
             killer: Mutex::new(child.clone_killer()),
+            hold,
+            stopped: AtomicBool::new(false),
             changed: watch::Sender::new(0),
             exit: Mutex::new(None),
         });
@@ -107,11 +121,25 @@ impl Session {
         std::thread::spawn(move || read_output(reader, weak, reading));
         let weak = Arc::downgrade(&session);
         std::thread::spawn(move || {
-            let code = child.wait().ok().map(|status| status.exit_code() as i32);
-            if let Some(session) = weak.upgrade() {
-                *session.exit.lock().expect("exit lock") = Some(code);
-                session.bump();
-            }
+            let reported = child.wait().ok().map(|status| status.exit_code() as i32);
+            let code = match weak.upgrade() {
+                Some(session) => {
+                    // What the platform says a killed process exited with is
+                    // an artefact of how it was killed — 137 from a job we
+                    // terminated, 1 from a signal — and reporting it invites
+                    // the reader to look for meaning that is not there. A
+                    // session we ended has no exit code.
+                    let code = if session.stopped.load(Ordering::SeqCst) {
+                        None
+                    } else {
+                        reported
+                    };
+                    *session.exit.lock().expect("exit lock") = Some(code);
+                    session.bump();
+                    code
+                }
+                None => reported,
+            };
             events(SessionEvent::Exited(code));
         });
         Ok(session)
@@ -124,7 +152,43 @@ impl Session {
         let _ = writer.write_all(bytes).and_then(|()| writer.flush());
     }
 
-    /// End the child now.
+    /// Ask the child to end, and end it if it will not — it and everything it
+    /// started (L1 D6).
+    ///
+    /// The escalation is the portable one, because there is no `SIGTERM` on
+    /// Windows: the interrupt byte into the terminal, a moment to act on it,
+    /// a hangup to the process group where there is one, the rest of the
+    /// grace, then the axe. An agent gets that moment to write out what it was
+    /// doing; a shell sitting at a prompt ignores all of it and is killed,
+    /// which costs the grace and nothing else.
+    ///
+    /// Blocking, for up to the grace. Every caller is on a thread that may
+    /// block, and a caller that did not wait would be back to killing outright.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        if self.exit().is_none() {
+            let grace = contain::grace();
+            let soft = contain::soft(grace);
+            self.write(&[0x03]);
+            if !self.gone_within(soft) {
+                self.hold.hangup();
+                if !self.gone_within(grace.saturating_sub(soft)) {
+                    if let Ok(mut killer) = self.killer.lock() {
+                        let _ = killer.kill();
+                    }
+                }
+            }
+        }
+        // **The child going is not the end of it.** An agent CLI fans out into
+        // workers, shells and MCP servers, and a polite exit does not take
+        // them with it — nor does an interrupt, which a backgrounded child is
+        // entitled to ignore and does. A session that has ended leaves nothing
+        // of its own running, so the hold is emptied whatever became of the
+        // child we spawned.
+        self.hold.force();
+    }
+
+    /// End the child and its descendants now, with nothing asked first.
     ///
     /// Dropping the session does this too, but dropping it is not enough on its
     /// own: a client that is attached holds a reference of its own, so the last
@@ -132,9 +196,28 @@ impl Session {
     /// process's working directory cannot be removed at all, which is exactly
     /// what reclaiming a worktree is about to try.
     pub fn kill(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        // The direct child first, so that a hold we could not take — a job
+        // object that would not be created, a pid we never learned — still
+        // ends the one process we are certain of.
         if let Ok(mut killer) = self.killer.lock() {
             let _ = killer.kill();
         }
+        self.hold.force();
+    }
+
+    /// Whether the child has gone within `how_long`. Polled rather than
+    /// waited on: the waiter thread owns the child, and what it records is the
+    /// one answer both of us trust.
+    fn gone_within(&self, how_long: Duration) -> bool {
+        let until = Instant::now() + how_long;
+        while Instant::now() < until {
+            if self.exit().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.exit().is_some()
     }
 
     /// Text for the child, as a paste.
@@ -225,11 +308,14 @@ impl Session {
 
 impl Drop for Session {
     /// A session does not outlive the daemon: sessions survive the UI closing,
-    /// not the daemon dying (overview, Josh's answer 2).
+    /// not the daemon dying (overview, Josh's answer 2). Nor do its
+    /// descendants — the hold going with it is what ends those.
     fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
         if let Ok(killer) = self.killer.get_mut() {
             let _ = killer.kill();
         }
+        self.hold.force();
     }
 }
 
@@ -255,6 +341,34 @@ fn read_output(
             }
         }
     }
+}
+
+/// Which pseudoconsole is serving our PTYs, when that is a question worth
+/// asking. `None` where it is not: a unix pty is the kernel's and there is
+/// nothing to choose.
+///
+/// On Windows there is a choice and it is invisible (L1 D2b). The PTY crate
+/// prefers a `conpty.dll` the loader can find — which means one beside this
+/// binary — over the console that came with the operating system, and VT
+/// fidelity varies with which one answers. `scripts/fetch-conpty.ps1` puts the
+/// pinned Microsoft pair there; this says which one is in use, because the
+/// difference is otherwise silent and nobody would think to ask.
+#[cfg(windows)]
+pub fn console() -> Option<String> {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("conpty.dll")))
+        .filter(|dll| dll.is_file());
+    Some(match beside {
+        Some(dll) => format!("console: the pinned {}", dll.display()),
+        None => "console: the one Windows came with (scripts/fetch-conpty.ps1 pins a known one                  beside the binary)"
+            .to_string(),
+    })
+}
+
+#[cfg(not(windows))]
+pub fn console() -> Option<String> {
+    None
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {

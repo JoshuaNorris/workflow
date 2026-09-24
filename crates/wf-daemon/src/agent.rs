@@ -301,9 +301,7 @@ impl Daemon {
                 })
                 .collect()
         });
-        for session in running {
-            self.end_session(session);
-        }
+        self.end_sessions(&running);
 
         let (_, repo) = self.locate(project)?;
         let _settling = self.checkout_lock();

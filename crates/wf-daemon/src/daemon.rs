@@ -285,21 +285,27 @@ impl Daemon {
             .drain()
             .map(|(_, session)| session)
             .collect();
-        for session in sessions {
-            session.kill();
-        }
+        stop_together(&sessions);
     }
 
-    /// End one session, and stop listening for anything it might still say.
-    pub(crate) fn end_session(&self, id: EntityId) {
-        let session = self.sessions.lock().expect("sessions lock").remove(&id);
-        // Killed rather than merely dropped: an attached client holds a
+    /// End these sessions, and stop listening for anything they might still
+    /// say.
+    ///
+    /// Each is asked before it is made to, and the asking takes a moment; done
+    /// one after another, putting a worktree with four sessions in it away
+    /// would take four of those moments.
+    pub(crate) fn end_sessions(&self, ids: &[EntityId]) {
+        // Stopped rather than merely dropped: an attached client holds a
         // reference of its own, and waiting for it to notice is waiting.
-        if let Some(session) = session {
-            session.kill();
+        let ending: Vec<Arc<Session>> = {
+            let mut sessions = self.sessions.lock().expect("sessions lock");
+            ids.iter().filter_map(|id| sessions.remove(id)).collect()
+        };
+        stop_together(&ending);
+        for &id in ids {
+            self.forget_agent(id);
+            self.remove(id);
         }
-        self.forget_agent(id);
-        self.remove(id);
     }
 
     /// Everything the world holds, for whoever needs to look something up.
@@ -405,6 +411,19 @@ impl Daemon {
             Saved::of(world.next_id, &world.entities)
         };
         self.store.save(&saved);
+    }
+}
+
+/// Ask all of these to end, at the same time, and wait until they have.
+fn stop_together(sessions: &[Arc<Session>]) {
+    match sessions {
+        [] => {}
+        [only] => only.stop(),
+        many => std::thread::scope(|threads| {
+            for session in many {
+                threads.spawn(|| session.stop());
+            }
+        }),
     }
 }
 

@@ -14,7 +14,7 @@ When one lands, strike it here and write it up against its home entry, the way t
 | Id | What | Where | State |
 |---|---|---|---|
 | M1.1 | Spawn under a PTY, both platforms | [01-foundation.md](01-foundation.md) | The substance exists inside the daemon via `portable-pty`. What is left is the verification the entry asked for: resize reaching the child, and answering ConPTY's startup DSR-CPR deliberately rather than by luck. |
-| M1.2 | Windows PTY hardening | [01-foundation.md](01-foundation.md) | Nothing built. Sideloaded ConPTY pair, Job Object containment, graceful→forceful kill, exit-status normalisation, `.cmd` shim spawning. Highest-risk item in the plan. |
+| ~~M1.2~~ | ~~Windows PTY hardening~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-24.** A job object per session on Windows and the process group on unix, the graceful→forceful escalation, no exit code for a session we ended, and a test that watches a grandchild die. The ConPTY pair is fetched by a script rather than shipped, for want of an install layout. |
 | M1.3 | The screen dumper | [01-foundation.md](01-foundation.md) | The emulator is done (M3.5, M3.6). `dump()` — grid to VT bytes — is not, and only R2 needs it. |
 | M1.5 | Detached host + single-instance lock | [01-foundation.md](01-foundation.md) | Delivered by M2.1 in all but one line: nobody has watched a detached daemon survive its terminal closing on Linux. |
 | M1.6 | Conformance harness | [01-foundation.md](01-foundation.md) | Nothing built. Recorded byte logs from real CLIs on both platforms, golden renders, the top-anchored DECSTBM case. Overdue by the entry's own rule. |

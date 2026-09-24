@@ -108,9 +108,7 @@ impl Daemon {
                 })
                 .collect()
         });
-        for session in under {
-            self.end_session(session);
-        }
+        self.end_sessions(&under);
         for worktree in worktrees {
             self.remove_entity(worktree);
         }
@@ -219,9 +217,7 @@ impl Daemon {
                 })
                 .collect()
         });
-        for session in under {
-            self.end_session(session);
-        }
+        self.end_sessions(&under);
         self.remove_entity(worktree);
     }
 
