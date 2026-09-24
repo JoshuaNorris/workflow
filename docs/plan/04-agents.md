@@ -576,7 +576,11 @@ turned away**, because "nothing arrived" and "something arrived and we refused i
 answers a live run is trying to tell apart, and from the row they look identical. Off unless asked
 for: the port is reachable by anything local, and a log nobody asked for is a disk anything local
 can fill. `hooks.rs` became `hooks/mod.rs` and `hooks/listen.rs` on the way, at the 500-line rule —
-the vocabulary, which is the part that has to be right, is now in a file with no HTTP in it.
+the vocabulary, which is the part that has to be right, is now in a file with no HTTP in it. And
+`scripts/hooks.ps1` reads the file back: how many of each event, every question and every answer in
+order, and **the full payload of anything whose type this app does not place** — which is the
+finding rather than the noise, since the set came out of the binary and one we do not know means
+the CLI has moved and the dot is a step behind it.
 
 *What is still owed, and it is the whole point:* **none of this has met a real permission prompt
 either.** The corrections are better founded than what they replace, because they come from the

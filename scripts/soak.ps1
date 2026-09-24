@@ -5,7 +5,7 @@
 .DESCRIPTION
     M2.6 claims that "a daemon left running overnight with nothing attached holds no more
     than it needs to". The rules are tested and the sweep is tested on its own timer. What
-    has never happened is a person coming back the next day to look — and a single glance in
+    has never happened is a person coming back the next day to look -- and a single glance in
     the morning cannot tell a daemon that let go of everything from one that never held
     anything, or from one that climbed all night and fell over at four.
 
@@ -13,7 +13,7 @@
     table rather than a guess.
 
     What each sample is: the daemon's own footprint, the number of console hosts alive
-    (on Windows a live pseudoconsole is a *process*, which is where the cost actually is —
+    (on Windows a live pseudoconsole is a *process*, which is where the cost actually is --
     see M2.6), the number of agent CLIs alive, and how far the daemon's log has got.
 
     -Watch   take samples until stopped, or until -Hours have passed
@@ -68,7 +68,7 @@ $logPath = Join-Path $instanceDir 'daemon.log'
 if (-not $Out) { $Out = Join-Path $instanceDir 'soak.csv' }
 
 # Everything under a process, however deep. Counting every OpenConsole on the machine
-# would count this terminal, and the editor's, and whatever else is open — which is how a
+# would count this terminal, and the editor's, and whatever else is open -- which is how a
 # soak reports twenty-three console hosts on a machine holding none of ours.
 function Get-Descendants {
     param([int]$Root, $All)
