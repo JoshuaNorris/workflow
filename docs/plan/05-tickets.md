@@ -45,7 +45,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | T14 | **No test drives a panic mid-frame.** The M3.0 hook is the whole story. | M3.7 in [03-tui.md](03-tui.md) | Later |
 | ~~T15~~ | ~~**Nothing has run on Linux.**~~ **Done 2026-09-24**, by pushing: the suite is green on ubuntu-latest and windows-latest, so the unix containment, reaping and restart tests have now run somewhere. | M1.2 in [01-foundation.md](01-foundation.md) | Hands |
 | T16 | **The assign-after-spawn window.** A child that forks in the microseconds between `CreateProcess` returning and the job assign escapes the job. The race-free fix needs a fork of the PTY crate. | M1.2 in [01-foundation.md](01-foundation.md) | Later |
-| T17 | **Nothing here has been watched by hand.** Starting a session again, letting go of finished ones, and the overnight soak the entry asks for are covered by tests and by nobody's eyes. | M2.5, M2.6 in [02-daemon.md](02-daemon.md) | Hands |
+| T17 | **Nothing here has been watched by hand.** Starting a session again, letting go of finished ones, and the overnight soak the entry asks for are covered by tests and by nobody's eyes. `scripts/soak.ps1` now takes the night's samples so the morning is a table rather than a glance; the sitting is still owed, and T3 and T20 are waiting on the same sitting. | M2.5, M2.6 in [02-daemon.md](02-daemon.md) | Hands |
 | ~~T18~~ | ~~**A cancelled turn has no signal at all**~~ **Done 2026-09-24.** Both halves were confirmed empty — no progress sequence, and no hook either — so the row now reads the silence: a session marked as working whose screen has shown nothing for a minute says `stalled`, "gone quiet", never "finished". A guess, worded as one, and taken back by anything the agent says next. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
 | T19 | **A fixture ages the day the CLI's UI changes** and nothing says so. The recordings in `wf-screen/tests/fixtures` are of one version of each program; re-recording is a person's job and is on nobody's list. | M1.6 in [01-foundation.md](01-foundation.md) | Later |
 | T20 | **The hooks the red dot depends on have never fired.** **Half done 2026-09-24:** the reading of them now comes out of the CLI (v2.1.282) rather than out of the docs — `worker_permission_prompt` was missed entirely, `PermissionDenied` and the elicitation pair were never asked for, and matching the bare word `permission` would have reddened a row for something being *granted*. And `WORKFLOW_HOOK_LOG` makes a live run keep every payload, refusals included. **What is left is the run itself**: no permission prompt has ever reached this app, so the late-notice grace has still never met a real notification. Needs a person at the keyboard, with T17. | M4.5 in [04-agents.md](04-agents.md) | Start to finish |
@@ -65,7 +65,10 @@ Groupings that share a reason, so one Gate 1 can cover several:
   the fixtures would test, and terminal-reset recovery.
 - **Daemon I/O — T4, T6, T7, T8.** Small, all on the daemon's I/O path, none needing Layer 1.
   (T5 was one of these and landed with M2.6.)
-- **A task, start to finish — T3, T20, T17, and T1 for free.** *(Recommended next, 2026-09-24.)*
+- **A task, start to finish — ~~T3~~, T20, T17, and T1 for free.** *(Started 2026-09-24.)*
+  **T3 is done and T20 is half done**; what is left of both is the same hour at the keyboard that
+  T17 is, which is why they were one batch.
+
   One question: **does a task you start actually run, and does the tree tell you the truth about
   it?** Until that afternoon the normal case was an agent that never stops — permissions bypassed,
   the red dot all but unused. That is now reversed, and three things on the newly-primary path are

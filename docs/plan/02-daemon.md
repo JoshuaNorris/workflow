@@ -798,6 +798,16 @@ Decisions made while building:
 is the sweep on its own timer — what has not happened is a person coming back in the morning to
 look at what the daemon is holding.
 
+*Made easier 2026-09-24:* `scripts/soak.ps1` takes a sample a minute through the night and reads it
+back in the morning. It exists because a single glance cannot tell a daemon that let go of
+everything from one that never held anything, or from one that climbed all night and fell over at
+four — the morning looks the same in all three cases. What it counts is the daemon's own footprint,
+**the console hosts under it** (on Windows a live pseudoconsole is a process, which is where the
+cost this milestone is about actually sits), the agent CLIs under it, and how far the log has got.
+Only the daemon's own descendants: counting every console host on the machine counts the terminal
+you are reading this in, and reports twenty-three of them on a machine holding none of ours. The
+sitting is still owed.
+
 **M2.7 — Agent seam.** ✔ **DONE 2026-09-23, by Layer 4; recorded 2026-09-24**
 *(small; depends on M2.5, **hands off to Layer 4**)*
 `SpawnSpec` supplied by a `Harness` trait, `wf _report` one-shot ingress, opaque
