@@ -182,6 +182,14 @@ impl Screen {
         (grid.columns() as u16, grid.screen_lines() as u16)
     }
 
+    /// Whether the program has asked for pastes to be marked (mode 2004).
+    /// A terminal only brackets a paste for a program that asked; a shell
+    /// that never did gets the raw text, and would otherwise be handed the
+    /// marker as the first word of its command line.
+    pub fn bracketed_paste(&self) -> bool {
+        self.term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
     /// The live grid, as it would travel.
     pub fn grid(&self) -> Grid {
         let grid = self.term.grid();

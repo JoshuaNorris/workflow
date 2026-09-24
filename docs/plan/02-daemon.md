@@ -514,7 +514,9 @@ cross-platform claims that aren't tested on both are fiction.
 **M2.1 — Transport + handshake + auto-spawn.** ✔ **DONE 2026-09-23** *(the transport half was
 built at M3.5; the rest here)*
 `transport.rs` (D1), framing + codec (D2), single-instance via the listener
-(D4), detached spawn, fingerprint handshake, `Shutdown`.
+(D4 — on unix, via the `flock`'d file beside the socket that D4 asked for, since M0's first CI
+run on Linux found what the connect-to-probe shortcut cost), detached spawn, fingerprint
+handshake, `Shutdown`.
 
 **Works, as built:** `cargo start` on its own. No daemon answering is no longer a sentence in the
 pane telling you what to type in another terminal — the app starts one beside itself, detached,

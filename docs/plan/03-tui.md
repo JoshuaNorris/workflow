@@ -481,7 +481,8 @@ Four things landed here that later milestones depend on:
   `{ version = "0.30", features = ["crossterm_0_29"] }`. Verified in `Cargo.lock`: exactly one
   `crossterm`, 0.29.0 — the two-versions-in-one-graph failure did not happen.
 
-Not done: the VS Code terminal pass, and the `windows-latest` + `ubuntu-latest` CI matrix (M0).
+Not done: the VS Code terminal pass. The `windows-latest` + `ubuntu-latest` CI matrix landed with
+M0 on 2026-09-23.
 
 **M3.1 — The tree, static and navigable.** ✔ **DONE 2026-09-22** *(depends: M3.0)*
 A hardcoded tree drawn as indented rows with status dots. Arrows move the selection, left/right
@@ -790,8 +791,8 @@ was slower to anything usable. What was pulled forward, each cut to what this pa
 
 | From | What landed | Left for that milestone |
 |---|---|---|
-| L2 M2.0 | Crates `wf-core` (wire, codec, transport) and `wf-daemon` | The CI matrix (still M0's) |
-| L2 M2.1 | Named pipe / unix socket, the listener as the single-instance lock, the handshake | Auto-spawn, stale-build restart, `Shutdown` |
+| L2 M2.0 | Crates `wf-core` (wire, codec, transport) and `wf-daemon` | The CI matrix, which stayed M0's and landed 2026-09-23 |
+| L2 M2.1 | Named pipe / unix socket, the listener as the single-instance lock (on unix, a `flock`'d file beside the socket since M0's first CI run), the handshake | Auto-spawn, stale-build restart, `Shutdown` |
 | L2 M2.3 | `Subscribe` → one `Snapshot` → `Upserted` / `Removed`, under one lock so nothing is missed or doubled | — |
 | L2 M2.5 | Sessions: spawn, `Attach` / `Detach` / `Input` / `Resize`, one screen task per attach | Restart, rebinding, spawn gate, reaping |
 | L2 M2.6 | **The pipe's access list: this user only** — the overview asked for it at M2.1, not M2.6 | Squat protection (below) |

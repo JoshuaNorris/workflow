@@ -137,13 +137,24 @@ impl Session {
         }
     }
 
-    /// Text for the child, wrapped as a bracketed paste.
+    /// Text for the child, as a paste.
+    ///
+    /// Bracketed only when the child has asked for that (mode 2004), which is
+    /// what a terminal does: an agent TUI asks and gets its markers; a plain
+    /// `sh` never asks, and given them anyway takes `ESC [ 2 0 0 ~` as the
+    /// first word of the command — "not found", and the `exit` behind it never
+    /// happens. Found by the first CI run on Linux.
     ///
     /// A paste rather than typing, and **without** the Enter: every agent TUI
     /// gets confused by a paste that ends in a carriage return, which it reads
     /// as submit-mid-paste. Whoever sends the Enter sends it afterwards, as a
     /// write of its own (L4 D7).
     pub fn paste(&self, text: &str) {
+        let marked = self.screen.lock().expect("screen lock").bracketed_paste();
+        if !marked {
+            self.write(text.as_bytes());
+            return;
+        }
         let mut bytes = Vec::with_capacity(text.len() + 12);
         bytes.extend_from_slice(b"[200~");
         bytes.extend_from_slice(text.as_bytes());

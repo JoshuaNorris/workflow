@@ -91,13 +91,18 @@ fn a_folder_is_typed_in_and_the_daemon_is_asked_to_register_it() {
     app.feed(&[Key::Char('a')]);
     assert!(app.overlay_shows("folder"), "{}", app.dump());
 
-    type_in(&mut app, "C:/code/other");
+    // Absolute where the test runs: a drive path is relative on Linux, and
+    // gets the working directory put in front of it.
+    let other = if cfg!(windows) {
+        "C:/code/other"
+    } else {
+        "/code/other"
+    };
+    type_in(&mut app, other);
     app.feed(&[Key::Enter]);
 
     assert!(
-        requests(&app).contains(&Request::AddProject {
-            path: "C:/code/other".into(),
-        }),
+        requests(&app).contains(&Request::AddProject { path: other.into() }),
         "{:?}",
         requests(&app)
     );
@@ -108,13 +113,16 @@ fn a_path_pasted_with_quotes_round_it_is_still_that_path() {
     // What copying a folder in Windows Explorer actually gives you.
     let mut app = app();
     app.feed(&[Key::Char('a')]);
-    app.send(Msg::Paste("\"C:\\code\\other\"".into()));
+    let other = if cfg!(windows) {
+        "C:\\code\\other"
+    } else {
+        "/code/other"
+    };
+    app.send(Msg::Paste(format!("\"{other}\"")));
     app.feed(&[Key::Enter]);
 
     assert!(
-        requests(&app).contains(&Request::AddProject {
-            path: "C:\\code\\other".into(),
-        }),
+        requests(&app).contains(&Request::AddProject { path: other.into() }),
         "{:?}",
         requests(&app)
     );

@@ -208,6 +208,9 @@ async fn lines_scrolled_off_the_screen_can_be_asked_for_by_number() {
     let count = if cfg!(windows) {
         b"for /l %i in (1,1,30) do @echo row-%i\r".to_vec()
     } else {
+        // Typed before the prompt is up, the tty's echo lands a line above
+        // it and the first row shares a line with the prompt.
+        client.until_shown("$ ", 1).await;
         b"for i in $(seq 1 30); do echo row-$i; done\r".to_vec()
     };
     client

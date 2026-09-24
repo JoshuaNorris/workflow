@@ -304,7 +304,7 @@ Task 1 is done, so this is now live. The useful property of these plans is that 
 Layer 3 can run for a while with no Layer 1 at all**:
 
 ```
-M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix still to do
+M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix ✔ done
      │
      ├── M2.1 ✔ done ── M2.2 store ✔ done ── M2.3 deltas ✔ ── M2.4 git ✔ done
      │         (no Layer 1 dependency)
@@ -337,30 +337,75 @@ from inside the app, and git has the last word on which checkouts exist. What is
 M2.5's restart, rebinding and spawn gate, and the rest of M2.6 — idle reaping, graceful kill before
 force, and the D6 spawn-cost measurement; see [02-daemon.md](02-daemon.md).
 
-### M0 — the CI matrix, and the only piece of M0 still outstanding
+### M0 — the CI matrix ✔ **DONE 2026-09-23**
 
-*(half a day; no dependencies; nothing is blocking it — `origin` exists)*
+*(the plan said half a day with nothing blocking it; the workflow file was an hour, and the rest
+of the evening was what its first run found)*
 
-Everything else M0 owed is done: the toolchain (Task 1) and the workspace skeleton, which M3.0
-built and which serves M1.0 and M2.0 as well. What is left is a `windows-latest` +
-`ubuntu-latest` matrix running `cargo test`, `cargo lint` and `cargo fmt --check`.
+Everything else M0 owed was already done: the toolchain (Task 1) and the workspace skeleton, which
+M3.0 built and which serves M1.0 and M2.0 as well. This is written down here, rather than left as
+a line inside Layer 2's M2.0 entry, because it is a repo-wide job that no layer owns and it had
+acquired a second customer. **M3.2's two structural rules — no file over 500 non-test lines (L3
+D2, Rule 3) and the terminal library named in two files only (L3 D1) — are `cargo test` tests,
+not CI scripts**, precisely so they did not sit dormant until this landed. Running the suite runs
+them, and CI has no step of its own for either.
 
-This is written down here, rather than left as a line inside Layer 2's M2.0 entry, because it is
-a repo-wide job that no layer owns and it had acquired a second customer. **M3.2's two structural
-rules — no file over 500 non-test lines (L3 D2, Rule 3) and the terminal library named in two
-files only (L3 D1) — are `cargo test` tests, not CI scripts**, precisely so they do not sit
-dormant until this lands. Running the suite runs them. If CI ever grows a bespoke step for either
-rule, something has gone wrong.
+**As built:** `.github/workflows/ci.yml` — `windows-latest` + `ubuntu-latest`, on every push to
+`main` and every pull request, running exactly the three commands a commit here already has to
+pass: `cargo fmt --check`, `cargo lint` (the alias in `.cargo/config.toml`, so CI and a developer
+share one definition) and `cargo test --workspace --no-fail-fast`. rustup reads
+`rust-toolchain.toml` on the runner, so the toolchain there is the one a developer gets.
 
-*Works at the end:* a push runs the suite green on Windows and Linux; a file pushed over 500 lines,
-or a `crossterm` import in a third file, turns it red on both.
+**The first run was red on both machines, for different reasons, and both were real:**
+
+- **Linux had never been built.** It compiled and linted clean the first time — the `cfg(unix)`
+  halves written blind at M3.5 were right — but the unix listener proved a socket live by
+  *connecting* to it, and every such probe left one dead connection in a live daemon's accept
+  queue. The transport test accepted the probe instead of its client and wrote into nothing. It
+  is now what D4 asked for in the first place (02-daemon.md): a `flock`'d lock file beside the
+  socket, which the kernel drops with the process, so a socket file found without the lock is
+  stale by definition and removed. In production the probe was survivable — the daemon's
+  handshake reads EOF and drops the connection — which is why nothing had noticed.
+- **A Windows runner's temp directory is `C:\Users\RUNNER~1\...`.** Git answers in long names, so
+  the worktree test found the checkout it had just cut was "a sibling of nothing". The daemon
+  already spells every path one way (`tidy`, M2.4); the two test helpers that build repositories
+  under the temp directory now do the same. Reproduced on this machine by pointing `TEMP` at an
+  8.3 alias, which this volume still generates — worth remembering as the way to see what a
+  runner sees.
+
+Neither leg showed everything the first time, because `cargo test` stops at the first crate with
+a failure; `--no-fail-fast` is there so one run says it all. **The second run was green on Windows
+and red on Linux seven more times**, one of them real:
+
+- **The daemon sent every prompt as a *bracketed* paste, markers and all, whether or not the child
+  had asked for them** (mode 2004). Claude Code asks, so nothing had noticed; `sh` does not, took
+  `ESC [ 2 0 0 ~` as the first word of its command line — "not found" — and the `exit` behind it
+  never happened, which is what four agent tests were waiting for. It now brackets only when the
+  child has asked, which is what a terminal does and what the app's own paste into a pane already
+  did (`encode_paste`, M3.4).
+- The other three were tests written with Windows in mind: a scrollback test typed before `sh` had
+  put up its prompt, so the first row shared a line with it; and two add-a-folder tests typed a
+  drive path, which is relative on Linux and got the working directory put in front of it.
+
+The third run was green on both.
+
+Two things learned that are not in the workflow file:
+
+- `rustup target add x86_64-unknown-linux-gnu` is enough for
+  `cargo clippy --target x86_64-unknown-linux-gnu --all-targets --all-features -- -D warnings`
+  to type-check and lint the Linux build from this machine, no linker needed. It caught nothing
+  this time and would have caught a compile error before a push.
+- The repository is private, and Actions bills a Windows minute as two.
+
+*Works now:* a push runs the suite green on Windows and Linux; a file pushed over 500 lines, or a
+`crossterm` import in a third file, turns it red on both.
 
 Two things to do early because they are cheap and de-risk a lot:
 
 - ~~**M3.0 is half a day and puts something on screen.** Do it first for morale.~~ **Done
   2026-09-22** — `wf-tui` draws, resizes and quits in Windows Terminal. The workspace it created
   (`crates/*`, `reference` excluded, ratatui pinned once in `[workspace.dependencies]`) is the
-  M0/M1.0/M2.0 skeleton as well; only the CI matrix is left of M0.
+  M0/M1.0/M2.0 skeleton as well; the CI matrix, the last of M0, landed 2026-09-23.
 - ~~**Spike the `Stop` hook payload before M4.2.**~~ **Done 2026-09-23, and the answer was no.**
   `background_tasks` is empty **on `Stop`**: one arrived carrying an empty list while two subagents
   were demonstrably still running. But `SubagentStart` and `SubagentStop` are hooks in their own
