@@ -491,7 +491,10 @@ async fn the_settings_file_goes_when_the_session_does() {
 #[tokio::test]
 async fn a_session_that_is_still_running_cannot_be_picked_up_again() {
     let at = start("agent-resume-live").await;
-    let refused = at.daemon.resume(at.session).expect_err("it is still alive");
+    let refused = at
+        .daemon
+        .start_again(at.session)
+        .expect_err("it is still alive");
     assert!(refused.to_string().contains("still running"), "{refused}");
 }
 
@@ -511,11 +514,42 @@ async fn a_finished_session_carries_on_in_a_session_of_its_own() {
     .await
     .expect("the child exits");
 
-    let next = at.daemon.resume(at.session).expect("picked up again");
+    let next = at.daemon.start_again(at.session).expect("picked up again");
     assert_ne!(next, at.session, "a row of its own, not the old one back");
     // The old row keeps its screen and stops owning the conversation, so it
     // cannot be resumed twice into two sessions of the same id.
-    assert!(at.daemon.resume(at.session).is_err());
+    assert!(at.daemon.start_again(at.session).is_err());
+}
+
+/// The spawn gate: one person pressing twice, or two clients at once, must
+/// produce one session. Without it both asks pass the "has it ended?" check
+/// and two CLIs open on the same conversation.
+#[tokio::test]
+async fn two_asks_at_once_start_one_session_and_not_two() {
+    let at = start("agent-race").await;
+    at.daemon.prompt(at.session, "exit");
+    timeout(PATIENCE, async {
+        while at
+            .daemon
+            .session(at.session)
+            .is_some_and(|s| s.exit().is_none())
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the child exits");
+
+    let session = at.session;
+    let (first, second) = std::thread::scope(|threads| {
+        let one = threads.spawn(|| at.daemon.start_again(session));
+        let two = threads.spawn(|| at.daemon.start_again(session));
+        (one.join().expect("a thread"), two.join().expect("a thread"))
+    });
+    assert!(
+        first.is_ok() != second.is_ok(),
+        "exactly one of them starts it: {first:?} / {second:?}"
+    );
 }
 
 /// The real thing, and the only test here that costs money.

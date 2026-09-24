@@ -1,0 +1,153 @@
+//! Starting a session again, after it has ended.
+//!
+//! One verb over two kinds of session, because a person pressing "start this
+//! again" is not thinking about which kind it is. An agent picks its
+//! conversation up where it left off; anything else runs the same program in
+//! the same place a second time. The daemon decides which, from what it knows
+//! about the row — the client asks for neither.
+//!
+//! **A new row, never the old one restarted.** Rebinding a live pane to a
+//! second process is the plan's `session_installs`, and a row whose screen
+//! quietly becomes a different process's is worse than an honest second row:
+//! the old one keeps its last screen, which is usually the reason anyone is
+//! looking at it. The new row arrives as an `Upserted` and the client that
+//! asked is told which it is, so its pane follows without anyone rebinding
+//! anything.
+//!
+//! **One at a time.** The check and the spawn are held under one gate
+//! ([`Daemon::spawn_gate`]): two clients pressing at once, or one person
+//! pressing twice, must produce one session and not two agents talking over
+//! each other in the same conversation. What makes the second ask fail rather
+//! than duplicate is that starting again *consumes* what it needs — the
+//! agent's conversation, or the recipe — so the old row has nothing left to
+//! start from.
+
+use std::io;
+use std::sync::Arc;
+
+use wf_agent::harness::{Plan, BYPASS};
+use wf_agent::hooks::Settings;
+use wf_agent::status::Machine;
+use wf_core::proto::{Entity, EntityId};
+
+use crate::agent::Agent;
+use crate::daemon::Daemon;
+use crate::session::Spawn;
+
+impl Daemon {
+    /// Start `session` again, as a session of its own.
+    ///
+    /// Refused while it is still running: two of the same agent in one
+    /// conversation is the failure this exists to prevent, and a second copy
+    /// of anything else is a surprise.
+    pub fn start_again(self: &Arc<Self>, session: EntityId) -> io::Result<EntityId> {
+        // Held across the check and the spawn both: the window between them is
+        // exactly where two presses become two sessions.
+        let _gate = self.spawn_gate();
+        if self.session(session).is_some_and(|s| s.exit().is_none()) {
+            return Err(io::Error::other("that session is still running"));
+        }
+        // Taken whichever way this goes, so the row that has been started
+        // again is spent. An agent's old argv would otherwise still be here
+        // and would start a *fresh* conversation under a row that looks
+        // resumed, which is the one wrong answer available.
+        let recipe = self.take_recipe(session);
+        if self.knows_agent(session) {
+            self.resume(session)
+        } else {
+            let what =
+                recipe.ok_or_else(|| io::Error::other("nothing is known about that session"))?;
+            let (parent, name) = self.row(session)?;
+            self.start_session(parent, &name, &what)
+        }
+    }
+
+    /// Where a session sits and what it is called.
+    fn row(&self, session: EntityId) -> io::Result<(EntityId, String)> {
+        self.with_world(|entities| {
+            entities.iter().find_map(|e| match e {
+                Entity::Session(s) if s.id == session => Some((s.parent, s.name.clone())),
+                _ => None,
+            })
+        })
+        .ok_or_else(|| io::Error::other("no such session"))
+    }
+
+    /// An agent: the conversation carries on where it left off.
+    ///
+    /// If the transcript has been cleaned up in the meantime, the CLI says "no
+    /// conversation found" and exits — the row goes grey and the pane says why,
+    /// which is a better answer than anything this could invent.
+    fn resume(self: &Arc<Self>, session: EntityId) -> io::Result<EntityId> {
+        let (uuid, harness) = {
+            let agents = self.agents.lock().expect("agents lock");
+            let agent = agents
+                .get(&session)
+                .ok_or_else(|| io::Error::other("nothing is known about that session"))?;
+            (agent.uuid.clone(), agent.harness)
+        };
+        let (parent, name) = self.row(session)?;
+        let cwd = self.locate(parent)?.1;
+        let hooks = self.hooks.get().cloned();
+        let dir = self.state_dir();
+        let mut settings = None;
+        let mut registered = None;
+        let started = self.start_session_with(parent, &name, |id| {
+            let file = match &hooks {
+                Some(server) => {
+                    let token = server.register(id.0);
+                    registered = Some(id.0);
+                    Some(Settings::write(&dir, id.0, &server.url(id.0), &token)?)
+                }
+                None => None,
+            };
+            settings = file.clone();
+            let plan = Plan {
+                session_id: uuid.clone(),
+                settings: file,
+                name: name.clone(),
+                permission_mode: Some(BYPASS.to_string()),
+                resume: true,
+                ..Plan::default()
+            };
+            let launch = harness.launch(&plan)?;
+            Ok(Spawn {
+                program: launch.program,
+                args: launch.args,
+                cwd: cwd.clone(),
+                env: Vec::new(),
+            })
+        });
+        // The same unwind the first launch does: a token nobody can report on
+        // and a file with that token in it should not outlive a launch that
+        // never happened.
+        let started = match started {
+            Ok(started) => started,
+            Err(e) => {
+                if let (Some(server), Some(agent)) = (&hooks, registered) {
+                    server.forget(agent);
+                }
+                if let Some(file) = settings {
+                    let _ = std::fs::remove_file(file);
+                }
+                return Err(e);
+            }
+        };
+        let uuid = {
+            let mut agents = self.agents.lock().expect("agents lock");
+            // The old row keeps its screen but stops being the one that owns
+            // the conversation, so nothing can resume it twice.
+            agents.remove(&session).map(|a| a.uuid).unwrap_or(uuid)
+        };
+        self.agents.lock().expect("agents lock").insert(
+            started,
+            Agent {
+                machine: Machine::new(),
+                settings,
+                uuid,
+                harness,
+            },
+        );
+        Ok(started)
+    }
+}

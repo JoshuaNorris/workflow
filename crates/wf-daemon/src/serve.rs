@@ -233,7 +233,8 @@ impl Connection {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();
                 tokio::spawn(async move {
-                    let started = tokio::task::spawn_blocking(move || daemon.resume(session)).await;
+                    let started =
+                        tokio::task::spawn_blocking(move || daemon.start_again(session)).await;
                     let _ = out
                         .send(answer(started, |session| Event::Started { session }))
                         .await;

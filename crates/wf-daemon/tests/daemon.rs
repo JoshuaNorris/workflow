@@ -411,3 +411,75 @@ async fn a_client_can_ask_the_daemon_to_stop_before_it_has_even_said_hello() {
     // And the socket is free for the daemon that replaces it.
     transport::bind(&name).expect("the name is free again");
 }
+
+/// The M2.5 line: a session that has ended can be started again, and what the
+/// client gets is a row of its own rather than the old one silently holding a
+/// different process.
+#[tokio::test]
+async fn a_session_that_has_ended_is_started_again_as_a_row_of_its_own() {
+    let marker = "ran-again";
+    let shell = if cfg!(windows) {
+        Shell {
+            program: "cmd.exe".into(),
+            args: vec!["/c".into(), format!("echo {marker}")],
+        }
+    } else {
+        Shell {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), format!("echo {marker}")],
+        }
+    };
+    let (name, _stop) = start("again", shell);
+    let mut client = Client::connect(&name).await;
+    let (first, status) = client.subscribe_with_status().await;
+    // It is a one-line program; it may be gone already.
+    if status != "terminated" {
+        timeout(PATIENCE, async {
+            loop {
+                if let Event::Exited { session, .. } = client.next().await {
+                    if session == first {
+                        return;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the first run ends");
+    }
+
+    client.send(Request::Resume { session: first }).await;
+    let second = timeout(PATIENCE, async {
+        loop {
+            if let Event::Started { session } = client.next().await {
+                return session;
+            }
+        }
+    })
+    .await
+    .expect("it is started again");
+    assert_ne!(second, first, "a row of its own, not the old one back");
+
+    // The same program, really run again: its output is on the new screen.
+    client
+        .send(Request::Attach {
+            session: second,
+            cols: 120,
+            rows: 12,
+        })
+        .await;
+    client.until_shown(marker, 1).await;
+
+    // And the old row cannot be started again a second time: what it took to
+    // run went with the session that has it.
+    client.send(Request::Resume { session: first }).await;
+    let refused = timeout(PATIENCE, async {
+        loop {
+            if let Event::Error { message } = client.next().await {
+                return message;
+            }
+        }
+    })
+    .await
+    .expect("and is told why");
+    assert!(refused.contains("nothing is known"), "{refused}");
+}

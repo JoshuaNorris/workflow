@@ -66,6 +66,15 @@ pub struct Daemon {
     /// cannot write their snapshots in the wrong order and leave the file
     /// describing the older of the two.
     saving: Mutex<()>,
+    /// Held across "has this session ended? then start it again", so two
+    /// clients pressing at once produce one session rather than two. The
+    /// check and the spawn are one operation or they are a race.
+    spawning: Mutex<()>,
+    /// What each session was started with, kept so it can be started again
+    /// after it has ended. Taken rather than copied when it is used, so the
+    /// old row stops owning the recipe the moment a new row has it — the same
+    /// shape as an agent's conversation moving to the session that resumed it.
+    recipes: Mutex<HashMap<EntityId, Spawn>>,
     /// Held across "change a checkout on disk, then change its row".
     ///
     /// Git's answer and the rows are two records of one thing, and between
@@ -115,11 +124,26 @@ impl Daemon {
             agents: Mutex::new(HashMap::new()),
             hooks: OnceLock::new(),
             state: Mutex::new(default_state_dir()),
+            spawning: Mutex::new(()),
+            recipes: Mutex::new(HashMap::new()),
             store,
             saving: Mutex::new(()),
             checkouts: Mutex::new(()),
             stopping: tokio::sync::Notify::new(),
         })
+    }
+
+    /// Held while a session is being started again. Everything that starts one
+    /// takes it first; see [`crate::restart`].
+    pub(crate) fn spawn_gate(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.spawning.lock().expect("spawn gate")
+    }
+
+    /// What a session was started with, and the last time anyone may have it:
+    /// a recipe handed out is a recipe gone, so a row cannot be started again
+    /// twice into two sessions of the same thing.
+    pub(crate) fn take_recipe(&self, id: EntityId) -> Option<Spawn> {
+        self.recipes.lock().expect("recipes lock").remove(&id)
     }
 
     /// Held while a checkout on disk and its row are being brought into line.
@@ -210,6 +234,12 @@ impl Daemon {
                     .lock()
                     .expect("sessions lock")
                     .insert(id, session);
+                // What it would take to run this again, which is the whole of
+                // what starting it again needs for anything but an agent.
+                self.recipes
+                    .lock()
+                    .expect("recipes lock")
+                    .insert(id, what.clone());
                 Ok(id)
             }
             Err(e) => {
@@ -346,6 +376,7 @@ impl Daemon {
     }
 
     pub(crate) fn remove(&self, id: EntityId) {
+        self.recipes.lock().expect("recipes lock").remove(&id);
         let keep = {
             let mut world = self.world.lock().expect("world lock");
             let keep = world

@@ -660,18 +660,43 @@ Decisions made while building:
 *on* a linked worktree adopts the main checkout as a row — harmless, since it is genuinely another
 checkout and nothing we did not cut can be removed.
 
-**M2.5 — Session registry & PTY plane** *(large; **depends on Layer 1 M1.x** —
-needs a spawnable `PtyHandle` with a ring)*
+**M2.5 — Session registry & PTY plane.** ✔ **DONE 2026-09-24** *(the bulk at M3.5; the tail here)*
 *Thinly built at M3.5: sessions, `Attach` / `Detach` / `Input` / `Resize`, sending screens rather
-than a ring replay (L1 D3). Restart, rebinding and the spawn gate remain. See M3.5 in 03-tui.md.
-Scrollback is not replayed either: since M3.6 a client asks for it by line number
-(`Request::History`), and only while scrolled back. See M3.6 there.*
+than a ring replay (L1 D3). Scrollback is not replayed either: since M3.6 a client asks for it by
+line number (`Request::History`), and only while scrolled back. See M3.5 and M3.6 in 03-tui.md.*
 `sessions: HashMap<SessionId, Arc<PtyHandle>>`, the spawn gate, `Attach` /
 `Detach` / `Input` / `Resize`, ring replay with `from_seq`, the forward task,
 `session_installs` rebinding, spawn-failure rollback.
-*Works at the end:* a client attaches to a session, sees replayed scrollback
-then live output, types into it, detaches, reattaches gap-free; restarting the
-session behind an attached client rebinds the pane instead of freezing it.
+
+**Works, as built:** a session that has ended can be started again from the jump list, whatever
+kind it is. An agent picks its conversation up where it left off — that half landed with M4 — and
+anything else runs the same program in the same place a second time. Either way it arrives as a row
+of its own and the client that asked has its pane moved to it. Pressing it twice, or two clients
+pressing at once, starts one session and not two.
+
+Decisions made while building:
+
+- **No rebinding, and none wanted.** The plan's `session_installs` swaps a new PTY under an
+  attached client's existing session, and Layer 4 had already declined that at M4 for the resume
+  path: a row whose screen quietly becomes a different process's is worse than an honest second
+  row, and the old row's last screen is usually the reason anyone is looking at it. So starting
+  again always makes a row, and "the pane rebinds instead of freezing" is delivered by the
+  `Started` event the asking client already follows. Nothing is left frozen, because nothing is
+  swapped.
+- **One verb over both kinds of session** (`restart.rs`). The client sends "start this again" and
+  the daemon decides what that means from what it knows about the row. A client that had to know
+  whether a session is an agent would be a client with an opinion about Layer 4.
+- **Starting again spends what it starts from.** The agent path moves the conversation to the new
+  row, as it already did; the plain path *takes* the session's recipe rather than copying it. Both
+  halves matter: without the second, a row started again could be started again for ever; without
+  taking the recipe on the agent path too, an agent's old argv would still be lying there and the
+  second ask would start a **fresh** conversation under a row that looks resumed.
+- **The spawn gate is one mutex around one function**, held across "has it ended?" and the spawn
+  both — nebula holds it in three places for three flows, and the window between the check and the
+  spawn is the whole of the bug either way.
+- **Spawn-failure rollback was already there** (M4, `start_session_with`): the row is minted first
+  because an agent's hook URL carries its own id, and it is taken away again, with the token and
+  the settings file, when the launch fails.
 
 **M2.6 — Lifecycle hardening** *(medium; depends on M2.5)*
 *The pipe's access list was built at M3.5, where the overview asked for it, and clean shutdown

@@ -18,7 +18,7 @@ When one lands, strike it here and write it up against its home entry, the way t
 | M1.3 | The screen dumper | [01-foundation.md](01-foundation.md) | The emulator is done (M3.5, M3.6). `dump()` — grid to VT bytes — is not, and only R2 needs it. |
 | M1.5 | Detached host + single-instance lock | [01-foundation.md](01-foundation.md) | Delivered by M2.1 in all but one line: nobody has watched a detached daemon survive its terminal closing on Linux. |
 | M1.6 | Conformance harness | [01-foundation.md](01-foundation.md) | Nothing built. Recorded byte logs from real CLIs on both platforms, golden renders, the top-anchored DECSTBM case. Overdue by the entry's own rule. |
-| M2.5 | Session registry, remainder | [02-daemon.md](02-daemon.md) | Restart a session behind an attached client and rebind the pane; the spawn gate; spawn-failure rollback. |
+| ~~M2.5~~ | ~~Session registry, remainder~~ | [02-daemon.md](02-daemon.md) | **Done 2026-09-24.** Starting a session again — an agent resumes, anything else re-runs — behind one spawn gate, as a row of its own. Rebinding was declined with its reason. |
 | M2.6 | Lifecycle hardening, remainder | [02-daemon.md](02-daemon.md) | Idle reaping keyed on attach counts, graceful kill with a timeout before force, the D6 spawn-cost measurement, and the client checking the pipe server's identity (T5). |
 | M2.7 | Agent seam | [02-daemon.md](02-daemon.md) | Delivered by Layer 4 (M4.0–M4.5) and never marked. Needs a closeout paragraph, not work. |
 | R1, R2 | The restore series | [01-foundation.md](01-foundation.md) | Parked on purpose. Comes back the day the daemon has to be restartable in place. |

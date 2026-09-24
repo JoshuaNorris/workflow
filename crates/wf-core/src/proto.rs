@@ -119,8 +119,10 @@ pub enum Request {
         session: EntityId,
         text: String,
     },
-    /// Pick a session's conversation up again in a new one. Refused while the
-    /// old one is still running.
+    /// Start a session again, as a session of its own. An agent picks its
+    /// conversation up where it left off; anything else runs the same program
+    /// in the same place a second time — the daemon decides which from what it
+    /// knows about the row. Refused while the old one is still running.
     Resume {
         session: EntityId,
     },

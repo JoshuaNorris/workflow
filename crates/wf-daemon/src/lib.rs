@@ -9,6 +9,7 @@
 //!   to it, and putting its worktree away. Layer 4 used, never defined.
 //! * [`projects`] — the rows a person manages: adding a project, forgetting
 //!   one, and what git says is under it.
+//! * [`restart`] — starting a session again once it has ended.
 //! * [`reconcile`] — git having the last word on that, every two seconds.
 //! * [`store`] — what survives the daemon.
 //! * [`shell`] — which program a session runs.
@@ -20,6 +21,7 @@ pub mod agent;
 pub mod daemon;
 pub mod projects;
 pub mod reconcile;
+pub mod restart;
 pub mod serve;
 pub mod session;
 pub mod shell;
