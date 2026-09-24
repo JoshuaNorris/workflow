@@ -447,7 +447,7 @@ async fn a_session_that_has_ended_is_started_again_as_a_row_of_its_own() {
         .expect("the first run ends");
     }
 
-    client.send(Request::Resume { session: first }).await;
+    client.send(Request::StartAgain { session: first }).await;
     let second = timeout(PATIENCE, async {
         loop {
             if let Event::Started { session } = client.next().await {
@@ -471,7 +471,7 @@ async fn a_session_that_has_ended_is_started_again_as_a_row_of_its_own() {
 
     // And the old row cannot be started again a second time: what it took to
     // run went with the session that has it.
-    client.send(Request::Resume { session: first }).await;
+    client.send(Request::StartAgain { session: first }).await;
     let refused = timeout(PATIENCE, async {
         loop {
             if let Event::Error { message } = client.next().await {

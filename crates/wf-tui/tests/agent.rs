@@ -281,13 +281,13 @@ fn escape_closes_a_form_and_sends_nothing() {
 fn a_session_can_be_started_again() {
     let mut app = app();
     go_to(&mut app, "fix the tree");
-    wf_tui::update::harness(&mut app.model, wf_tui::harness::RESUME);
+    wf_tui::update::harness(&mut app.model, wf_tui::harness::START_AGAIN);
     app.draw();
     assert!(app.overlay_shows("Start "), "{}", app.dump());
 
     app.feed(&[Key::Char('y')]);
     assert!(
-        requests(&app).contains(&Request::Resume {
+        requests(&app).contains(&Request::StartAgain {
             session: IN_A_WORKTREE,
         }),
         "{:?}",

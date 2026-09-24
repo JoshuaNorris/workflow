@@ -164,7 +164,7 @@ pub const RECLAIM: &str = "reclaim";
 /// Start a finished session again, in a session of its own. What that means is
 /// the other side's business: an agent carries on where it left off, anything
 /// else runs the same program again. This side offers the verb and no more.
-pub const RESUME: &str = "resume";
+pub const START_AGAIN: &str = "start-again";
 
 // **Taken from the wire's own vocabulary, not spelled again here.** These were
 // literals that happened to match the daemon's, which is the kind of agreement
@@ -274,7 +274,7 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
 
 const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[
     HarnessAction {
-        id: RESUME,
+        id: START_AGAIN,
         label: "start this session again",
     },
     HarnessAction {

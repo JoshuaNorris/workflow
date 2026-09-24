@@ -716,9 +716,14 @@ Decisions made while building:
   means is the daemon's business, and the client offering the verb without the meaning is the seam
   working.
 
-*Not done:* nobody has watched either half by hand — both are covered by tests only (**T17**). The
-wire still calls it `Resume`, which was the right name when only agents could be, and renaming a
-variant costs every client a rebuild for a word nobody sees.
+*Not done:* nobody has watched either half by hand — both are covered by tests only (**T17**).
+
+*Afterwards:* the wire message was still called `Resume`, which was the right name when only agents
+could be. It is `StartAgain` as of 2026-09-24, along with the harness action id behind the jump
+list. The rename was weighed rather than assumed: it touched six lines, no other client speaks this
+wire, and the fingerprint it changes is one the app handles by replacing the daemon itself — which
+it would do for any edit to the wire. Leaving a name that misdescribes what the code does in one
+case out of ten was the more expensive of the two.
 
 **M2.6 — Lifecycle hardening.** ✔ **DONE 2026-09-24**
 *The pipe's access list was built at M3.5, where the overview asked for it, and clean shutdown

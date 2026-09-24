@@ -233,7 +233,7 @@ impl Connection {
                 self.daemon.prompt(session, &text);
                 true
             }
-            Request::Resume { session } => {
+            Request::StartAgain { session } => {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();
                 tokio::spawn(async move {

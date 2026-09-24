@@ -123,7 +123,11 @@ pub enum Request {
     /// conversation up where it left off; anything else runs the same program
     /// in the same place a second time — the daemon decides which from what it
     /// knows about the row. Refused while the old one is still running.
-    Resume {
+    ///
+    /// Called `Resume` until M2.5 made it mean both, which is a name that
+    /// describes what the daemon does nine times in ten and misdescribes the
+    /// tenth.
+    StartAgain {
         session: EntityId,
     },
     /// Put a worktree away: end its sessions, then remove the checkout. Refused

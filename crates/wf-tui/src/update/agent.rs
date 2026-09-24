@@ -11,7 +11,7 @@
 
 use wf_core::proto::{EntityId, Request};
 
-use crate::harness::{RECLAIM, RESUME};
+use crate::harness::{RECLAIM, START_AGAIN};
 use crate::model::tree::{NodeId, NodeKind};
 use crate::model::Model;
 use crate::msg::Effect;
@@ -76,7 +76,7 @@ pub fn prompt(m: &mut Model) {
 pub fn harness(m: &mut Model, id: &str) {
     match id {
         RECLAIM => reclaim(m),
-        RESUME => resume(m),
+        START_AGAIN => start_again(m),
         // An id from a harness whose other end we do not have.
         _ => {}
     }
@@ -89,7 +89,7 @@ pub fn harness(m: &mut Model, id: &str) {
 /// knows which this is. The daemon also refuses while the old session is still
 /// running, which is the only case worth guarding and is guarded where the
 /// truth is.
-fn resume(m: &mut Model) {
+fn start_again(m: &mut Model) {
     let Some(session) = selected(m, NodeKind::Session) else {
         return say(m, "start again", "Select a session first.");
     };
@@ -97,7 +97,7 @@ fn resume(m: &mut Model) {
     let confirm = Confirm::ask(
         "start again",
         format!("Start {label} again, in a session of its own?"),
-        Effect::Send(Request::Resume { session }),
+        Effect::Send(Request::StartAgain { session }),
     );
     m.overlays.push(Box::new(confirm));
 }
