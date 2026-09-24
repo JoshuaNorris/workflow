@@ -327,9 +327,11 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   *~1 week. Depends on M1.1. **Highest-risk milestone in the layer.** *
 
   **Works, as built:** ending a session ends everything it started. `tests/contain.rs` is the
-  demonstration the entry asked for, twice over: a child that starts a grandchild which outlives it
-  and ignores the interrupt, ended by hand and then again by the daemon stopping, with the
-  grandchild's process id read back and watched until it is gone. It is one test on both platforms.
+  demonstration the entry asked for, three times over: a child that starts a grandchild which
+  outlives it and ignores both the interrupt and the hangup, ended by hand, then by the daemon
+  stopping, and then by a real daemon in a process of its own being killed outright with nothing it
+  can run code after. The grandchild's process id is read back and watched until it is gone. The
+  first two are one test on both platforms; the third is Windows only, because the guarantee is.
 
   Decisions made while building:
 
@@ -342,11 +344,27 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     promise.
   - **Unix is the process group**, which the PTY crate already gives us by `setsid`ing the child.
     `killpg`, no `ps`, no tree walk — the kernel knows.
-  - **The escalation is interrupt → wait → hangup → wait → kill**, in `Session::stop`, and it
-    always ends with the hold being emptied. That last part was not in the plan and is the part
-    that matters: a polite exit does *not* take an agent's workers with it, and a backgrounded
+  - **The escalation is interrupt → wait → hangup → wait → kill**, in `Session::stop`, and the
+    hold is emptied whatever became of the child. That last part was not in the plan and is the
+    part that matters: a polite exit does *not* take an agent's workers with it, and a backgrounded
     child is entitled to ignore the interrupt — which the test's grandchild does, deliberately. So
     the child we spawned gets its moment, and what it started is ended regardless.
+  - **The sweep happens in the waiter thread, at the moment it reaps, and nowhere else.** This was
+    wrong in the first cut and a review caught it. A process group is named by its leader's process
+    id; a process id that has been waited for can be reissued, and the likeliest thing to be given
+    it is another of our own sessions, which `setsid`s itself into a group of that number. So
+    sweeping from `stop` — or, worse, from a `Drop` that can run minutes later because an attached
+    client holds a reference — is a way to kill a stranger. The waiter has just reaped the child
+    and is the one place where the group is certainly still its own. A hold refuses to fire twice
+    for the same reason.
+  - **Stopping waits for the tree to be quiet.** `TerminateJobObject` returns as soon as it has
+    asked, and the processes die shortly after. That gap is the difference between putting a
+    worktree away and being told its directory is in use, so `stop` waits for the job to empty
+    before it returns. Unix needs no equivalent: nothing there holds a directory open against `rm`.
+  - **A containment that could not be set up says so.** Both job-object calls are checked and a
+    failure is one line in the log. A session with no job is a guarantee lost — the nested-job
+    case in the risk table is a real way to get one — and it should be possible to find that out
+    from the log rather than from a leaked process.
   - **`WORKFLOW_GRACE_MS`** sets how long that moment is, so a test about containment costs a
     second rather than several.
   - **A session we ended has no exit code.** The platform's number for a process it was told to
@@ -359,14 +377,21 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     two files is the wrong order. The script puts the pinned pair where the loader looks, the
     log line makes the difference visible instead of silent, and the day there is an installer
     this becomes a line in it.
-  - **The sideload was watched working, and the doing taught two things.** With the pair in the
-    build directory the daemon says `console: the pinned ...\conpty.dll` rather than naming the
-    one Windows came with, and the suite is green either way. The package spells the
-    architecture two ways — `runtimes\win-x64\native` for the library, `build\native\runtimes\x64`
-    for the host — so the pair is found by name and by an architecture segment rather than by
-    a path anyone guessed. And a `.ps1` written in this repo's prose needs a byte-order mark:
-    Windows PowerShell reads a BOM-less file as the ANSI codepage, which turns an em dash into
-    three bytes, one of which is a double quote, which ends whatever string it was sitting in.
+  - **"Verify it is being used" means asking the process, not the directory.** The first cut of
+    that log line checked whether a file called `conpty.dll` sat beside the binary, which is a
+    different question and the wrong one: the library can fail to load — wrong architecture, a
+    blocked file, a missing export — and the PTY crate then falls back to the inbox console without
+    a word, leaving the log confidently wrong about the one thing it exists to report. It now reads
+    the loaded module list and prints the path the loader actually used. Watched in all three
+    states: the pinned pair present and loaded, no pair at all, and a file of the right name that
+    is not a library. Only the first names a path, which is what the milestone asked to have
+    verified.
+  - **What the sideload run taught.** The package spells the architecture two ways —
+    `runtimes\win-x64\native` for the library, `build\native\runtimes\x64` for the host — so the
+    pair is found by name and by an architecture segment rather than by a path anyone guessed. And
+    a `.ps1` written in this repo's prose needs a byte-order mark: Windows PowerShell reads a
+    BOM-less file as the ANSI codepage, which turns an em dash into three bytes, one of which is a
+    double quote, which ends whatever string it was sitting in.
   - **`.cmd` resolution was already built**, at M4, and cost a live run to get right: resolving
     `claude` to `claude.cmd` is not enough, because `cmd` strips the outer quotes off the line it
     is given and the path breaks at its first space. The shim is read and the real `.exe` behind it
@@ -375,10 +400,14 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     named in D0(2) and in no line of our code; the rule that matters is never to set bit `0x8`,
     which is now `GLYPH_WIDTH_GRAPHEMES`.
 
-  *Not done:* only Windows has been watched. The unix half is the same test and the CI matrix runs
-  it on Linux on every push, but nobody has sat in front of it. And the assign-after-spawn window
-  is real: a child that forks in the microseconds before the assign escapes the job, which is the
-  fork-the-PTY-crate conversation if it is ever seen happening.
+  *Not done:* only Windows has been watched **run**. The unix half is the same test, and it is
+  type-checked for `x86_64-unknown-linux-gnu` with clippy's warnings fatal, but nothing has
+  executed it: this machine is Windows and none of this has been pushed, so no CI run exists for it
+  (**T15**). The assign-after-spawn window is real: a child that forks in the microseconds before
+  the assign escapes the job, which is the fork-the-PTY-crate conversation if it is ever seen
+  happening (**T16**). And the unix force leg is only reached because the test's grandchild traps
+  the hangup; a real one that does not would die politely, so what is proven there is the group
+  signal rather than the order of the escalation.
 
 - **M1.3 — `Screen` trait + `alacritty_terminal` implementation.**
   *Started at M3.5 as crate `wf-screen`: bytes in, a `Grid` out, queries answered. See M3.5 in
@@ -558,7 +587,7 @@ pub trait Screen: Send {
 | 5 | **No `SIGWINCH`.** Resize is `ResizePseudoConsole`; the child learns via the console API. Node reads `process.stdout.columns`. | Should work, **unverified for Claude Code specifically** | Fine | Verify in M1.1. If a CLI misses resizes, re-notify explicitly — not a size jiggle. |
 | 6 | **No signals.** | Write `0x03` into the PTY, then `TerminateJobObject`. `GenerateConsoleCtrlEvent` needs console attachment and is unusable from a detached host. | `killpg` | — |
 | 7 | **Orphan containment.** | Job Object; `CREATE_BREAKAWAY_FROM_JOB` children escape; nesting limits if already inside someone's job | `setsid` + `killpg` | Accept the rare orphan. Do **not** build a `ps`-scan fallback. |
-| 8 | **`.cmd`/`.bat` shims.** npm installs `claude` as `claude.cmd`; portable-pty does its own quoting, not std's hardened path (CVE-2024-24576). | Real, week one | N/A | Resolve the shim ourselves, spawn `cmd.exe /c <resolved>` with our own quoting. M1.2. |
+| 8 | **`.cmd`/`.bat` shims.** npm installs `claude` as `claude.cmd`; portable-pty does its own quoting, not std's hardened path (CVE-2024-24576). | Real, week one | N/A | **Done, better than this said (M4.0):** read the shim, spawn the real `.exe` it names. No `cmd`, no quoting, no shell in the launch path. |
 | 9 | **Encoding.** ConPTY speaks UTF-8 VT, but a legacy child can emit the OEM codepage. | Possible | N/A | Lossy-decode at the emulator; assume nothing in layer 1 is valid UTF-8. |
 | 10 | **Single-instance lock.** `flock` doesn't exist. | `LockFileEx` | `flock` | One cross-platform helper. Nebula's `extern "C" fn flock` is a dead end. |
 | 11 | **Detaching the host** without popping a console window. | `DETACHED_PROCESS \| CREATE_NO_WINDOW` | `setsid` | Verify "close the launching terminal, session lives" explicitly in M1.5. |
@@ -638,7 +667,12 @@ pub trait Screen: Send {
    now, an awkward retrofit later.
 
 5. **Minimum Windows version, and are we willing to ship ~4 MB of Microsoft-redistributed ConPTY
-   beside the binary?** (D2b.) Saying no means VT fidelity varies silently with the user's OS build.
+   beside the binary?** (D2b.)
+
+   **Answered by M1.2 (2026-09-24): willing, but not yet shipping.** There is no install layout to
+   put them in, so a script fetches the pinned pair into the build directory and the daemon says at
+   startup which console actually answered. The day there is an installer, the two files are a line
+   in it. The minimum Windows version is still unstated. Saying no means VT fidelity varies silently with the user's OS build.
 
 6. **Does anything other than agent CLIs need to run in a pane?**
    If it's only Claude Code / codex / cursor (VT-speaking Node apps), the emulator feature bar is low.

@@ -90,7 +90,9 @@ Reasoning:
   - Tokio is already a dependency and is first-party maintained (1.53.1).
 
   **The decision is deferrable**, which is the real reason not to agonize: the
-  DACL work lands at M2.6, not M2.1, and tokio's `create_with_security_attributes_raw`
+  DACL work lands at M2.6, not M2.1 — **in the event it landed at M3.5, and the question was
+  closed at M2.6 with the code in front of us: tokio's own primitives, no helper crate** — and
+  tokio's `create_with_security_attributes_raw`
   accepts a `SECURITY_ATTRIBUTES` that `interprocess`'s
   `AsSecurityDescriptorExt::write_to_security_attributes_ptr` can fill. So we can
   even take `interprocess` as a *SDDL-construction helper only*, keeping tokio's
@@ -479,7 +481,15 @@ child process in its environment.
 
 **RECOMMENDATION: no HTTP server. Hooks shell out to our own CLI
 (`wf _report …`), which connects over the same pipe/socket as every other
-client and sends one frame.** Nebula already does exactly this for `nebula
+client and sends one frame.**
+
+> **Overturned at M4.1 (2026-09-23), recorded here 2026-09-24.** Claude Code supports an `http`
+> hook that POSTs the payload to a URL with headers of our choosing, which was verified live. That
+> deletes the script on disk, the shell, the quoting and the `.ps1`/`.sh` fork — nebula's installer
+> is a thousand lines and ours is one file — at the price of the loopback port this recommendation
+> was written to avoid. The port is bound to loopback with a bearer token per agent, which is the
+> protection D6 actually wanted. The cost-of-being-wrong paragraph below is therefore moot, and is
+> struck in the appendix. Nebula already does exactly this for `nebula
 rename`, `nebula worktree`, `nebula spawn` and `nebula open` — it just didn't
 generalize it and kept axum for the status path.
 
@@ -686,17 +696,29 @@ Decisions made while building:
 - **One verb over both kinds of session** (`restart.rs`). The client sends "start this again" and
   the daemon decides what that means from what it knows about the row. A client that had to know
   whether a session is an agent would be a client with an opinion about Layer 4.
-- **Starting again spends what it starts from.** The agent path moves the conversation to the new
-  row, as it already did; the plain path *takes* the session's recipe rather than copying it. Both
-  halves matter: without the second, a row started again could be started again for ever; without
-  taking the recipe on the agent path too, an agent's old argv would still be lying there and the
-  second ask would start a **fresh** conversation under a row that looks resumed.
+- **Starting again spends what it starts from — on success.** The agent path moves the
+  conversation to the new row, as it already did; the plain path gives up the session's recipe.
+  Both halves matter: without the second, a row started again could be started again for ever;
+  without spending the recipe on the agent path too, an agent's old argv would still be lying there
+  and the second ask would start a **fresh** conversation under a row that looks resumed. A review
+  caught the third half: the first cut spent it *before* the spawn, so a launch that failed for any
+  passing reason left a row that could never be started again. Nothing is spent until something has
+  taken its place.
 - **The spawn gate is one mutex around one function**, held across "has it ended?" and the spawn
   both — nebula holds it in three places for three flows, and the window between the check and the
   spawn is the whole of the bug either way.
 - **Spawn-failure rollback was already there** (M4, `start_session_with`): the row is minted first
   because an agent's hook URL carries its own id, and it is taken away again, with the token and
   the settings file, when the launch fails.
+- **The client's wording follows the daemon.** The jump list used to offer "pick this session up
+  again" and ask whether to carry on where it left off, which describes resuming a conversation.
+  The daemon now does this for plain shells too, so both read "start this session again"; what that
+  means is the daemon's business, and the client offering the verb without the meaning is the seam
+  working.
+
+*Not done:* nobody has watched either half by hand — both are covered by tests only (**T17**). The
+wire still calls it `Resume`, which was the right name when only agents could be, and renaming a
+variant costs every client a rebuild for a word nobody sees.
 
 **M2.6 — Lifecycle hardening.** ✔ **DONE 2026-09-24**
 *The pipe's access list was built at M3.5, where the overview asked for it, and clean shutdown
@@ -720,7 +742,17 @@ Decisions made while building:
   pseudoconsole is a console host process, not just memory. A client attaching to a session that
   has been let go is not refused, which matters more than it sounds: the app attaches to whatever
   the cursor is on, so refusing would put an error in front of anyone arrowing past an old row. It
-  gets an empty screen and the border that already says the session has exited.
+  gets an empty screen and the border that already says the session has exited. The child's handle
+  and the job's go too, so what a daemon holds does not climb with the number of sessions that have
+  ended.
+- **The sweep never holds the map of sessions while it works**, and never runs on the daemon's own
+  thread. Both were wrong in the first cut and a review caught them: closing a pseudoconsole waits
+  for a console host to drain and exit, so a sweep that held the lock stopped every other session's
+  input, output and attach for as long as it took, on the one thread that answers anybody. Sessions
+  are chosen under the lock and let go outside it, on a blocking thread.
+- **A client counts as a reader from the moment it attaches**, not from the moment its screen task
+  starts running. Between the two is a window in which a sweep could let go of a session somebody
+  is in the act of opening.
 - **Only finished sessions are reaped**, which is a straight reversal of the plan. Reaping keyed on
   attach counts alone would end an agent left working unattended, and unattended work is what this
   app is *for*. So "idle" here means finished and unread, never merely unwatched.
@@ -737,8 +769,10 @@ Decisions made while building:
   as is a server whose process we may not even open, because "cannot tell" is not a yes. The unix
   side needs none of this: the socket is inside a directory only this user can enter, which `bind`
   checks rather than assumes.
-- **The `interprocess`-as-SDDL-helper question the plan reserved for here is closed**: the FFI was
-  written at M3.5, it is one file, and it has not needed touching since. Nothing to trade.
+- **The `interprocess`-as-SDDL-helper question the plan reserved for here is closed**: the FFI is
+  one file, it was written at M3.5, and the work here extended it without difficulty. A helper
+  crate would have bought nothing and added a dependency whose own security-descriptor path has an
+  open failing test.
 - **D6's spawn-cost measurement is moot**, and that is worth saying rather than quietly dropping.
   The number it wanted was the cost of spawning a process per hook event, on the assumption that
   hooks shell out to a CLI of ours. They do not: Claude Code posts hook payloads over HTTP to a
@@ -746,15 +780,30 @@ Decisions made while building:
   D6 was really protecting against — a second IPC surface with its own auth — was answered a
   different way, by a token per agent on a port bound to loopback.
 
-*Not done:* nobody has actually left it running overnight. The rules are tested and the sweep is
-tested; what has not happened is a person coming back in the morning to look at the memory.
+*Not done:* nobody has actually left it running overnight (**T17**). The rules are tested, and so
+is the sweep on its own timer — what has not happened is a person coming back in the morning to
+look at what the daemon is holding.
 
-**M2.7 — Agent seam** *(small; depends on M2.5, **hands off to Layer 4**)*
+**M2.7 — Agent seam.** ✔ **DONE 2026-09-23, by Layer 4; recorded 2026-09-24**
+*(small; depends on M2.5, **hands off to Layer 4**)*
 `SpawnSpec` supplied by a `Harness` trait, `wf _report` one-shot ingress, opaque
 `status` on the session row, env stamping on spawned PTYs.
-*Works at the end:* Layer 4 can register a harness and push a status change that
-reaches every subscribed client, with Layer 2 containing zero mentions of
-"claude".
+
+**Works, as built:** Layer 4 registers a harness, launches through it, and pushes status changes
+that reach every subscribed client. The word "claude" appears nowhere in this crate. What the seam
+turned out to be, once Layer 4 was real (M4.0—M4.5 in 04-agents.md):
+
+- **A `Harness` is data, not a trait object here.** `wf-agent` owns it; the daemon holds one by
+  value and asks it for an argv. The plan's `SpawnSpec`-from-a-trait is the same idea with a vtable
+  nobody needed.
+- **`wf _report` was never built.** D6 assumed hooks would shell out to a CLI of ours; Claude Code
+  posts them over HTTP instead, so the ingress is a loopback listener with a token per agent rather
+  than a one-shot subcommand. See the D6 note below.
+- **The status on the row is a string the daemon never looks inside**, as the plan asked. Both ends
+  take the spellings from one place (`wf_core::status`) so that agreeing is not a coincidence.
+- **Env stamping stayed unused.** An agent is told where to report through the settings file it is
+  launched with, not through its environment, which is one less thing inherited by everything it
+  starts.
 
 ---
 
@@ -1050,7 +1099,7 @@ that is features, not mechanism.
 - **`GetMetrics` / `metrics.rs`.** Shells out to `ps -axo` and walks the process
   tree. Unix-only; would need a full rewrite for Windows; shows a number.
 - **`SaveUiState`.** TUI state in the daemon's database.
-- **The axum hook server.** See D6.
+- **~~The axum hook server.~~ The axum *dependency*, and the token-in-every-environment with it.** There is a loopback listener, because Claude Code's hooks post over HTTP (overturned at M4.1; see D6), but it is one file of ours rather than a web framework, and its token goes in a settings file per agent rather than into the environment of everything an agent starts. See D6.
 - **Links, run terminals, recent prompts, `FilesOpened`.** Each is a small,
   reasonable feature. Collectively they are why `ClientRequest` has 43 variants
   and `PROTOCOL_VERSION` is 40. The sketch in the Seams section has 15.

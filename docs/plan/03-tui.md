@@ -794,7 +794,7 @@ was slower to anything usable. What was pulled forward, each cut to what this pa
 | L2 M2.0 | Crates `wf-core` (wire, codec, transport) and `wf-daemon` | The CI matrix, which stayed M0's and landed 2026-09-23 |
 | L2 M2.1 | Named pipe / unix socket, the listener as the single-instance lock (on unix, a `flock`'d file beside the socket since M0's first CI run), the handshake | Auto-spawn, stale-build restart, `Shutdown` |
 | L2 M2.3 | `Subscribe` → one `Snapshot` → `Upserted` / `Removed`, under one lock so nothing is missed or doubled | — |
-| L2 M2.5 | Sessions: spawn, `Attach` / `Detach` / `Input` / `Resize`, one screen task per attach | ~~Restart, rebinding, spawn gate, reaping~~ — all done 2026-09-24 |
+| L2 M2.5 | Sessions: spawn, `Attach` / `Detach` / `Input` / `Resize`, one screen task per attach | ~~Restart, spawn gate, reaping~~ done 2026-09-24; **rebinding was declined** — see M2.5 in 02-daemon.md |
 | L2 M2.6 | **The pipe's access list: this user only** — the overview asked for it at M2.1, not M2.6 | ~~Squat protection (below)~~ — done 2026-09-24 |
 | L1 M1.3 | Crate `wf-screen`: M3.3's `alacritty_terminal` screen, moved, producing a `Grid` | Scrollback travel, the dumper |
 
