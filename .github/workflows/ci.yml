@@ -60,5 +60,7 @@ jobs:
       - name: Lint
         run: cargo lint
 
+      # Every crate's tests, even after one crate has failed: a run should
+      # show everything that is wrong on that machine, not the first thing.
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast

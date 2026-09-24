@@ -6,8 +6,10 @@
 //! is the hole the overview asked to close now rather than at M2.6. On unix it
 //! is a socket inside a directory only this user can enter.
 //!
-//! The listener is also the single-instance lock: a second daemon's `bind`
-//! fails with [`io::ErrorKind::AddrInUse`].
+//! `bind` is also the single-instance lock: a second daemon's `bind` fails
+//! with [`io::ErrorKind::AddrInUse`]. On Windows the pipe itself is the lock,
+//! and it vanishes with the process that made it; a unix socket file does
+//! not, so there the lock is a `flock`ed file beside it, which does.
 //!
 //! `WORKFLOW_INSTANCE` picks a different socket, so tests — and a second copy
 //! being tried out beside the one in use — never meet the everyday daemon.

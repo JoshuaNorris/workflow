@@ -1,13 +1,21 @@
 //! A unix domain socket inside a directory only this user can enter.
 //!
 //! The directory's mode is the boundary, as it is in nebula: `0700`, owned by
-//! us, checked rather than assumed when it already exists. A pathname socket
-//! outlives a daemon that died, so `bind` first tries to connect — something
-//! answering means a live daemon, silence means a stale file to remove.
+//! us, checked rather than assumed when it already exists.
+//!
+//! The lock is a `flock`ed file beside the socket (L2 D4's unix half), not
+//! the socket itself. A pathname socket outlives a daemon that died, so the
+//! socket alone cannot say whether a daemon is live; the first cut here
+//! answered that by connecting to it, and every such probe left one dead
+//! connection in a live daemon's queue — which is how the transport test
+//! failed the first time it ever ran on Linux. The kernel drops a `flock` with
+//! the process that took it, so holding the lock proves the daemon is live,
+//! and a socket file found without it is stale by definition and removed.
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use tokio::net::{UnixListener, UnixStream};
@@ -32,6 +40,10 @@ pub fn address(instance: &str) -> String {
 
 pub struct Listener {
     inner: UnixListener,
+    path: PathBuf,
+    /// Held open for as long as the listener lives: closing it is what
+    /// releases the lock.
+    _lock: File,
 }
 
 pub fn bind(name: &str) -> io::Result<Listener> {
@@ -39,14 +51,17 @@ pub fn bind(name: &str) -> io::Result<Listener> {
     if let Some(dir) = path.parent() {
         private_dir(dir)?;
     }
-    if path.exists() {
-        if std::os::unix::net::UnixStream::connect(path).is_ok() {
-            return Err(already_running());
-        }
-        fs::remove_file(path)?;
+    let lock = take_lock(&path.with_extension("lock"))?;
+    // Ours now, so whatever is at the socket path belongs to nobody.
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     Ok(Listener {
         inner: UnixListener::bind(path)?,
+        path: path.to_path_buf(),
+        _lock: lock,
     })
 }
 
@@ -56,8 +71,38 @@ impl Listener {
     }
 }
 
+impl Drop for Listener {
+    /// Tidiness rather than correctness: `bind` copes with the file being left
+    /// behind, but a daemon that stopped cleanly should not leave one.
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 pub async fn connect(name: &str) -> io::Result<UnixStream> {
     UnixStream::connect(name).await
+}
+
+/// The lock file, open and exclusively ours — or [`already_running`] if
+/// another process holds it. Never blocks: a daemon that finds the lock taken
+/// has its answer.
+fn take_lock(path: &Path) -> io::Result<File> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    // SAFETY: flock takes a descriptor we own and touches no memory of ours.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(file);
+    }
+    let e = io::Error::last_os_error();
+    if e.kind() == io::ErrorKind::WouldBlock {
+        Err(already_running())
+    } else {
+        Err(e)
+    }
 }
 
 fn private_dir(dir: &Path) -> io::Result<()> {

@@ -12,16 +12,19 @@ use std::process::Command;
 use std::sync::Arc;
 
 use wf_core::proto::{Entity, EntityId, Worktree as WorktreeRow};
+use wf_daemon::projects::tidy;
 use wf_daemon::reconcile::sweep;
 use wf_daemon::store::{Json, Saved, Store};
 use wf_daemon::Daemon;
 
-/// A temporary directory of our own, emptied first so a rerun starts clean.
+/// A temporary directory of our own, emptied first so a rerun starts clean,
+/// and spelled the way the daemon spells a path — the temp directory is
+/// `C:\Users\RUNNER~1\...` on a GitHub runner, and git answers in long names.
 fn scratch(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("wf-projects-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
-    dir
+    tidy(&dir).expect("a real directory")
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {

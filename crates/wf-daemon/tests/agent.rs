@@ -594,10 +594,16 @@ async fn a_real_agent_reports_for_itself() {
 }
 
 /// A repository with one commit in it, somewhere disposable.
+///
+/// Spelled the way the daemon spells it. The temp directory is not always its
+/// own long name — on a GitHub runner it is `C:\Users\RUNNER~1\...` — and git
+/// answers in long names, so a path compared against the raw one is a sibling
+/// of nothing.
 fn a_repository(test: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("workflow-repo-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
+    let dir = wf_daemon::projects::tidy(&dir).expect("a real directory");
     for args in [
         &["init", "--quiet"][..],
         &["config", "user.email", "test@example.com"],
