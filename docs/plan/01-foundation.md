@@ -353,22 +353,20 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     terminate is an artefact of how it was killed — 137 from a job, 1 from a signal — and putting
     it on the pane invites the reader to look for meaning that is not there. A session that ended
     on its own still reports exactly what it exited with.
-  - **The ConPTY pair is fetched, not shipped** (`scripts/fetch-conpty.ps1`), and the daemon says
-    at startup which console is serving its PTYs. Watched working: the script puts
-    `conpty.dll` and `OpenConsole.exe` in the build directory and the next start says
-    `console: the pinned …\conpty.dll` instead of naming the one Windows came with. Two things the
-    doing taught. The package spells the architecture two ways — `runtimes\win-x64
-ative` for the
-    library, `build
-ativeuntimesd` for the host — so the pair is found by name and by an
-    architecture segment rather than by a path. And a `.ps1` written in this repo's prose style
-    needs a byte-order mark: Windows PowerShell reads a BOM-less file as the ANSI codepage, which
-    turns an em dash into three bytes, one of which is a double quote, which ends whatever string
-    it was inside. D2b asked for the pair to be shipped beside the
-    binary; there is no install layout to ship it in yet, and inventing one to hold two files is
-    the wrong order. The script puts the pinned pair where the loader looks, the log line makes the
-    difference visible instead of silent, and the day there is an installer this becomes a line in
-    it.
+  - **The ConPTY pair is fetched, not shipped** (`scripts/fetch-conpty.ps1`), and the daemon
+    says at startup which console is serving its PTYs. D2b asked for the pair to be shipped
+    beside the binary; there is no install layout to ship it in yet, and inventing one to hold
+    two files is the wrong order. The script puts the pinned pair where the loader looks, the
+    log line makes the difference visible instead of silent, and the day there is an installer
+    this becomes a line in it.
+  - **The sideload was watched working, and the doing taught two things.** With the pair in the
+    build directory the daemon says `console: the pinned ...\conpty.dll` rather than naming the
+    one Windows came with, and the suite is green either way. The package spells the
+    architecture two ways — `runtimes\win-x64\native` for the library, `build\native\runtimes\x64`
+    for the host — so the pair is found by name and by an architecture segment rather than by
+    a path anyone guessed. And a `.ps1` written in this repo's prose needs a byte-order mark:
+    Windows PowerShell reads a BOM-less file as the ANSI codepage, which turns an em dash into
+    three bytes, one of which is a double quote, which ends whatever string it was sitting in.
   - **`.cmd` resolution was already built**, at M4, and cost a live run to get right: resolving
     `claude` to `claude.cmd` is not enough, because `cmd` strips the outer quotes off the line it
     is given and the path breaks at its first space. The shim is read and the real `.exe` behind it
