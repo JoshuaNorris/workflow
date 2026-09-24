@@ -14,7 +14,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -54,8 +54,10 @@ pub enum SessionEvent {
 pub struct Session {
     pub id: EntityId,
     screen: Mutex<Screen>,
-    writer: Mutex<Box<dyn Write + Send>>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    /// `None` once the session has been let go: the child is long gone, and
+    /// the terminal behind it was the expensive part.
+    writer: Mutex<Option<Box<dyn Write + Send>>>,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// The child and everything it starts (L1 D6). Dropping it ends them.
     hold: Hold,
@@ -67,6 +69,10 @@ pub struct Session {
     changed: watch::Sender<u64>,
     /// `Some` once the child has gone; the inner value is its exit code.
     exit: Mutex<Option<Option<i32>>>,
+    /// How many clients are being sent this screen. What "idle" means.
+    watchers: AtomicUsize,
+    /// When the last of them left. Where the idle clock starts.
+    alone_since: Mutex<Instant>,
 }
 
 impl Session {
@@ -106,8 +112,10 @@ impl Session {
         let session = Arc::new(Session {
             id,
             screen: Mutex::new(Screen::new(cols, rows)),
-            writer: Mutex::new(writer),
-            master: Mutex::new(pair.master),
+            writer: Mutex::new(Some(writer)),
+            master: Mutex::new(Some(pair.master)),
+            watchers: AtomicUsize::new(0),
+            alone_since: Mutex::new(Instant::now()),
             killer: Mutex::new(child.clone_killer()),
             hold,
             stopped: AtomicBool::new(false),
@@ -146,10 +154,13 @@ impl Session {
     }
 
     /// Bytes for the child. A failed write means it is gone, and the waiter is
-    /// already reporting that; there is nothing to add.
+    /// already reporting that; there is nothing to add. Nor is there anything
+    /// to add for a session that has been let go: the terminal is not there to
+    /// write to and the child it belonged to left long ago.
     pub fn write(&self, bytes: &[u8]) {
-        let mut writer = self.writer.lock().expect("writer lock");
-        let _ = writer.write_all(bytes).and_then(|()| writer.flush());
+        if let Some(writer) = self.writer.lock().expect("writer lock").as_mut() {
+            let _ = writer.write_all(bytes).and_then(|()| writer.flush());
+        }
     }
 
     /// Ask the child to end, and end it if it will not — it and everything it
@@ -254,13 +265,44 @@ impl Session {
         if screen.size() == (cols, rows) {
             return;
         }
-        let _ = self
-            .master
-            .lock()
-            .expect("master lock")
-            .resize(size(cols, rows));
+        if let Some(master) = self.master.lock().expect("master lock").as_ref() {
+            let _ = master.resize(size(cols, rows));
+        }
         screen.resize(cols, rows);
         drop(screen);
+        self.bump();
+    }
+
+    /// Whether anyone is being sent this session's screen.
+    pub fn watched(&self) -> bool {
+        self.watchers.load(Ordering::SeqCst) > 0
+    }
+
+    /// How long since the last client stopped watching — or since it started,
+    /// if nobody ever has.
+    pub fn alone_for(&self) -> Duration {
+        self.alone_since.lock().expect("alone since").elapsed()
+    }
+
+    /// Whether this session still holds a terminal.
+    pub fn holding(&self) -> bool {
+        self.master.lock().expect("master lock").is_some()
+    }
+
+    /// Let go of everything a finished session is still holding: its screen,
+    /// its scrollback, and the pseudoconsole behind them — which on Windows is
+    /// a console host process of its own, not just memory.
+    ///
+    /// **The row stays**, and so does everything that makes it useful: what it
+    /// exited with, and, for an agent, the conversation, so it can still be
+    /// picked up again. What goes is what nobody can read any more anyway. A
+    /// client attaching afterwards is not refused; it gets an empty screen and
+    /// the border that says the session has exited, which is the honest
+    /// picture of a session whose output nobody kept.
+    pub fn let_go(&self) {
+        *self.screen.lock().expect("screen lock") = Screen::new(2, 1);
+        *self.writer.lock().expect("writer lock") = None;
+        *self.master.lock().expect("master lock") = None;
         self.bump();
     }
 
@@ -303,6 +345,28 @@ impl Session {
         }
         self.bump();
         progress
+    }
+}
+
+/// Someone is watching a session's screen, for as long as this is held.
+///
+/// A guard rather than a pair of calls because the watching stops in three
+/// ways — a detach, a client going away, and a task being cancelled — and only
+/// one of them passes through anything that could remember to say so.
+pub struct Watching(Arc<Session>);
+
+impl Watching {
+    pub fn on(session: Arc<Session>) -> Watching {
+        session.watchers.fetch_add(1, Ordering::SeqCst);
+        Watching(session)
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if self.0.watchers.fetch_sub(1, Ordering::SeqCst) == 1 {
+            *self.0.alone_since.lock().expect("alone since") = Instant::now();
+        }
     }
 }
 

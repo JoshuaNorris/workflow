@@ -313,9 +313,9 @@ M0  toolchain ✔ done · workspace skeleton ✔ done · CI matrix ✔ done
      │         └── M3.3 pane widget ✔ done (local scaffold: alacritty_terminal + portable-pty)
      │               └── M3.4 typing + paste ✔ done (backend: termina)
      │
-     └── M1.1 spawn under ConPTY ── M1.2 Windows hardening ── M1.3 emulator ✔ (thin)
+     └── M1.1 spawn under ConPTY ── M1.2 Windows hardening ✔ ── M1.3 emulator ✔ (thin)
                                                             │
-                        M2.5 registry + PTY plane ──────────┘
+                        M2.5 registry + PTY plane ✔ ────────┘
                         M3.5 pane on a real session ✔ done ─┘
                           (thin M2.0/2.1/2.3/2.5 and M1.3 pulled forward to get there;
                            03-tui.md's M3.5 says what is left of each)
@@ -333,9 +333,16 @@ recorded against M4.0–M4.5 in [04-agents.md](04-agents.md).
 **Layer 2's own remaining line landed later the same day** — M2.1, M2.2 and M2.4 together, because
 they are one complaint: the daemon did not look after itself between runs. The app now starts one
 for itself, the projects and checkouts survive a restart with ownership intact, a folder is added
-from inside the app, and git has the last word on which checkouts exist. What is left of Layer 2 is
-M2.5's restart, rebinding and spawn gate, and the rest of M2.6 — idle reaping, graceful kill before
-force, and the D6 spawn-cost measurement; see [02-daemon.md](02-daemon.md).
+from inside the app, and git has the last word on which checkouts exist.
+
+**Layer 2 closed the next day, with Layer 1's hardest milestone in the same batch** *(2026-09-24)*
+— M2.5, M2.6 and M1.2, because all three are "what happens to a session's processes". A session
+that has ended can be started again, once; ending one ends everything it started, on both
+platforms; a finished session nobody has read gives its terminal back while keeping its row; and a
+client checks who is answering on the pipe before it says anything. **L1's open question 1 is
+answered by that middle one**: native Windows is viable, because a session's whole process tree
+really does end with it there. See M1.2 in [01-foundation.md](01-foundation.md) and M2.5/M2.6 in
+[02-daemon.md](02-daemon.md).
 
 **Everything still open is listed once, with ids, in [05-tickets.md](05-tickets.md)** *(2026-09-24)* —
 the milestones that remain, and the loose ends gathered out of every finished entry's "not done"

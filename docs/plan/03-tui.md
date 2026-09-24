@@ -794,8 +794,8 @@ was slower to anything usable. What was pulled forward, each cut to what this pa
 | L2 M2.0 | Crates `wf-core` (wire, codec, transport) and `wf-daemon` | The CI matrix, which stayed M0's and landed 2026-09-23 |
 | L2 M2.1 | Named pipe / unix socket, the listener as the single-instance lock (on unix, a `flock`'d file beside the socket since M0's first CI run), the handshake | Auto-spawn, stale-build restart, `Shutdown` |
 | L2 M2.3 | `Subscribe` → one `Snapshot` → `Upserted` / `Removed`, under one lock so nothing is missed or doubled | — |
-| L2 M2.5 | Sessions: spawn, `Attach` / `Detach` / `Input` / `Resize`, one screen task per attach | Restart, rebinding, spawn gate, reaping |
-| L2 M2.6 | **The pipe's access list: this user only** — the overview asked for it at M2.1, not M2.6 | Squat protection (below) |
+| L2 M2.5 | Sessions: spawn, `Attach` / `Detach` / `Input` / `Resize`, one screen task per attach | ~~Restart, rebinding, spawn gate, reaping~~ — all done 2026-09-24 |
+| L2 M2.6 | **The pipe's access list: this user only** — the overview asked for it at M2.1, not M2.6 | ~~Squat protection (below)~~ — done 2026-09-24 |
 | L1 M1.3 | Crate `wf-screen`: M3.3's `alacritty_terminal` screen, moved, producing a `Grid` | Scrollback travel, the dumper |
 
 Decisions made while building:
@@ -843,12 +843,12 @@ Not done, with reasons:
   and M2.4 (2026-09-23)**: `a` adds a project and it is remembered, the jump list forgets one, and
   checkouts follow git within two seconds. A shell that exits still stays exited — nothing starts
   a plain shell but the daemon at startup.
-- **Squatting on Windows.** Pipe names are machine-wide; another account could create ours first,
-  and the client does not yet check the server's identity. M2.6. It matters slightly more since
-  M2.1, because the app now starts a daemon by itself rather than a person starting one.
+- ~~**Squatting on Windows.**~~ **Done at M2.6 (2026-09-24)**: the client asks the pipe which
+  process is serving it and refuses anything that is not this user's. It mattered more since M2.1,
+  because the app starts a daemon by itself rather than a person starting one.
 - **Scrollback over the wire.** Live grid only; M3.6 needs Layer 1's absolute line numbers first.
-- **Process-tree containment.** Killing the daemon ends its shells (ConPTY does that), but a shell's
-  own children are Layer 1's Job Object, M1.2.
+- ~~**Process-tree containment.**~~ **Done at M1.2 (2026-09-24)**: a session's processes are held in
+  a job object on Windows and a process group on unix, and ending one ends the tree.
 - **A large paste holds up the daemon's connection loop** while the PTY accepts it: `Input` writes
   synchronously. Fine for a shell; worth moving off the loop before Claude Code gets 100KB prompts.
 - **Hand-testing in Windows Terminal, VS Code and conhost** — still owed from M3.4.

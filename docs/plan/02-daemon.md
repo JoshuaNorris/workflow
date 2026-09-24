@@ -698,16 +698,56 @@ Decisions made while building:
   because an agent's hook URL carries its own id, and it is taken away again, with the token and
   the settings file, when the launch fails.
 
-**M2.6 — Lifecycle hardening** *(medium; depends on M2.5)*
+**M2.6 — Lifecycle hardening.** ✔ **DONE 2026-09-24**
 *The pipe's access list was built at M3.5, where the overview asked for it, and clean shutdown
-killing every PTY came with M2.1's `Shutdown`. Idle reaping and the D6 measurement remain.*
+killing every PTY came with M2.1's `Shutdown`.*
 Idle-session reaping keyed on attach counts, clean shutdown killing every PTY,
 graceful kill with a timeout before force, the Windows pipe DACL (D1 item 1) —
 **this is where the tokio-FFI vs `interprocess`-helper call gets made, with the
 code in front of you** — and the measurement of D6's spawn cost.
-*Works at the end:* leave it running overnight with no client — idle sessions
-are reaped, the daemon is still reachable, memory is flat. Another local account
-cannot connect to the pipe.
+
+**Works, as built:** a daemon left running overnight with nothing attached holds no more than it
+needs to. Finished sessions nobody has looked at for half an hour give back their screens, their
+scrollback and the pseudoconsole behind them, and are still there to be read or picked up again.
+Nothing that is still running is touched. A client that connects checks who answered before it says
+anything, so another account cannot take our name and be talked to.
+
+Decisions made while building:
+
+- **Reaping is letting go, not removing** (`reap.rs`). The plan and nebula both take the session
+  away; this keeps the row, what it exited with and — for an agent — the conversation, and frees
+  what nobody can read any more. That is where the cost actually is: on Windows a live
+  pseudoconsole is a console host process, not just memory. A client attaching to a session that
+  has been let go is not refused, which matters more than it sounds: the app attaches to whatever
+  the cursor is on, so refusing would put an error in front of anyone arrowing past an old row. It
+  gets an empty screen and the border that already says the session has exited.
+- **Only finished sessions are reaped**, which is a straight reversal of the plan. Reaping keyed on
+  attach counts alone would end an agent left working unattended, and unattended work is what this
+  app is *for*. So "idle" here means finished and unread, never merely unwatched.
+- **The "worktree in view" exemption is dropped**, as the plan said to drop it. What is in view is
+  the client's business and the answer would be wrong for the second client anyway.
+- **`WORKFLOW_IDLE_SECS`** sets the half hour, so the test for this takes a second.
+- **Graceful kill landed with L1 M1.2**, where the escalation belongs: the interrupt, a moment, a
+  hangup, the axe — and then the job object or the process group emptied regardless, because a
+  polite exit does not take an agent's workers with it. See M1.2 in 01-foundation.md.
+- **The client checks who is answering (T5).** The access list says who may open *our* pipe, and is
+  no help at all when the pipe is not ours: names are machine-wide and first come, first served,
+  and the app now starts a daemon by itself, so nobody is watching who replied. `GetNamedPipeServerProcessId`
+  names the server process, its token names the account, and anything but this user's is refused —
+  as is a server whose process we may not even open, because "cannot tell" is not a yes. The unix
+  side needs none of this: the socket is inside a directory only this user can enter, which `bind`
+  checks rather than assumes.
+- **The `interprocess`-as-SDDL-helper question the plan reserved for here is closed**: the FFI was
+  written at M3.5, it is one file, and it has not needed touching since. Nothing to trade.
+- **D6's spawn-cost measurement is moot**, and that is worth saying rather than quietly dropping.
+  The number it wanted was the cost of spawning a process per hook event, on the assumption that
+  hooks shell out to a CLI of ours. They do not: Claude Code posts hook payloads over HTTP to a
+  loopback listener (L4 D1, verified live at M4.1), so there is no spawn per hook to measure. What
+  D6 was really protecting against — a second IPC surface with its own auth — was answered a
+  different way, by a token per agent on a port bound to loopback.
+
+*Not done:* nobody has actually left it running overnight. The rules are tested and the sweep is
+tested; what has not happened is a person coming back in the morning to look at the memory.
 
 **M2.7 — Agent seam** *(small; depends on M2.5, **hands off to Layer 4**)*
 `SpawnSpec` supplied by a `Harness` trait, `wf _report` one-shot ingress, opaque
@@ -1046,7 +1086,9 @@ that is features, not mechanism.
    blank, sessions go `disconnected`". Is that acceptable? A yes keeps D3 as
    written; a no adds a per-session on-disk ring and a milestone.
 
-2. **How early does the Windows pipe DACL land?** Not a question of whether —
+2. **How early does the Windows pipe DACL land?** **Answered: at M3.5, not here** — the transport
+   was being written and half a day then beat remembering later. M2.6 closed the other half of it
+   (T5: who is *answering* on the name), 2026-09-24. Not a question of whether —
    it's verified that a default-DACL pipe is readable by Everyone, which means
    every byte of agent terminal output. The question is M2.1 (half a day of
    `windows-sys` and SDDL before anything else works) or M2.6 (ship the plumbing
@@ -1184,8 +1226,11 @@ GitHub Releases pages more than once.
   Job objects — no primary source either way. Test with `IsProcessInJob`.
 - That a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` is the right
   subtree-kill mechanism (Layer 1's problem, flagged at the seam).
-- Process-spawn cost per hook event on Windows (D6). To be measured at M2.6, not
-  argued.
+- ~~Process-spawn cost per hook event on Windows (D6).~~ **Moot (2026-09-24).** The number was the
+  cost of a spawn per hook, on the assumption that hooks shell out to a CLI of ours. They post over
+  HTTP to a loopback listener instead (L4 D1, verified live at M4.1), so there is no spawn to
+  measure. What D6 was protecting against — a second IPC surface with its own auth — was answered
+  by a token per agent rather than by avoiding the port.
 - Neither `gix` nor `git2` was actually compiled on Windows; toolchain claims
   are read off `Cargo.toml` / `build.rs` / READMEs.
 - Microsoft documents no default ACLs for `C:\Users\<user>`. The "other standard

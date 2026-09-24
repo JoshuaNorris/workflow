@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
 
 use tokio::sync::broadcast;
 
@@ -306,6 +307,31 @@ impl Daemon {
             self.forget_agent(id);
             self.remove(id);
         }
+    }
+
+    /// Let go of what finished sessions nobody is watching are still holding
+    /// (see [`crate::reap`]). Answers with the ones it let go of.
+    ///
+    /// A live session is never touched, however long it has been alone: an
+    /// agent working unattended is the normal case here, not a leak.
+    pub fn let_go_of_idle(&self, after: Duration) -> Vec<EntityId> {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        let idle: Vec<EntityId> = sessions
+            .iter()
+            .filter(|(_, session)| {
+                session.holding()
+                    && session.exit().is_some()
+                    && !session.watched()
+                    && session.alone_for() >= after
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &idle {
+            if let Some(session) = sessions.get(id) {
+                session.let_go();
+            }
+        }
+        idle
     }
 
     /// Everything the world holds, for whoever needs to look something up.

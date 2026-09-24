@@ -608,6 +608,13 @@ pub trait Screen: Send {
    Windows is the point, M1.2 decides whether the project is viable and should be attacked early.
    **Everything above assumes native Windows.**
 
+   **Answered by M1.2 (2026-09-24): native Windows, and it is viable.** What this question was
+   really about — whether a session's processes can be ended on Windows the way `killpg` ends them
+   on unix — is a job object per session, about sixty lines, and it is tested. The rest of the
+   Windows story was found and paid for on the way: the startup handshake at M3.5, the launcher
+   trap at M4.0, the pipe's access list there too, and who is answering on it at M2.6. WSL was
+   never taken.
+
 2. **Must sessions survive the *host* dying or being upgraded, or only the UI closing?**
    "Only the UI" → D4 as written, simple. "Also the host" → per-session supervisor processes, which
    on Windows means an extra IPC hop because `HPCON` can't be handed over. Roughly doubles this

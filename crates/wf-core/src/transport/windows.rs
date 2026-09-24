@@ -5,6 +5,13 @@
 //! (L2 D1 weighed `interprocess`'s safe one and chose tokio's own primitives),
 //! and it is kept to this file.
 //!
+//! The access list is only half of it. Pipe names are machine-wide, so the
+//! list says who may open *our* pipe but nothing stops another account
+//! creating that name first and answering in our place — and since the app
+//! starts a daemon by itself, nobody is watching who replied. So a client
+//! checks: the pipe knows which process is serving it, and that process's
+//! token has to be this user's or the connection is refused (T5).
+//!
 //! Single instance is `FILE_FLAG_FIRST_PIPE_INSTANCE` on the first pipe: a
 //! second daemon's create fails, and the lock disappears with the process that
 //! held it — nothing stale is ever left behind. The accept loop always keeps
@@ -12,6 +19,7 @@
 
 use std::ffi::c_void;
 use std::io;
+use std::os::windows::io::AsRawHandle;
 use std::ptr::null_mut;
 use std::time::Duration;
 
@@ -26,7 +34,10 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
     TOKEN_USER,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 use super::{already_running, clean};
 
@@ -98,10 +109,76 @@ pub async fn connect(name: &str) -> io::Result<NamedPipeClient> {
             Err(e) if e.raw_os_error() == Some(PIPE_BUSY) => {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            Ok(pipe) => return ours(&pipe).map(|()| pipe),
             other => return other,
         }
     }
-    ClientOptions::new().open(name)
+    let pipe = ClientOptions::new().open(name)?;
+    ours(&pipe).map(|()| pipe)
+}
+
+/// Whether the process answering on this pipe runs as this user (T5).
+///
+/// The name is machine-wide and first come, first served: another account can
+/// create it before our daemon does and serve whatever it likes on it — our
+/// keystrokes to something else's terminal, its screen to our pane. The access
+/// list on our own pipe cannot help, because in that case the pipe is not
+/// ours. Asking who answered is the only question that settles it, and Windows
+/// will tell us.
+///
+/// **Refused when it cannot be answered**, rather than waved through: a server
+/// whose process we may not even open is not one to hand a session to.
+fn ours(pipe: &NamedPipeClient) -> io::Result<()> {
+    let mut server = 0u32;
+    // SAFETY: our own pipe handle, and a u32 for the answer.
+    let asked = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut server) };
+    if asked == 0 {
+        return Err(refused(format!(
+            "cannot tell what is serving this name: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    let theirs = user_of(server)
+        .map_err(|e| refused(format!("cannot tell who is answering on this name: {e}")))?;
+    if theirs != current_user_sid()? {
+        return Err(refused(
+            "something else has taken this name; it is not our daemon answering".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn refused(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, why)
+}
+
+/// The SID of the account a process runs as.
+fn user_of(pid: u32) -> io::Result<String> {
+    // SAFETY: an open and a close on one handle, checked, with the handle
+    // released on every path out.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = token_user(process);
+        CloseHandle(process);
+        sid
+    }
+}
+
+/// The user a process's token says it is.
+///
+/// # Safety
+/// `process` is an open process handle with `PROCESS_QUERY_LIMITED_INFORMATION`.
+unsafe fn token_user(process: HANDLE) -> io::Result<String> {
+    let mut token: HANDLE = null_mut();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let sid = sid_of(token);
+    CloseHandle(token);
+    sid
 }
 
 /// A security descriptor granting this user full access and nobody else any.
@@ -159,38 +236,37 @@ impl Drop for Security {
 
 /// `S-1-5-21-…`, the SID of the account this process runs as.
 fn current_user_sid() -> io::Result<String> {
-    let mut token: HANDLE = null_mut();
-    // SAFETY: plain Win32 calls on our own process token, with every buffer
-    // sized from the call that reports the size, and every handle and
-    // allocation released before return.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let result = (|| {
-            let mut len = 0u32;
-            GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len);
-            // u64s, so the TOKEN_USER read out of it is aligned.
-            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-            if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let user = &*(buf.as_ptr() as *const TOKEN_USER);
-            let mut text: *mut u16 = null_mut();
-            if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut n = 0;
-            while *text.add(n) != 0 {
-                n += 1;
-            }
-            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, n));
-            LocalFree(text.cast());
-            Ok(sid)
-        })();
-        CloseHandle(token);
-        result
+    // SAFETY: a pseudo-handle to our own process, which needs no closing.
+    unsafe { token_user(GetCurrentProcess()) }
+}
+
+/// The user a token belongs to, as `S-1-5-21-…`.
+///
+/// Every buffer is sized from the call that reports the size, and the string
+/// the conversion allocates is freed before returning.
+///
+/// # Safety
+/// `token` is an open token handle with `TOKEN_QUERY`.
+unsafe fn sid_of(token: HANDLE) -> io::Result<String> {
+    let mut len = 0u32;
+    GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len);
+    // u64s, so the TOKEN_USER read out of it is aligned.
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
+        return Err(io::Error::last_os_error());
     }
+    let user = &*(buf.as_ptr() as *const TOKEN_USER);
+    let mut text: *mut u16 = null_mut();
+    if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut n = 0;
+    while *text.add(n) != 0 {
+        n += 1;
+    }
+    let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, n));
+    LocalFree(text.cast());
+    Ok(sid)
 }
 
 #[cfg(test)]
@@ -201,5 +277,22 @@ mod tests {
     fn the_sid_is_a_user_sid() {
         let sid = current_user_sid().unwrap();
         assert!(sid.starts_with("S-1-5-"), "{sid}");
+    }
+
+    #[test]
+    fn a_process_of_ours_answers_with_our_own_sid() {
+        // The question a client asks about the daemon, asked about ourselves:
+        // by process id, the answer has to be this account.
+        assert_eq!(
+            user_of(std::process::id()).unwrap(),
+            current_user_sid().unwrap()
+        );
+    }
+
+    #[test]
+    fn nothing_is_nobody() {
+        // A process id that is not there is an error rather than an answer,
+        // which is what makes "cannot tell" a refusal.
+        assert!(user_of(3).is_err());
     }
 }

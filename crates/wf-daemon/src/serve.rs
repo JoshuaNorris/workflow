@@ -20,7 +20,7 @@ use wf_core::screen::Grid;
 use wf_core::WIRE_FINGERPRINT;
 
 use crate::daemon::Daemon;
-use crate::session::Session;
+use crate::session::{Session, Watching};
 
 /// The shortest gap between two screen frames to one client. A child printing
 /// flat out would otherwise be one frame per read; with the gap, everything
@@ -363,6 +363,10 @@ async fn next_delta(
 /// The whole screen first, then only what changes. Tells the client if the
 /// child has already gone, since it will not hear it from the tree twice.
 async fn send_screen(session: Arc<Session>, out: mpsc::Sender<Event>) {
+    // Held for as long as the frames go out, and dropped however this ends —
+    // a detach, a client going away, or this task being cancelled. What it
+    // counts is what "nobody is looking at this" means to the reaper.
+    let _watching = Watching::on(Arc::clone(&session));
     let mut changed = session.watch();
     let mut prev: Option<Grid> = None;
     let mut told_exit = false;

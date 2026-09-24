@@ -11,6 +11,7 @@
 //!   one, and what git says is under it.
 //! * [`restart`] — starting a session again once it has ended.
 //! * [`reconcile`] — git having the last word on that, every two seconds.
+//! * [`reap`] — letting go of what finished sessions still hold.
 //! * [`store`] — what survives the daemon.
 //! * [`shell`] — which program a session runs.
 //! * [`session`] — one child under a PTY, with its screen beside it.
@@ -22,6 +23,7 @@ pub mod agent;
 pub mod contain;
 pub mod daemon;
 pub mod projects;
+pub mod reap;
 pub mod reconcile;
 pub mod restart;
 pub mod serve;

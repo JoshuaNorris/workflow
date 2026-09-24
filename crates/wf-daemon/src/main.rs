@@ -15,7 +15,7 @@ use std::sync::Arc;
 use wf_agent::hooks::HookServer;
 use wf_core::{dirs, transport};
 use wf_daemon::store::Json;
-use wf_daemon::{agents, bind_error, log, reconcile, run, Daemon, Shell};
+use wf_daemon::{agents, bind_error, log, reap, reconcile, run, Daemon, Shell};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -66,6 +66,7 @@ async fn main() -> ExitCode {
         log(format_args!("{console}"));
     }
     tokio::spawn(reconcile::reconcile(Arc::clone(&daemon)));
+    tokio::spawn(reap::reap(Arc::clone(&daemon)));
     run(listener, daemon, async {
         let _ = tokio::signal::ctrl_c().await;
     })

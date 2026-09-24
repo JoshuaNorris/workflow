@@ -19,7 +19,7 @@ When one lands, strike it here and write it up against its home entry, the way t
 | M1.5 | Detached host + single-instance lock | [01-foundation.md](01-foundation.md) | Delivered by M2.1 in all but one line: nobody has watched a detached daemon survive its terminal closing on Linux. |
 | M1.6 | Conformance harness | [01-foundation.md](01-foundation.md) | Nothing built. Recorded byte logs from real CLIs on both platforms, golden renders, the top-anchored DECSTBM case. Overdue by the entry's own rule. |
 | ~~M2.5~~ | ~~Session registry, remainder~~ | [02-daemon.md](02-daemon.md) | **Done 2026-09-24.** Starting a session again — an agent resumes, anything else re-runs — behind one spawn gate, as a row of its own. Rebinding was declined with its reason. |
-| M2.6 | Lifecycle hardening, remainder | [02-daemon.md](02-daemon.md) | Idle reaping keyed on attach counts, graceful kill with a timeout before force, the D6 spawn-cost measurement, and the client checking the pipe server's identity (T5). |
+| ~~M2.6~~ | ~~Lifecycle hardening, remainder~~ | [02-daemon.md](02-daemon.md) | **Done 2026-09-24.** Finished sessions nobody has read give their terminals back; live ones never do. The graceful kill landed with M1.2. The client checks who answered (T5). D6's measurement is moot — hooks post over HTTP and spawn nothing. |
 | M2.7 | Agent seam | [02-daemon.md](02-daemon.md) | Delivered by Layer 4 (M4.0–M4.5) and never marked. Needs a closeout paragraph, not work. |
 | R1, R2 | The restore series | [01-foundation.md](01-foundation.md) | Parked on purpose. Comes back the day the daemon has to be restartable in place. |
 
@@ -33,7 +33,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | T2 | **Clicks inside the pane are not forwarded to the child.** Wheel only, so Claude Code's click-to-place-cursor does nothing through the pane. Small change in `update/mouse.rs`. | M3.6 in [03-tui.md](03-tui.md) | Hands |
 | T3 | **Nothing has watched the interactive first launch.** The live test runs the CLI non-interactively, so the trust prompt a person actually meets is unproven. | M4 in [04-agents.md](04-agents.md) | Hands |
 | T4 | **A large paste holds up the daemon's connection loop.** `Input` writes to the PTY synchronously. Flagged before Claude Code sees 100KB prompts. | M3.5 in [03-tui.md](03-tui.md) | Daemon I/O |
-| T5 | **Pipe squatting on Windows.** Names are machine-wide; another account could create ours first and the client does not check who answered. Matters more now that the app starts the daemon itself. | M3.5 in [03-tui.md](03-tui.md), M2.6 | Daemon I/O |
+| ~~T5~~ | ~~**Pipe squatting on Windows.**~~ **Done 2026-09-24 with M2.6.** The client asks the pipe which process is serving it and refuses anything but this user's — including a server it cannot ask about. | M3.5 in [03-tui.md](03-tui.md), M2.6 | Daemon I/O |
 | T6 | **Two apps starting in one instant both truncate `daemon.log`** and one writes past the other's end. | M2.1 in [02-daemon.md](02-daemon.md) | Daemon I/O |
 | T7 | **A request made while the link is down is dropped, not queued** — including a "forget this project" confirmed mid-reconnect, which goes nowhere and says nothing. | M2.1 in [02-daemon.md](02-daemon.md), M3.5 | Daemon I/O |
 | T8 | **Store hardening.** No `.bak` generation; no retry when an antivirus scan makes the rename `ACCESS_DENIED`. Neither has been provoked. | M2.2 in [02-daemon.md](02-daemon.md) | Daemon I/O |
@@ -48,9 +48,11 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 
 Groupings that share a reason, so one Gate 1 can cover several:
 
-- **Process containment — M1.2, M2.5, M2.6.** All three are "what happens to a session's
-  processes when something goes wrong", and M2.6's graceful kill wants M1.2's Job Object under
-  it. This is also the batch that decides whether Windows is viable (L1, open question 1).
+- ~~**Process containment — M1.2, M2.5, M2.6.**~~ **Done 2026-09-24**, as one batch, which is how
+  they were built: starting a session again under a spawn gate, then the job object and the process
+  group with the graceful escalation on top of them, then letting go of what finished sessions
+  hold. L1's open question 1 — whether native Windows is viable — is answered yes by M1.2: a
+  session's whole process tree ends with it on Windows, which was the risk the question was about.
 - **Emulator trust — M1.6, M1.3, T11, T12.** Fixtures, the dumper that would be tested against
   them, and the two "does the CLI actually send what we handle" checks.
 - **Daemon I/O — T4, T5, T6, T7, T8.** Small, all on the daemon's I/O path, none needing Layer 1.
