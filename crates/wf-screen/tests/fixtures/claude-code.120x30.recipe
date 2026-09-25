@@ -1,0 +1,23 @@
+# How this recording was made (L1 M1.6, T19). `key = value`, one per line;
+# `send` and `note` may repeat. `unknown` is a real answer and the only honest
+# one where the repo, the log and the history do not say.
+
+program = Claude Code
+version = 2.1.281, printed by the CLI in the fixture itself. Model: Opus 5.5 (1M context) on Claude Max; effort medium.
+machine = codingjosh, Windows 11 (10.0.26200), through ConPTY
+recorded = 2026-09-24, around 1:52 PM local, which the CLI's own "done" lines carry
+size = 120x30
+recorder = cargo run -p wf-daemon --example record
+ran = claude
+ran_for = unknown
+cwd = C:\Users\Josh\Desktop\Workflow
+
+# Two whole turns. The delays are not recorded; the second prompt went in after
+# the first turn had finished, which is what the fixture shows.
+send = reply with only the word pong and nothing else\r
+send = count slowly from 1 to 40, one number per line\r
+
+note = Recovered from the log itself; the version, the model, the effort, the working directory and the prompts are all drawn on the screen it recorded.
+note = It was launched from inside another Claude Code session, so the pane carries that CLI's own warning about an inherited `CLAUDE_CODE_CHILD_SESSION` marker and transcript saving being off. That line is part of the golden. A re-recording from a plain terminal will not have it.
+note = This is the recording that answered T11 — no `OSC 9;4` anywhere in it — and it was taken before the recorder learned to stop recording before it kills, so it carries a few bytes of the CLI's own shutdown at the end. Kept as it is, because it is the evidence.
+note = Every re-recording of this differs: the spinner words, the timings, the token counts and the tips are all new each time. Re-record it to answer a question about a new version of the CLI, not to keep it fresh.

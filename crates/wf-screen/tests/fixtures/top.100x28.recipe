@@ -1,0 +1,19 @@
+# How this recording was made (L1 M1.6, T19). `key = value`, one per line;
+# `send` and `note` may repeat. `unknown` is a real answer and the only honest
+# one where the repo, the log and the history do not say.
+
+program = top
+version = procps-ng, Ubuntu package 2:4.0.4-4ubuntu3.2. Not in the log — top only prints its version on request — so this is what the machine has today (2026-09-25), one day after the recording.
+machine = Ubuntu 24.04.4 LTS under WSL2 (kernel 6.6.87.2), on codingjosh
+recorded = 2026-09-24 at 14:56:57 local, which is the first frame's own clock
+size = 100x28
+recorder = cargo run -p wf-daemon --example record
+ran = top -d 1
+ran_for = about 6000ms: six frames, one second apart, and the last one cut off mid-repaint
+cwd = unknown
+
+# Nothing was typed. top repaints on its own, which is the point of it.
+
+note = The delay is recovered from the log rather than written down anywhere: the frames are one second apart and top's default is three, so it was started with `-d 1`. Whether it was spelled `-d 1` or `-d1` is unknown and makes no difference.
+note = The WSL had just booted — `up 0 min`, 27 tasks — so the process list is short and stable. A re-recording on a machine that has been up for a while draws a busier screen, and every one of the numbers differs anyway.
+note = top was still running when the recording ended, and the log stops mid-frame because it is taken before the kill.

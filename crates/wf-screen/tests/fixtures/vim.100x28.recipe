@@ -1,0 +1,23 @@
+# How this recording was made (L1 M1.6, T19). `key = value`, one per line;
+# `send` and `note` may repeat. `unknown` is a real answer and the only honest
+# one where the repo, the log and the history do not say.
+
+program = vim
+version = VIM 9.1 (2024 Jan 02), Ubuntu package 2:9.1.0016-1ubuntu7.20. Not in the log; this is what the machine has today (2026-09-25), one day after the recording.
+machine = Ubuntu 24.04.4 LTS under WSL2 (kernel 6.6.87.2), on codingjosh
+recorded = 2026-09-24, re-recorded the same day through the Rust recorder (b3aa823)
+size = 100x28
+recorder = cargo run -p wf-daemon --example record
+ran = vim /tmp/conform.txt
+ran_for = unknown
+cwd = unknown
+
+# In this order, from the log. The delays are unknown.
+send = :set number\r
+send = G
+send = ihello from a fixture\e
+send = :set list\r
+
+note = The file it opened was 60 lines and 471 bytes — vim says so in the log's first line — and every line of it reads `line N`. So it was `seq 1 60 | sed 's/^/line /' > /tmp/conform.txt`, or something that produced exactly that. The file itself is gone: WSL clears /tmp between boots, and it was not there when this was written down (2026-09-25).
+note = vim was still running when the recording ended. The recorder takes the log before the kill, which is why the fixture is an editor rather than vim's "Caught deadly signal HUP" over the top of one — that bug is what b3aa823 fixed.
+note = Deterministic, unlike the other Linux two: the same file, the same keys and the same vim draw the same screen.

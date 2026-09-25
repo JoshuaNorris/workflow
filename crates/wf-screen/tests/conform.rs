@@ -19,6 +19,11 @@
 //! wf-screen --test conform`, and read the diff before committing it. A golden
 //! nobody reads is a golden that records a bug.
 //!
+//! Beside both, `<name>.<cols>x<rows>.recipe`: how the recording was made and
+//! **which version of which program it is a picture of** (T19). A fixture ages
+//! the day that program's UI changes; the recipe is what stops it doing so
+//! silently, and a recording without one is refused here.
+//!
 //! `fixtures/README.md` says where each recording came from and what is in it.
 
 use std::path::{Path, PathBuf};
@@ -125,6 +130,72 @@ fn a_recording_split_anywhere_draws_the_same_screen() {
             );
         }
     }
+}
+
+/// **Every recording says how it was made** (T19).
+///
+/// A fixture is a picture of one version of one program, and the day that
+/// program's UI changes the picture stops representing anything. Nothing can
+/// stop that; what this stops is it happening *silently*, by refusing a
+/// recording that arrives without a `.recipe` saying what it is a picture of —
+/// the program, its version, the machine, what was typed, and the day.
+///
+/// `unknown` is an accepted value, and for several of these it is the true
+/// one. What is not accepted is a missing line, which is the difference
+/// between "nobody knows" and "nobody said".
+#[test]
+fn every_recording_says_how_it_was_made() {
+    // Anything a reader would have to guess at otherwise, and nothing that
+    // could be worked out from the file itself.
+    const REQUIRED: &[&str] = &[
+        "program", "version", "machine", "recorded", "size", "recorder", "ran",
+    ];
+    let mut wrong = Vec::new();
+    for (stem, path) in recordings() {
+        let recipe = path.with_extension("recipe");
+        let Ok(body) = std::fs::read_to_string(&recipe) else {
+            wrong.push(format!(
+                "{stem}: no recipe. Write {} — what was recorded, from which \
+                 version, on which machine, and what was typed.",
+                recipe.file_name().expect("a name").to_string_lossy()
+            ));
+            continue;
+        };
+        let said = fields(&body);
+        for key in REQUIRED {
+            match said.iter().find(|(name, _)| name == key) {
+                Some((_, value)) if !value.is_empty() => {}
+                _ => wrong.push(format!("{stem}: the recipe does not say `{key}`")),
+            }
+        }
+        // The one line that can be checked rather than taken on trust: a
+        // recipe that disagrees with the name is describing another recording.
+        let (cols, rows) = size_of(&stem);
+        if let Some((_, said)) = said.iter().find(|(name, _)| name == "size") {
+            let expected = format!("{cols}x{rows}");
+            if said != &expected {
+                wrong.push(format!(
+                    "{stem}: the recipe says it was recorded at {said}, the name says {expected}"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "these recordings cannot say what they are a picture of:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+/// `key = value` lines, comments and blank lines skipped. A key may repeat —
+/// `send` and `note` both do — so this is a list rather than a map.
+fn fields(body: &str) -> Vec<(String, String)> {
+    body.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
+        .collect()
 }
 
 /// The scroll region, written as bytes rather than recorded.

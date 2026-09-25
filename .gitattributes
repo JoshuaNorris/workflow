@@ -23,3 +23,5 @@ Makefile  text eol=lf
 # normalise. The golden renders beside them are ordinary text.
 crates/wf-screen/tests/fixtures/*.log    binary
 crates/wf-screen/tests/fixtures/*.screen text eol=lf
+# And the recipe beside them, which says what each one is a picture of (T19).
+crates/wf-screen/tests/fixtures/*.recipe text eol=lf

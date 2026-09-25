@@ -1,0 +1,24 @@
+# How this recording was made (L1 M1.6, T19). `key = value`, one per line;
+# `send` and `note` may repeat. `unknown` is a real answer and the only honest
+# one where the repo, the log and the history do not say.
+
+program = Windows PowerShell
+version = 5.1, the one that ships with Windows. The banner in the log carries no build number; this machine reads 5.1.26100.9444 today (2026-09-25), one day after the recording, and nothing has updated it in between.
+machine = codingjosh, Windows 11 (10.0.26200), through ConPTY
+recorded = 2026-09-24
+size = 120x30
+recorder = cargo run -p wf-daemon --example record
+ran = powershell.exe -NoProfile
+ran_for = unknown
+cwd = C:\Users\Josh\Desktop\Workflow
+
+# In this order, from the log. The delays between them are not recorded
+# anywhere; any gap long enough for the previous command to finish drawing
+# gives the same content.
+send = Get-ChildItem\r
+send = Write-Host -ForegroundColor Green hello; Write-Host -ForegroundColor Red world\r
+send = exit\r
+
+note = Recovered from the log itself and from the command in the first version of README.md (295e26b). The keystrokes appear in the log one character at a time because PSReadLine redraws the whole command line per keystroke, not because they were sent that way.
+note = The child left on its own, on `exit`, so the recorder drained it rather than killing it and none of the teardown is ours.
+note = Re-recording it in a different directory changes the `Get-ChildItem` listing, which is most of the fixture. To compare like with like, run it in this repository's root.
