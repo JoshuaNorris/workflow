@@ -559,11 +559,29 @@ Decisions made while building:
   another turn before the process goes.
 
 *Not done:* nothing has watched a detached daemon survive its terminal closing on Linux — the
-process-group call is one line and is the documented way, but this machine is Windows. The log is
-truncated on each start, so two apps starting in the same instant both truncate it and one of them
-writes past the other's end. And a request made while the link is down is still dropped rather than
-queued (M3.5's rule), which now includes a "forget this project" confirmed during a reconnect: it
-goes nowhere and says nothing.
+process-group call is one line and is the documented way, but this machine is Windows. And a
+request made while the link is down is still dropped rather than queued (M3.5's rule), which now
+includes a "forget this project" confirmed during a reconnect: it goes nowhere and says nothing.
+
+*~~The log is truncated on each start~~ —* **fixed 2026-09-24 (T6).** It is appended to now. The
+collision was real and the single-instance lock was never going to catch it: two apps both find
+nothing answering, both pass a cool-off that is each process's own state and coordinates nothing,
+and both open the file — while the lock is taken by the *daemon*, after the spawn, in a third
+process. Losing that race un-truncates nothing. Two truncating handles keep independent offsets, so
+one empties the file under the other and the survivor's next line lands past a hole of NULs;
+appending, they interleave, and the loser's "already running on ‹name›" — the one line that explains
+what just happened — survives to be read.
+
+**The cap came with it, because truncation was the only thing that had ever bounded this file.**
+Nothing else trims it and the daemon is not quiet: every kill escalation, every line an agent says.
+Fixing the collision on its own would have traded a rare scramble for a slow unbounded one. A
+megabyte, then one previous generation beside it, then a fresh file. **Said plainly, because the
+comment could be read as more than it is:** the size is looked at when a daemon is *started*, so a
+daemon that stays up for a month is still writing into one file that nothing trims — nothing here
+can reach inside a running daemon's inherited handle. It is a cap on restarts, not a cap on growth.
+On Windows it is softer still: a rotation while some daemon holds the file simply fails, and is
+ignored on purpose, because a log we could not move aside is still a log we can write to and "no
+daemon, because its output got long" would be absurd.
 
 **M2.2 — Store + entity tree.** ✔ **DONE 2026-09-23** *(depends: M2.1)*
 `Tree` / `Store` (D3), debounced atomic writes, boot sweep, `WORKFLOW_DATA_DIR`.
