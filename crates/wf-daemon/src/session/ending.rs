@@ -172,13 +172,23 @@ impl Session {
     /// the border that says the session has exited, which is the honest
     /// picture of a session whose output nobody kept.
     pub fn let_go(&self) {
-        *self.screen.lock().expect("screen lock") = Screen::new(2, 1);
+        // Blanked and handed back as one step, under the screen's own lock.
+        // The reader asks its question under the same lock (see
+        // [`Session::output`]) and that pairing is what makes the handing back
+        // clean: done in two steps, a chunk the reader drained a moment before
+        // this ran can land in the blank screen after it was blanked but
+        // before the terminal was gone, and the next client to attach reads
+        // the dead child's last line. Both locks are held for a handful of
+        // instructions and neither is ever waited on across a write.
+        let mut screen = self.screen.lock().expect("screen lock");
+        *screen = Screen::new(2, 1);
         // Closed rather than taken away: the thread that owns the writer may
         // be inside a write this very moment, and taking a lock it holds is
         // how the old shape could stall whoever was letting go. It drops the
         // writer itself once that write comes back.
         self.writer.close();
         *self.master.lock().expect("master lock") = None;
+        drop(screen);
         // The child's handle and, on Windows, the job's. Two kernel handles is
         // not much, but "memory is flat overnight" ought to mean that what is
         // held does not climb with the number of sessions that have ended.

@@ -294,13 +294,22 @@ impl Session {
     /// given back has nowhere to go: the screen it would fill is the blank one
     /// handed to whoever attaches next, and a session whose output nobody kept
     /// must not sprout half a line of it a moment later.
+    ///
+    /// **Asked under the screen's own lock, which is the whole of what makes
+    /// it true.** Asked before taking the lock, the answer can go stale in the
+    /// gap: the reader is entitled to be preempted there, and
+    /// [`Session::let_go`] blanks the screen and gives the terminal back while
+    /// it waits. Under the lock the two orderings are the only two there are —
+    /// the chunk lands in the screen that is about to be thrown away, or it is
+    /// refused — and neither of them leaves the dead child's last line in the
+    /// blank screen the next client attaches to.
     fn output(&self, bytes: &[u8]) -> Option<bool> {
-        if !self.holding() {
-            return None;
-        }
-        *self.spoke.lock().expect("spoke lock") = Instant::now();
         let (replies, progress) = {
             let mut screen = self.screen.lock().expect("screen lock");
+            if !self.holding() {
+                return None;
+            }
+            *self.spoke.lock().expect("spoke lock") = Instant::now();
             screen.feed(bytes);
             (screen.take_replies(), screen.progress())
         };
