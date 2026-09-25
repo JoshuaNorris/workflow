@@ -21,6 +21,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,20 @@ use wf_core::proto::{Entity, Project, Worktree};
 /// guessing, which is the safe direction when the alternative is misreading
 /// whether a checkout is ours to remove.
 pub const VERSION: u32 = 1;
+
+/// How many goes a step of the save gets, and how long between them.
+///
+/// Antivirus and the Windows search indexer open a file the moment it is
+/// written and hold it for an instant, and while they do, creating the
+/// temporary one or renaming it over the document is refused; D3 calls this
+/// one "real, intermittent, maddening". Five attempts, 20ms, 40ms, 60ms and
+/// 80ms apart, is a fifth of a second at worst — short enough to spend on the
+/// thread a person is waiting on, long enough for a scanner that is going to
+/// let go to have let go. The worktree removal in `wf-agent` waits ten times
+/// as long for the same class of problem and can afford to; nobody is holding
+/// a frame while that one runs.
+const RETRIES: usize = 5;
+const BACKOFF: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Saved {
@@ -120,18 +135,68 @@ impl Json {
     /// truncated document — which is unreadable, which means every project and
     /// every `ours` flag is gone. That is the one loss in this file that cannot
     /// be worked out again.
+    ///
+    /// The two steps a virus scanner can refuse — placing the temporary file
+    /// and renaming it over the document — are each given a few goes (see
+    /// [`keep_trying`]), and whatever happens the temporary one does not
+    /// outlive the attempt.
     fn write(&self, saved: &Saved) -> io::Result<()> {
-        use std::io::Write;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let text = serde_json::to_string_pretty(saved).map_err(io::Error::other)?;
         let tmp = self.path.with_extension("json.new");
-        let mut file = std::fs::File::create(&tmp)?;
+        let landed = self.lay_down(&tmp, &text).and_then(|()| {
+            self.keep_a_generation();
+            keep_trying(|| std::fs::rename(&tmp, &self.path))
+        });
+        if landed.is_err() {
+            // Not tidiness. A temporary one left behind is the file the next
+            // save has to create over, and the handle a scanner that has just
+            // noticed it will be holding — so a failure now makes the next one
+            // likelier, which is the wrong direction.
+            let _ = std::fs::remove_file(&tmp);
+        }
+        landed
+    }
+
+    /// The bytes on the disk under a name nothing reads, flushed, and the
+    /// handle closed — the rename that follows must not be racing our own
+    /// writing.
+    fn lay_down(&self, tmp: &Path, text: &str) -> io::Result<()> {
+        use std::io::Write;
+        let mut file = keep_trying(|| std::fs::File::create(tmp))?;
         file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, &self.path)
+        file.sync_all()
+    }
+
+    /// The document we are about to replace, kept as the one generation there
+    /// is. [`Json::set_aside`] does not cover this: it fires on the *read*
+    /// path, for a document we could not parse or whose version we do not know,
+    /// so it is forensics for a file somebody hand-edited and never recovery
+    /// for a well-formed one we wrote over.
+    ///
+    /// **Copied rather than renamed.** A rename would leave a moment with no
+    /// `state.json` at all, and if the landing then failed we would have traded
+    /// the live document for a copy of it. A few kilobytes cost nothing and the
+    /// original stays where it is until the rename replaces it.
+    ///
+    /// A failure here is worth a line and no more. What a save carries is the
+    /// delta — the project just added, the `ours` flag just cut — and refusing
+    /// to write it because the previous one could not be copied would lose
+    /// exactly the thing we were trying to keep.
+    fn keep_a_generation(&self) {
+        let previous = self.path.with_extension("json.bak");
+        match std::fs::copy(&self.path, &previous) {
+            Ok(_) => {}
+            // Nothing there yet is the normal first save.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => crate::log(format_args!(
+                "could not keep {} as {} ({e}); this save has nothing behind it",
+                self.path.display(),
+                previous.display()
+            )),
+        }
     }
 
     /// A document we cannot read is moved aside rather than overwritten. It is
@@ -191,6 +256,27 @@ impl Store for Json {
             crate::log(format_args!("could not save {}: {e}", self.path.display()));
         }
     }
+}
+
+/// A few goes at something the file system may refuse for a moment.
+///
+/// `PermissionDenied` and nothing else: it is the answer a scanner holding our
+/// file gives, and it is also the answer a directory we genuinely may not write
+/// gives. The difference is that the second says it again every time, so a
+/// real permission problem still fails and still says so — a fifth of a second
+/// later, and with its own error rather than one we made up.
+fn keep_trying<T>(mut go: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut last = go();
+    for attempt in 1..RETRIES {
+        match &last {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(BACKOFF * attempt as u32);
+                last = go();
+            }
+            _ => break,
+        }
+    }
+    last
 }
 
 #[cfg(test)]
@@ -311,15 +397,118 @@ mod tests {
         assert!(text.contains("workflow"), "{text}");
     }
 
-    #[test]
-    fn a_rewrite_leaves_no_temporary_file_behind() {
-        let store = Json::at(dir("tmp").join("state.json"));
-        store.save(&some());
-        store.save(&some());
-        let left: Vec<_> = std::fs::read_dir(store.path().parent().unwrap())
+    /// What is in the directory the document lives in, in a fixed order — a
+    /// leftover temporary file is the thing being looked for, so the answer has
+    /// to be the whole list rather than a question about one name.
+    fn beside(store: &Json) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(store.path().parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(left, ["state.json"]);
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_rewrite_leaves_no_temporary_file_behind() {
+        // The `.bak` is the second half of this: the one generation we keep is
+        // a file that is meant to be there, and a `.new` is not.
+        let store = Json::at(dir("tmp").join("state.json"));
+        store.save(&some());
+        store.save(&some());
+        assert_eq!(beside(&store), ["state.json", "state.json.bak"]);
+    }
+
+    #[test]
+    fn the_document_a_save_replaced_is_kept_beside_the_new_one() {
+        // The only recovery generation there is. What a save carries is the
+        // delta, and the one on the read path never fires on a document we
+        // wrote ourselves — it is for a file somebody hand-edited.
+        let store = Json::at(dir("bak").join("state.json"));
+        store.save(&some());
+        let mut next = some();
+        next.projects.push(project(4, "another"));
+        store.save(&next);
+        let text = std::fs::read_to_string(store.path().with_extension("json.bak")).unwrap();
+        let kept: Saved = serde_json::from_str(&text).expect("a readable previous document");
+        assert_eq!(kept, some());
+        assert_eq!(store.load(), next, "and the new one is the one in use");
+    }
+
+    #[test]
+    fn a_save_that_cannot_land_leaves_no_temporary_file_behind() {
+        // Made to fail at the rename by putting a directory where the document
+        // goes. The leftover would matter: it is what the next save has to
+        // create over, and the handle a scanner would be holding by then.
+        let home = dir("stuck");
+        let path = home.join("state.json");
+        std::fs::create_dir_all(&path).unwrap();
+        let store = Json::at(&path);
+        store.save(&some());
+        assert_eq!(beside(&store), ["state.json"]);
+    }
+
+    #[test]
+    fn a_file_something_is_holding_for_a_moment_is_tried_again() {
+        // Without the loop this is one go and a lost save, which is how a
+        // scanner that had the file open for 30ms costs someone the project
+        // they just added.
+        let goes = std::cell::Cell::new(0);
+        let held = keep_trying(|| {
+            goes.set(goes.get() + 1);
+            if goes.get() < 3 {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "the file is open in another program",
+                ))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(held.is_ok());
+        assert_eq!(goes.get(), 3);
+    }
+
+    #[test]
+    fn one_that_never_lets_go_is_given_up_on_rather_than_waited_out() {
+        let goes = std::cell::Cell::new(0);
+        let never: io::Result<()> = keep_trying(|| {
+            goes.set(goes.get() + 1);
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        });
+        assert_eq!(
+            never.map_err(|e| e.kind()),
+            Err(io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(goes.get(), RETRIES, "a bounded wait, not a stuck daemon");
+    }
+
+    #[test]
+    fn a_failure_that_is_not_a_scanner_is_not_waited_on_at_all() {
+        // A directory we may not write answers the same way every time, and
+        // sleeping over it would only make the complaint late.
+        let goes = std::cell::Cell::new(0);
+        let gone: io::Result<()> = keep_trying(|| {
+            goes.set(goes.get() + 1);
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        });
+        assert!(gone.is_err());
+        assert_eq!(goes.get(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_save_itself_goes_through_the_waiting() {
+        // A directory where the temporary file goes is refused with the same
+        // `PermissionDenied` a scanner gives, and it is the only way to hold
+        // that name shut from inside a test. What this pins is the wiring:
+        // without the retry around the create, the save is back at once.
+        let home = dir("held");
+        std::fs::create_dir_all(home.join("state.json.new")).unwrap();
+        let store = Json::at(home.join("state.json"));
+        let started = std::time::Instant::now();
+        store.save(&some());
+        assert!(started.elapsed() >= BACKOFF, "it waited and went again");
+        assert!(!store.path().exists(), "and the save did not land");
     }
 }

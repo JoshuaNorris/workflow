@@ -36,7 +36,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | ~~T5~~ | ~~**Pipe squatting on Windows.**~~ **Done 2026-09-24 with M2.6.** The client asks the pipe which process is serving it and refuses anything but this user's — including a server it cannot ask about. | M3.5 in [03-tui.md](03-tui.md), M2.6 | Daemon I/O |
 | ~~T6~~ | ~~**Two apps starting in one instant both truncate `daemon.log`**~~ **Done 2026-09-24.** It is appended to now, so two starts interleave and the loser's "already running" line survives. The single-instance lock was never going to catch this: it is taken by the daemon, after the spawn, in a third process. A cap came with it, because truncation was the only thing that had ever bounded the file — and it is honestly a cap on restarts, not on growth. | M2.1 in [02-daemon.md](02-daemon.md) | Daemon I/O |
 | T7 | **A request made while the link is down is dropped, not queued** — including a "forget this project" confirmed mid-reconnect, which goes nowhere and says nothing. | M2.1 in [02-daemon.md](02-daemon.md), M3.5 | Daemon I/O |
-| T8 | **Store hardening.** No `.bak` generation; no retry when an antivirus scan makes the rename `ACCESS_DENIED`. Neither has been provoked. | M2.2 in [02-daemon.md](02-daemon.md) | Daemon I/O |
+| ~~T8~~ | ~~**Store hardening.**~~ **Done 2026-09-24.** A bounded retry on the two steps a virus scanner can refuse, one previous generation kept — as a copy, not a move, which is the one place the brief was wrong — and a temporary file that no longer outlives a failed attempt, since the leftover was itself what made the next attempt likelier to fail. A save that fails *permanently* is still only a log line; that was left out on purpose and the cheap half of it is written up. | M2.2 in [02-daemon.md](02-daemon.md) | Daemon I/O |
 | T9 | **Forgetting a project loses checkout ownership.** The row is where "we cut this one" lives; adding the project back finds the checkouts and marks them all not ours. The honest fix remembers cut checkouts past the project that held them. | M2.2 in [02-daemon.md](02-daemon.md) | Store |
 | T10 | **A checkout row's name does not follow a branch rename.** | M2.4 in [02-daemon.md](02-daemon.md) | Store |
 | ~~T11~~ | ~~**Nobody has watched Claude Code emit `OSC 9;4`.**~~ **Answered 2026-09-24: it does not.** No `OSC 9` in a recorded two-turn session, and the sequence is not in the CLI binary either. So cancel detection does nothing today, exactly as feared. What to do instead is **T18**. | M4.5 in [04-agents.md](04-agents.md) | Emulator trust |
@@ -63,8 +63,7 @@ Groupings that share a reason, so one Gate 1 can cover several:
   fixtures exist, the "does the CLI actually send what we handle" check came back *no*, and what a
   cancelled turn is allowed to look like has been decided and built. What is left is the dumper
   the fixtures would test, and terminal-reset recovery.
-- **Daemon I/O — T4, T6, T7, T8.** Small, all on the daemon's I/O path, none needing Layer 1.
-  (T5 was one of these and landed with M2.6.)
+- **Daemon I/O — T4, ~~T6~~, T7, ~~T8~~.** *(Started 2026-09-24.)* Small, all on the daemon's I/O path, none needing Layer 1. (T5 was one of these and landed with M2.6.) **T6 and T8 are done**; T4 and T7 are the two that share the connection path and are being built together.
 - **A task, start to finish — ~~T3~~, T20, T17, and T1 for free.** *(Started 2026-09-24.)*
   **T3 is done and T20 is half done**; what is left of both is the same hour at the keyboard that
   T17 is, which is why they were one batch.

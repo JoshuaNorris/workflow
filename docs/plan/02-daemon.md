@@ -633,11 +633,44 @@ Decisions made while building:
   deletes a checkout, so "nothing on disk is touched — not the repository, not a checkout, not a
   branch" is the sentence that tells them apart, and a test fails if it goes.
 
-*Not done:* no `.bak` generation, and no retry on a rename that `ACCESS_DENIED`s under an antivirus
-scan — both were in D3's shape and neither has been provoked. The write is flushed and then renamed
-over a temporary file beside the real one, which replaces atomically on both platforms; the
-*directory* is not flushed, so a power loss in the wrong microsecond can still lose the rename
-itself (not the file's contents, which is the loss that mattered).
+*~~Not done: no `.bak` generation, and no retry on a rename that `ACCESS_DENIED`s~~* — **both done
+2026-09-24 (T8).** D3 asked for them, M2.2 shipped without them, and neither had ever been
+provoked. They are worth having anyway, because what a failed save loses is not the document — that
+is intact — but the **delta**: the project just added, or the `ours` flag on a checkout just cut,
+which is the one field with a destructive consequence.
+
+- **The two steps a scanner can refuse get a few goes each**: placing the temporary file, and
+  renaming it over the document. Five attempts, 20ms apart and rising, a fifth of a second at
+  worst — short enough to spend on a thread somebody is waiting behind, long enough for a scanner
+  that is going to let go to have let go. `PermissionDenied` and nothing else, because a directory
+  we genuinely may not write answers the same way *every* time, so a real permission problem still
+  fails with its own error, a fifth of a second later.
+- **One previous generation is kept, and it is a copy rather than a move.** The brief said move; a
+  move is wrong here, and the agent that built it said so: a rename leaves a moment with no
+  document at all, and if the landing then failed we would have traded the live file for a copy of
+  it — the opposite of the point. A failed copy is one line in the log and the save goes ahead,
+  because refusing to write the delta in order to protect the previous generation loses exactly the
+  thing being protected.
+- **The temporary file no longer outlives a failed attempt.** Not tidiness: the leftover is the
+  file the next save has to create over, and the handle a scanner that has just noticed it would be
+  holding — so a failure used to make the next failure likelier.
+
+**What the `.bak` is for, said against the thing it is easily confused with.** Moving an unreadable
+document aside fires on the *read* path, for a file that would not parse or whose version we do not
+know: it is forensics for something a person hand-edited. It never fires on a well-formed document
+we wrote over ourselves, which is the T9 failure mode, and until now there was no generation to go
+back to at all — the moment a rename landed, what was there before was gone.
+
+*Still not done:* the write is flushed and then renamed over a temporary file beside the real one,
+which replaces atomically on both platforms; the *directory* is not flushed, so a power loss in the
+wrong microsecond can still lose the rename itself (not the file's contents, which is the loss that
+mattered). **And a save that fails permanently is still only a line in the log** — no dirty flag,
+no second attempt later, and no flush on the way out. That was held out of T8 on purpose rather
+than half-built. The cheap half of it is genuinely cheap, and is worth writing down so it is not
+rediscovered: `persist()` already exists, and calling it at the top of `shutdown()` — before the
+sessions are torn down, while the delta is still in memory — is one line and one more attempt at a
+quieter moment than the one that failed. It is not the dirty flag, and it does nothing for a daemon
+that is killed rather than asked.
 
 **And forgetting a project loses the ownership it was built to keep.** The row is where "we cut
 this one" is written down, so taking it away takes that with it: adding the project again finds the
