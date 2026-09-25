@@ -162,6 +162,9 @@ fn forgetting_a_project_says_that_nothing_on_disk_is_touched() {
     assert!(app.overlay_shows("workflow"), "{}", app.dump());
     let said = said(&app);
     assert!(said.contains("Nothing on disk is touched"), "{said}");
+    // And there is nothing to tick, because there is nothing the app could
+    // remove even if it were asked to.
+    assert!(!said.contains("[ ]"), "{said}");
 
     app.feed(&[Key::Char('y')]);
     assert!(
@@ -296,28 +299,6 @@ fn app_with_nothing_of_ours() -> App {
 }
 
 #[test]
-fn a_project_with_nothing_of_ours_under_it_is_offered_nothing() {
-    // The dialog that was always here, unchanged, for the projects that are
-    // most of them — and it still makes the promise it always made, because
-    // with nothing of ours under it there is nothing the app could remove.
-    let mut app = app_with_nothing_of_ours();
-    choose(&mut app, "forget");
-    let said = said(&app);
-    assert!(said.contains("Nothing on disk is touched"), "{said}");
-    assert!(!said.contains("[ ]"), "nothing to tick: {said}");
-
-    app.feed(&[Key::Char('y')]);
-    assert!(
-        requests(&app).contains(&Request::Forget {
-            project: PROJECT,
-            put_away: false,
-        }),
-        "{:?}",
-        requests(&app)
-    );
-}
-
-#[test]
 fn a_project_with_checkouts_we_cut_is_offered_the_chance_to_put_them_away() {
     // T9's dialog: it says how many, it offers, and it drops the promise the
     // other one makes — which would be a lie the moment anybody ticked this.
@@ -392,6 +373,51 @@ fn a_box_ticked_by_mistake_can_be_unticked() {
         "{:?}",
         requests(&app)
     );
+}
+
+#[test]
+fn a_box_nobody_can_see_cannot_delete_anything() {
+    // The one destructive answer in the app, and the only state with no
+    // visible indicator: on a panel too short for its last line the box is not
+    // drawn, and space and `y` were still a key and still yes. Two keystrokes
+    // removed checkouts from disk with nothing on screen having said a box was
+    // there at all.
+    let mut app = app();
+    choose(&mut app, "forget");
+    app.resize(90, 6);
+    assert!(
+        !app.overlay_shows("remove it from disk"),
+        "the box did not fit:\n{}",
+        app.dump()
+    );
+
+    app.feed(&[Key::Char(' ')]);
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: false,
+        }),
+        "{:?}",
+        requests(&app)
+    );
+    assert!(
+        !requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: true,
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn a_panel_too_short_for_the_box_does_not_offer_the_key_for_it() {
+    let mut app = app();
+    choose(&mut app, "forget");
+    assert!(app.overlay_shows("space"), "{}", app.dump());
+    app.resize(90, 6);
+    assert!(!app.overlay_shows("space"), "{}", app.dump());
 }
 
 #[test]

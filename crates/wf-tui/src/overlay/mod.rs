@@ -93,11 +93,20 @@ pub trait Overlay {
     fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, caps: Caps);
 }
 
+/// How wide a box asking for `width` will actually be drawn on this screen.
+///
+/// Its own function because an overlay that sizes itself to its own text has
+/// to wrap that text at the width it is going to get, and the margin belongs
+/// to [`centered`] rather than to every caller's arithmetic.
+pub fn width_within(screen: Rect, width: u16) -> u16 {
+    width.min(screen.width.saturating_sub(4)).max(1)
+}
+
 /// Centre a box of at most `width` × `height` in `screen`, leaving a margin so
 /// the tree behind it stays visible at the edges — an overlay that fills the
 /// screen reads as a new app rather than as something you are inside of.
 pub fn centered(screen: Rect, width: u16, height: u16) -> Rect {
-    let w = width.min(screen.width.saturating_sub(4)).max(1);
+    let w = width_within(screen, width);
     let h = height.min(screen.height.saturating_sub(2)).max(1);
     Rect {
         x: screen.x + (screen.width.saturating_sub(w)) / 2,

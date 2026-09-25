@@ -18,12 +18,13 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
 
 use crate::input::{Key, KeyChord};
 use crate::msg::Effect;
 use crate::theme::{Caps, Role, Theme};
 
-use super::{centered, panel, Overlay, OverlayOutcome};
+use super::{centered, panel, width_within, Overlay, OverlayOutcome};
 
 const WIDTH: u16 = 60;
 
@@ -33,6 +34,15 @@ struct Extra {
     label: String,
     on: bool,
     instead: Effect,
+    /// Whether the last frame had room to draw it.
+    ///
+    /// **A box nobody can see may not delete anything.** On a panel too short
+    /// for its last line the box is not drawn, but space is still a key and
+    /// `y` is still yes — so without this, two keystrokes on a six-row
+    /// terminal would remove checkouts from disk with nothing on screen having
+    /// ever said a box existed. Nothing drawn yet counts as not drawn, which
+    /// is the safe way round.
+    shown: bool,
 }
 
 pub struct Confirm {
@@ -75,6 +85,7 @@ impl Confirm {
             label: label.into(),
             on: false,
             instead,
+            shown: false,
         });
         self
     }
@@ -83,11 +94,17 @@ impl Confirm {
         self.yes.is_some()
     }
 
+    /// Whether the box is there to be ticked and acted on — which is to say,
+    /// whether the person can see it.
+    fn tickable(&self) -> bool {
+        self.extra.as_ref().is_some_and(|extra| extra.shown)
+    }
+
     /// What yes means right now.
     fn answer(&mut self) -> Option<Effect> {
         let plain = self.yes.take()?;
         match self.extra.take() {
-            Some(extra) if extra.on => Some(extra.instead),
+            Some(extra) if extra.on && extra.shown => Some(extra.instead),
             _ => Some(plain),
         }
     }
@@ -103,7 +120,7 @@ impl Overlay for Confirm {
             return OverlayOutcome::Consumed;
         }
         match chord.key {
-            Key::Char(' ') if self.extra.is_some() => {
+            Key::Char(' ') if self.tickable() => {
                 if let Some(extra) = self.extra.as_mut() {
                     extra.on = !extra.on;
                 }
@@ -128,15 +145,32 @@ impl Overlay for Confirm {
         // while every question was one sentence; it silently ate the tail of
         // the ones that grew past it, which is the half of a panel about
         // deleting things that people most need to read.
-        let width = WIDTH.min(screen.width.saturating_sub(4)).max(1);
-        let text = wrapped(&self.question, width.saturating_sub(2).max(1));
+        let inside = width_within(screen, WIDTH).saturating_sub(2).max(1);
+        let text = wrapped(&self.question, inside);
         let extra = if self.extra.is_some() { 2 } else { 0 };
         centered(screen, WIDTH, text.saturating_add(extra).saturating_add(2))
     }
 
+    /// The tick's state is only honest if the tick was on the frame, and this
+    /// is where an overlay is told what the frame gave it.
+    fn measured(&mut self, area: Rect) -> bool {
+        // Exactly what `draw` gets: the border takes a row top and bottom.
+        let shown = room_for_the_box(area.height.saturating_sub(2));
+        if let Some(extra) = self.extra.as_mut() {
+            extra.shown = shown;
+        }
+        // Nothing on the frame just drawn is wrong because of this — the box
+        // was drawn or not on the same arithmetic. Only what `y` may mean has
+        // been settled.
+        false
+    }
+
     fn draw(&self, frame: &mut Frame, area: Rect, theme: &Theme, caps: Caps) {
         let sep = caps.separator();
-        let hint = match (self.answerable(), self.extra.is_some()) {
+        // The same arithmetic `measured` does, so the footer never offers a key
+        // for a box that is not on the panel.
+        let boxed = self.extra.is_some() && room_for_the_box(area.height.saturating_sub(2));
+        let hint = match (self.answerable(), boxed) {
             (true, true) => format!("space{sep}y{sep}esc"),
             (true, false) => format!("y{sep}esc"),
             _ => "esc".to_string(),
@@ -145,8 +179,8 @@ impl Overlay for Confirm {
         if inner.width == 0 || inner.height == 0 {
             return;
         }
-        let (words, box_line) = match &self.extra {
-            Some(_) if inner.height > 2 => (
+        let (words, box_line) = if boxed {
+            (
                 Rect {
                     height: inner.height - 2,
                     ..inner
@@ -156,8 +190,9 @@ impl Overlay for Confirm {
                     height: 1,
                     ..inner
                 }),
-            ),
-            _ => (inner, None),
+            )
+        } else {
+            (inner, None)
         };
         let text = Paragraph::new(Line::from(Span::styled(
             self.question.clone(),
@@ -180,14 +215,25 @@ impl Overlay for Confirm {
     }
 }
 
+/// Whether a panel with this much room inside it has space for the tick as
+/// well as the question: one line for the box, and one to keep it off the
+/// text.
+fn room_for_the_box(inside: u16) -> bool {
+    inside > 2
+}
+
 /// How many lines `text` takes at this width, wrapped on whitespace — the same
 /// greedy break ratatui makes, counted before the frame rather than after it.
+///
+/// Measured in cells, not characters: an em dash is one of each, but a CJK
+/// glyph is two cells wide and counting it as one would put the panel back to
+/// clipping its own last line, which is the bug this exists to prevent.
 fn wrapped(text: &str, width: u16) -> u16 {
     let width = width.max(1) as usize;
     let mut lines: u16 = 1;
     let mut used = 0usize;
     for word in text.split_whitespace() {
-        let len = word.chars().count();
+        let len = word.width().max(1);
         if used == 0 {
             used = len;
         } else if used + 1 + len <= width {
