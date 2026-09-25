@@ -109,6 +109,40 @@ async fn grandchild(pidfile: &Path) -> u32 {
     .unwrap_or_else(|_| panic!("no grandchild pid in {}", pidfile.display()))
 }
 
+/// The worker the shim started, once it exists.
+///
+/// Asked of Windows rather than written down by the worker itself: the shim is
+/// `cmd /c powershell …`, and threading a pidfile through two more layers of
+/// quoting would make the fixture harder to read than the query. Filtered by
+/// name because a `cmd` given a console of its own also gets a `conhost.exe`
+/// child, and that one is not what this test is about.
+#[cfg(windows)]
+async fn worker_under(shim: u32) -> u32 {
+    let query = format!(
+        "(Get-CimInstance Win32_Process -Filter \
+         \"ParentProcessId={shim} AND Name='powershell.exe'\").ProcessId"
+    );
+    timeout(PATIENCE, async {
+        loop {
+            let asked = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &query])
+                .output();
+            if let Ok(answer) = asked {
+                let digits: String = String::from_utf8_lossy(&answer.stdout)
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .collect();
+                if let Ok(pid) = digits.parse::<u32>() {
+                    return pid;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("nothing running under {shim}"))
+}
+
 async fn until_gone(pid: u32) {
     timeout(PATIENCE, async {
         while alive(pid) {
@@ -412,6 +446,7 @@ async fn a_process_born_before_the_assign_is_seen_rather_than_lost() {
     let (child, _master) = under_a_pseudoconsole(&program, &args, &cwd);
     // The widened window: everything the real one only has microseconds for.
     let shim = grandchild(&pidfile).await;
+    let worker = worker_under(shim).await;
     hold.take(child.as_ref());
 
     hold.force();
@@ -425,16 +460,22 @@ async fn a_process_born_before_the_assign_is_seen_rather_than_lost() {
         left.escaped.contains(&shim),
         "the daemon should name what got out: {left:?}"
     );
-    assert_eq!(
-        left.escaped.len(),
-        2,
+    assert!(
+        left.escaped.contains(&worker),
         "and what that started, which is the process that will still be holding \
-         the directory open: {left:?}"
+         the directory open — one level down would have missed it: {left:?}"
     );
     assert!(
         left.unreadable.is_empty(),
         "nothing here refuses to be asked: {left:?}"
     );
+    // Both of ours are named, and that is the whole of the claim. **No count.**
+    // A `cmd` given a console of its own picks up a `conhost.exe` child a few
+    // hundred milliseconds after it starts — a real process, really running,
+    // really outside the job, and rightly reported — so whether this list holds
+    // two or three is the shape of a Windows process tree at the moment of the
+    // snapshot, not anything the daemon decides. Asserting a length here was a
+    // test that failed roughly one run in six and accused nothing.
 
     // `/T` because the worker under the shim is the point of the test.
     let _ = std::process::Command::new("taskkill")

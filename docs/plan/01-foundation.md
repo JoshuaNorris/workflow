@@ -475,6 +475,16 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     undeletable worktree. The reap is also the last moment the child's id still means the child,
     which is what the whole parent match rests on.
 
+  **A note for anyone reading those logs, learned by a test that flaked one run in six.** The
+  first version of the escape test asserted a *count*, and intermittently saw three where it
+  expected two. The third was a `conhost.exe` — a real child of the escaped shim, really running,
+  really outside the job — which appears a few hundred milliseconds after the thing that starts it,
+  so a single snapshot lands either side of the subtree finishing coming up. The detector was right
+  every time and nothing innocent was ever accused; the test was wrong to pin the shape of a
+  Windows process tree that is not ours to control, and it asserts membership now. **So a
+  `cmd`-shaped escapee is reported together with its console host**, and that pair is one leak
+  rather than two.
+
   *Not tested, and it cannot be:* neither the recycled-id refusal nor the unreadable case has a
   deterministic test — a pid cannot be forced to be reused, and an elevated process cannot be made
   the child of a test. What is tested is the machinery underneath and the walk itself, against a

@@ -106,9 +106,13 @@ impl Session {
         // never in the job to be killed.
         let left = hold.escaped();
         if !left.escaped.is_empty() {
+            // Read the list as processes, not as leaks: on Windows anything
+            // `cmd`-shaped that got out is named together with the console host
+            // Windows gave it, so a single escaped shell shows up here as two
+            // ids and is one thing that got away, not two.
             crate::log(format_args!(
                 "session {} left {:?} running outside its job; what they are holding open \
-                 will not go away",
+                 will not go away (a cmd-shaped escapee is listed with its console host)",
                 self.id.0, left.escaped
             ));
         }
