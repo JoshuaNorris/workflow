@@ -12,7 +12,7 @@ use ratatui::termina::event::{KeyCode, KeyEvent, KeyEventKind, Modifiers};
 
 use wf_tui::input::chord::from_event;
 use wf_tui::input::route::HATCH;
-use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods};
+use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods, Repaint};
 
 fn press(code: KeyCode, mods: Modifiers) -> Option<KeyChord> {
     from_event(KeyEvent::new(code, mods))
@@ -197,7 +197,35 @@ fn the_redraw_key_is_ctrl_l_and_the_bare_letter_is_still_free() {
 fn the_redraw_key_asks_the_loop_for_a_repaint() {
     let mut app = App::new(90, 24);
     app.feed(&[KeyChord::ctrl(Key::Char('l'))]);
-    assert!(app.effects.contains(&Effect::Repaint), "{:?}", app.effects);
+    assert!(
+        app.effects.contains(&Effect::Repaint(Repaint::Everything)),
+        "{:?}",
+        app.effects
+    );
+}
+
+#[test]
+fn no_overlay_eats_the_redraw_key() {
+    // An overlay consumes every key it does not recognise, so without a way
+    // past them the escape hatch for a confused terminal stops working the
+    // moment one is open — starting with the help screen, which is where
+    // somebody goes to find out what that key is.
+    for open_with in ['?', '/'] {
+        let mut app = App::new(90, 30);
+        app.feed(&[KeyChord::char(open_with)]);
+        assert!(!app.model.overlays.is_empty(), "{open_with} opened one");
+
+        app.feed(&[KeyChord::ctrl(Key::Char('l'))]);
+        assert!(
+            app.effects.contains(&Effect::Repaint(Repaint::Everything)),
+            "{open_with}: {:?}",
+            app.effects
+        );
+        assert!(
+            !app.model.overlays.is_empty(),
+            "{open_with}: and the overlay is still up — a redraw is not a close"
+        );
+    }
 }
 
 #[test]
@@ -209,7 +237,7 @@ fn a_locked_pane_keeps_ctrl_l_for_the_child() {
     app.model.pane = Some(harness::pane("sh"));
     app.model.pane_locked = true;
     app.feed(&[KeyChord::ctrl(Key::Char('l'))]);
-    assert!(!app.effects.contains(&Effect::Repaint));
+    assert!(!app.effects.contains(&Effect::Repaint(Repaint::Everything)));
     assert_eq!(app.written(), b"\x0c", "the child got the form feed");
 }
 

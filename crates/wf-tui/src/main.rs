@@ -10,27 +10,38 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 use ratatui::backend::TerminaBackend;
-use ratatui::termina::escape::csi::{Csi, DecPrivateMode, DecPrivateModeCode, Mode};
+use ratatui::termina::escape::csi::{Csi, DecPrivateMode, DecPrivateModeCode, Mode, Sgr};
 use ratatui::termina::escape::osc::{ColorOrQuery, DynamicColorNumber, Osc};
-use ratatui::termina::{Event, EventReader, PlatformTerminal, Terminal as HostTerminal};
+use ratatui::termina::{
+    Event, EventReader, PlatformHandle, PlatformTerminal, Terminal as HostTerminal,
+};
 use ratatui::Terminal;
 use tokio::sync::mpsc::{self, Sender};
 
 use wf_tui::input::chord;
 use wf_tui::model::tree::TreeBuilder;
 use wf_tui::theme::{Caps, Pref, Theme, Variant};
-use wf_tui::{link, run, App, Model, Msg};
+use wf_tui::{link, run, App, Model, Msg, Repaint};
 
-/// The modes the app switches on, in the order it does. Leaving undoes them in
-/// reverse, on the way out and from the panic hook alike.
+/// The alternate screen, on its own because it is the one mode not restated
+/// routinely.
+///
+/// A terminal is entitled to read a second request to enter it as a fresh
+/// save-and-clear rather than as a no-op — xterm does — and the cursor it
+/// saves is the one it puts back on the way out. Sending it once per event
+/// through a window drag would therefore leave the shell's prompt somewhere
+/// odd after a quit, to fix a confusion a resize is no evidence of. The redraw
+/// key does send it, because being knocked off the alternate screen is exactly
+/// the kind of confusion that key exists for.
+const ALT_SCREEN: DecPrivateModeCode = DecPrivateModeCode::ClearAndEnableAlternateScreen;
+
+/// The modes it costs nothing to state again, whatever the terminal. Leaving
+/// undoes them in reverse, on the way out and from the panic hook alike.
 ///
 /// Bracketed paste is the reason this library was chosen (X4): termina reads VT
 /// input on Windows too, so a terminal that marks a paste has its markers seen
 /// and the paste arrives as one `Event::Paste` — no guessing from key timing.
-const MODES: [DecPrivateModeCode; 2] = [
-    DecPrivateModeCode::ClearAndEnableAlternateScreen,
-    DecPrivateModeCode::BracketedPaste,
-];
+const MODES: [DecPrivateModeCode; 1] = [DecPrivateModeCode::BracketedPaste];
 
 /// The mouse, unless switched off: presses and the wheel (1000, no motion —
 /// nothing here follows the pointer), reported in SGR (1006), which has no
@@ -73,7 +84,7 @@ async fn main() -> io::Result<()> {
     // The loop's way of putting the host terminal back the way the app needs
     // it, for the redraw key and for a resize (T12). It is a callback because
     // these sequences belong here, with the terminal library (D1).
-    let mut modes = |out: &mut TerminaBackend<PlatformTerminal>| assert_modes(out, mouse);
+    let mut modes = |out: &mut TerminaBackend<PlatformTerminal>, how| assert_modes(out, mouse, how);
     let result = run(&mut app, &mut terminal, &mut rx, &mut modes).await;
 
     let _ = leave(terminal.backend_mut());
@@ -106,10 +117,13 @@ const BACKGROUND_TIMEOUT: Duration = Duration::from_millis(120);
 /// *waits* for the terminal — hence the timeout, and hence being done here,
 /// once, before the loop exists.
 ///
-/// This is the only place a terminal reply is read outside the reader thread,
-/// which is why it has to happen before that thread starts: after it, the reply
-/// would be swallowed by the filter that keeps escape responses out of the
-/// message channel.
+/// This is the only place the app ever *asks* the terminal anything, and it
+/// has to happen before the reader thread starts — not because the reply would
+/// be lost to that thread's filter, which keeps a rejected event rather than
+/// dropping it, but because of the lock behind it. A blocking read holds the
+/// event reader's lock for the whole of its wait, and a reply comes back
+/// through the same lock, so once that thread is running the answer to any
+/// question would arrive no sooner than the next keypress.
 fn background(out: &mut PlatformTerminal) -> Option<Variant> {
     if let Some(variant) = std::env::var("COLORFGBG")
         .ok()
@@ -160,10 +174,10 @@ fn background(out: &mut PlatformTerminal) -> Option<Variant> {
 ///
 /// The background question is asked here and only here, because here is the
 /// one moment it can be: raw mode is on, so the reply will not be echoed or
-/// line-buffered, and the reader thread has not started, so the reply has not
-/// yet been thrown away by the filter that keeps escape responses out of the
-/// message channel. It is skipped entirely unless the answer could change
-/// anything — an explicit `dark` or `light` costs no round trip.
+/// line-buffered, and the reader thread has not started, so nothing is holding
+/// the lock the answer has to come back through. It is skipped entirely unless
+/// the answer could change anything — an explicit `dark` or `light` costs no
+/// round trip.
 fn enter(
     mouse: bool,
     pref: Pref,
@@ -189,32 +203,55 @@ fn enter(
 /// the modes — in that order, so the first thing that can go wrong already has
 /// somewhere to land.
 ///
-/// Generic over the terminal rather than taking the platform's one, so the
-/// panic test can watch it arm a terminal that records instead of a console
-/// (T14). `set_panic_hook` is the reason it has to: it wants a real console
-/// handle to give the hook, and there is no making one of those in a test.
+/// Generic over the terminal so the panic test can watch it arm one that
+/// records rather than a console (T14). `set_panic_hook` is why it has to be:
+/// it wants a real console handle to give the hook, and there is no making one
+/// in a test.
 fn arm<T: HostTerminal>(out: &mut T, mouse: bool) -> io::Result<()> {
     out.enter_raw_mode()?;
-    out.set_panic_hook(restore);
-    assert_modes(out, mouse)
+    // Spelled as a plain function pointer rather than handed straight over,
+    // because `set_panic_hook` is generic and a function *item* is a type of
+    // its own: named like this, what it receives is a `fn` the test can
+    // compare, which is what turns "a hook was installed" into "the hook that
+    // puts the terminal back was installed" (T14). A hook that only sometimes
+    // restores would be a closure and would not fit here at all.
+    let hook: fn(&mut PlatformHandle) = restore;
+    out.set_panic_hook(hook);
+    assert_modes(out, mouse, Repaint::Everything)
 }
 
 /// Every mode the app runs in, written into a terminal. Called on the way in,
 /// and again whenever the host may have been put back to its own defaults by
-/// something outside the app — the redraw key, and every resize (T12).
+/// something outside the app — the redraw key, and a resize (T12).
 ///
-/// Writing a mode that is already set costs a handful of bytes and nothing
-/// else, which is what makes re-asserting them worth doing on a resize rather
-/// than only when somebody asks.
+/// `how` decides whether the alternate screen is among them; see
+/// [`ALT_SCREEN`] for why a resize leaves that one alone. Everything else here
+/// costs a handful of bytes and no terminal minds hearing it twice, which is
+/// what makes re-asserting them on a resize worth doing at all.
+///
+/// **The pen goes first**, because whoever asked for this clears the screen
+/// straight after and an erase paints every cell with the *current* background
+/// — so a stale one left behind by something outside the app would survive the
+/// very repaint meant to get rid of it, and the next frame's diff would skip
+/// those cells because a blank cell is what it expects to find there.
 ///
 /// Raw mode is not here. It is a console-driver setting rather than an escape
 /// sequence, it is undone by leaving the process, and nothing a child does can
 /// reach it: the app never passes a child's bytes through to the host (L1 D3).
-fn assert_modes(out: &mut impl Write, mouse: bool) -> io::Result<()> {
+fn assert_modes(out: &mut impl Write, mouse: bool, how: Repaint) -> io::Result<()> {
+    write!(out, "{}", Csi::Sgr(Sgr::Reset))?;
+    let alt: &[DecPrivateModeCode] = match how {
+        Repaint::Everything => &[ALT_SCREEN],
+        Repaint::Routine => &[],
+    };
     let mouse_modes = if mouse { &MOUSE_MODES[..] } else { &[] };
-    for mode in MODES.iter().chain(mouse_modes) {
+    for mode in alt.iter().chain(&MODES).chain(mouse_modes) {
         write!(out, "{}", set(*mode, true))?;
     }
+    // A frame hides and shows the cursor as it pleases, so this is only ever
+    // undone a moment later — but a host that has been reset may have it
+    // hidden with nothing on the way to show it again.
+    write!(out, "{}", set(DecPrivateModeCode::ShowCursor, true))?;
     out.flush()
 }
 
@@ -230,7 +267,8 @@ fn restore(out: &mut impl Write) {
 /// The mouse modes go off whether or not they were on; switching off a mode
 /// that is already off costs nothing.
 fn leave(out: &mut impl Write) -> io::Result<()> {
-    for mode in MODES.iter().chain(&MOUSE_MODES).rev() {
+    let on = [ALT_SCREEN];
+    for mode in on.iter().chain(&MODES).chain(&MOUSE_MODES).rev() {
         write!(out, "{}", set(*mode, false))?;
     }
     write!(out, "{}", set(DecPrivateModeCode::ShowCursor, true))?;
@@ -399,15 +437,16 @@ mod tests {
     struct Recorder {
         written: Vec<u8>,
         raw: bool,
-        hook: bool,
-        /// Whether the hook was in place by the time the first byte went out.
+        /// The hook that was installed, by identity — not merely that one was.
+        hook: Option<fn(&mut PlatformHandle)>,
+        /// Whether a hook was in place by the time the first byte went out.
         armed_first: bool,
     }
 
     impl Write for Recorder {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             if self.written.is_empty() {
-                self.armed_first = self.hook;
+                self.armed_first = self.hook.is_some();
             }
             self.written.extend_from_slice(buf);
             Ok(buf.len())
@@ -447,8 +486,12 @@ mod tests {
             unimplemented!("a recorder has no input")
         }
 
-        fn set_panic_hook(&mut self, _: impl Fn(&mut PlatformHandle) + Send + Sync + 'static) {
-            self.hook = true;
+        fn set_panic_hook(&mut self, f: impl Fn(&mut PlatformHandle) + Send + Sync + 'static) {
+            // `arm` takes a plain function pointer, so this is one, and which
+            // one can be checked. A closure that only *sometimes* restores
+            // would fail the downcast and leave this `None`.
+            let any: &dyn std::any::Any = &f;
+            self.hook = any.downcast_ref::<fn(&mut PlatformHandle)>().copied();
         }
     }
 
@@ -457,7 +500,17 @@ mod tests {
         let mut recorder = Recorder::default();
         arm(&mut recorder, true).expect("a recorder cannot fail");
         assert!(recorder.raw, "raw mode is entered");
-        assert!(recorder.hook, "and a panic hook is installed");
+        // By address, which is as close to identity as function pointers get —
+        // two functions with the same body may be merged into one, but a hook
+        // that restores and a hook that does not never will be.
+        let installed = restore as fn(&mut PlatformHandle);
+        assert!(
+            recorder
+                .hook
+                .is_some_and(|hook| std::ptr::fn_addr_eq(hook, installed)),
+            "and the hook installed is the one that puts the terminal back — \
+             not merely some hook, which any do-nothing would satisfy"
+        );
         assert!(
             recorder.armed_first,
             "before the first mode goes out, or the window between them is one \
@@ -465,13 +518,17 @@ mod tests {
         );
     }
 
+    fn written(mouse: bool, how: Repaint) -> String {
+        let mut out = Vec::new();
+        assert_modes(&mut out, mouse, how).expect("a vector cannot fail");
+        String::from_utf8(out).expect("ASCII")
+    }
+
     #[test]
     fn what_is_switched_on_is_what_is_switched_off() {
-        let mut on = Vec::new();
-        assert_modes(&mut on, true).expect("a vector cannot fail");
+        let on = written(true, Repaint::Everything);
         let mut off = Vec::new();
         leave(&mut off).expect("a vector cannot fail");
-        let on = String::from_utf8(on).expect("ASCII");
         let off = String::from_utf8(off).expect("ASCII");
 
         for code in ["1049", "2004", "1000", "1006"] {
@@ -482,10 +539,29 @@ mod tests {
     }
 
     #[test]
+    fn the_pen_is_reset_before_anything_that_paints_with_it() {
+        // Whoever calls this clears the screen next, and an erase uses the
+        // current background, so a stale one would survive the repaint meant
+        // to remove it. `ESC [ m` is `ESC [ 0 m`: an omitted SGR parameter is
+        // zero, and that is the spelling termina writes.
+        let on = written(true, Repaint::Everything);
+        assert!(on.starts_with("\x1b[m"), "{on:?}");
+    }
+
+    #[test]
+    fn a_resize_does_not_ask_to_enter_the_alternate_screen_again() {
+        // A terminal may take a second request as a fresh save-and-clear, and
+        // a window drag would be one of those per event.
+        let routine = written(true, Repaint::Routine);
+        assert!(!routine.contains("1049"), "{routine:?}");
+        for still in ["\x1b[?2004h", "\x1b[?1000h", "\x1b[?1006h", "\x1b[?25h"] {
+            assert!(routine.contains(still), "{still:?} still goes out");
+        }
+    }
+
+    #[test]
     fn a_terminal_asked_for_no_mouse_is_not_given_one() {
-        let mut on = Vec::new();
-        assert_modes(&mut on, false).expect("a vector cannot fail");
-        let on = String::from_utf8(on).expect("ASCII");
+        let on = written(false, Repaint::Everything);
         assert!(on.contains("\x1b[?1049h"), "the screen still swaps");
         assert!(
             !on.contains("1000") && !on.contains("1006"),

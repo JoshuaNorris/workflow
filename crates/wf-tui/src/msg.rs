@@ -59,8 +59,8 @@ pub enum Effect {
     /// Asked for by the redraw key, and by a resize — the one moment the app
     /// already knows the host may have been through something. One effect for
     /// both, so there is one piece of code that knows what "from nothing"
-    /// means.
-    Repaint,
+    /// means, and [`Repaint`] for the one thing the two differ about.
+    Repaint(Repaint),
     /// Stop the daemon, then leave. Its own effect rather than a `Send` and a
     /// `Quit`, because the request has to be *written* before the process goes
     /// — and nothing can know that a request handed to the link task ever
@@ -72,4 +72,22 @@ pub enum Effect {
     /// out yet — Layer 4 is what they are for — so the loop drops them, and the
     /// seam is exercised by `tests/seam.rs` rather than merely declared.
     Harness(&'static str),
+}
+
+/// How hard a repaint tries.
+///
+/// The work is one piece of code either way; this is the one thing the two
+/// callers disagree about, and it is about *the host's* tolerance rather than
+/// about cost.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Repaint {
+    /// The redraw key: somebody has said the screen is wrong, so everything
+    /// the app switched on at startup goes out again, the alternate screen
+    /// included.
+    Everything,
+    /// A resize. Only the modes a terminal is content to be told twice —
+    /// paste, the mouse, the cursor. Entering the alternate screen is not one
+    /// of them: a terminal may take a second request as a fresh
+    /// save-and-clear, and a window drag is one of those per event.
+    Routine,
 }

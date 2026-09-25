@@ -18,7 +18,7 @@ pub use mouse::WHEEL_LINES;
 
 use crate::input::route::{route, settle, Route};
 use crate::model::Model;
-use crate::msg::{Effect, Msg};
+use crate::msg::{Effect, Msg, Repaint};
 
 pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
     match msg {
@@ -31,7 +31,7 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         // frame — and to take the modes with it, because a resize is the one
         // moment the app is told the host terminal has been through something
         // (T12).
-        Msg::Resize => fx.push(Effect::Repaint),
+        Msg::Resize => fx.push(Effect::Repaint(Repaint::Routine)),
         Msg::Mouse(event) => mouse::mouse(m, event, fx),
         Msg::Paste(text) => paste(m, &text, fx),
         Msg::Link(event) => daemon::link(m, event, fx),

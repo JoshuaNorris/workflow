@@ -2,10 +2,12 @@
 //!
 //! ```text
 //! 1. hardwired unlock          Ctrl+Q — never rebindable, closes anything
-//! 2. overlay stack top         Consumed | Close | Act | Pass
-//! 3. attached pane, if LOCKED  the agent has the keyboard
-//! 4. keymap lookup             -> Action
-//! 5. unhandled                 recorded, never beeped
+//! 2. redraw, unless the pane   no overlay may eat the way out of a bad screen
+//!    has the keyboard
+//! 3. overlay stack top         Consumed | Close | Act | Pass
+//! 4. attached pane, if LOCKED  the agent has the keyboard
+//! 5. keymap lookup             -> Action
+//! 6. unhandled                 recorded, never beeped
 //! ```
 //!
 //! One function with early returns, because the bug this shape prevents is a key
@@ -73,10 +75,23 @@ pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
         return Route::Hatch;
     }
 
-    if let Some(top) = m.overlays.last_mut() {
-        let outcome = top.on_key(chord, fx);
-        if let Some(route) = settle(m, outcome) {
-            return route;
+    // The redraw key is not an overlay's to eat. Every overlay consumes what
+    // it does not recognise, so without this the way out of a host terminal
+    // somebody else has confused stops working the moment one is open —
+    // starting with the help screen, which is where a person goes to find out
+    // what that key is.
+    //
+    // The pane below is the deliberate exception and keeps it: while the child
+    // has the keyboard, Ctrl+L is the child's own "clear and redraw", and
+    // Ctrl+Q is how to mean this app instead.
+    let redraw = !m.pane_locked && m.keymap.lookup(chord) == Some(Action::Redraw);
+
+    if !redraw {
+        if let Some(top) = m.overlays.last_mut() {
+            let outcome = top.on_key(chord, fx);
+            if let Some(route) = settle(m, outcome) {
+                return route;
+            }
         }
     }
 

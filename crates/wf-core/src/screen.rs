@@ -87,6 +87,12 @@ impl Line {
 /// What the child has asked of its terminal that the client has to honour:
 /// how to spell arrows, whether to mark a paste, and what the wheel should do
 /// — which is what the alternate screen and the mouse modes are for.
+///
+/// **Not everything that decides how a key is spelled is here.** There is no
+/// field for the application keypad, for the kitty-keyboard flags, or for the
+/// active character set, so a child using any of them is answered as if it
+/// were not. Nothing has needed them yet; anything that restores a screen from
+/// a `Grid` will (see `wf_screen::dump`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Modes {
     pub app_cursor: bool,

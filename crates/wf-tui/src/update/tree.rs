@@ -7,7 +7,7 @@
 
 use crate::input::Action;
 use crate::model::Model;
-use crate::msg::Effect;
+use crate::msg::{Effect, Repaint};
 
 use super::{agent, overlay, pane, projects};
 
@@ -36,8 +36,10 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
             }
         }
         // The loop owns the terminal, so all this can do is say so. The same
-        // effect a resize raises, and the same code carries both out.
-        Action::Redraw => fx.push(Effect::Repaint),
+        // effect a resize raises, and the same code carries both out; the key
+        // is the one that tries hardest, because it is somebody saying the
+        // screen is wrong rather than the host mentioning it moved.
+        Action::Redraw => fx.push(Effect::Repaint(Repaint::Everything)),
         Action::Help => overlay::help(m),
         Action::Jump => overlay::jump(m),
         Action::NewTask => agent::new_task(m),

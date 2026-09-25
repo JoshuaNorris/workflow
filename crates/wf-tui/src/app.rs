@@ -22,7 +22,7 @@ use wf_core::proto::Request;
 
 use crate::link::Outbox;
 use crate::model::Model;
-use crate::msg::{Effect, Msg};
+use crate::msg::{Effect, Msg, Repaint};
 use crate::pacer::Pacer;
 use crate::update::update;
 use crate::view::{view, LayoutReport};
@@ -39,13 +39,25 @@ pub const RESIZE_DEBOUNCE: Duration = if cfg!(windows) {
     Duration::ZERO
 };
 
+/// Writes the modes the app runs in into the host terminal, as hard as
+/// [`Repaint`] says to try.
+///
+/// A callback rather than something this file does for itself, because the
+/// escape sequences that spell those modes belong with the terminal library
+/// and that is confined to two files (D1) — neither of them this one. A caller
+/// with no host terminal to write to passes [`no_modes`].
+pub type HostModes<'a, B> = &'a mut dyn FnMut(&mut B, Repaint) -> Result<(), <B as Backend>::Error>;
+
 pub struct App {
     pub model: Model,
     pacer: Pacer,
     /// Something changed and the screen has not caught up.
     dirty: bool,
     /// The next frame must start from nothing — see [`App::repaint`].
-    repaint: bool,
+    repaint: Option<Repaint>,
+    /// The host's size when the last repaint went out, so a resize message
+    /// that turns out not to have changed anything costs nothing.
+    repainted_at: Option<(u16, u16)>,
     /// Where requests for the daemon go. `None` with no daemon, as in tests
     /// that only look at the screen.
     io: Option<Box<dyn Outbox>>,
@@ -65,7 +77,8 @@ impl App {
             pacer: Pacer::new(Instant::now()),
             // The first frame has not been drawn.
             dirty: true,
-            repaint: false,
+            repaint: None,
+            repainted_at: None,
             io: None,
             pending: None,
             resize_due: None,
@@ -111,46 +124,58 @@ impl App {
     /// Everything a frame usually takes for granted, done again (T12).
     ///
     /// Two things, because a confused host terminal has usually lost both:
-    /// the **modes** the app switched on at startup — the alternate screen,
-    /// bracketed paste, the mouse — written into it again, and everything the
-    /// renderer **remembers** of the last frame thrown away, so the next draw
-    /// paints every cell rather than the handful that changed.
+    /// the **modes** the app switched on at startup written into it again,
+    /// and everything the renderer **remembers** of the last frame thrown
+    /// away, so the next draw paints every cell rather than the handful that
+    /// changed. How many of the modes go out is [`Repaint`]'s business and the
+    /// only thing the two callers differ about.
     ///
     /// Called from one place, for two reasons: the redraw key, which is
     /// somebody saying the screen is wrong, and a resize, which is the host
-    /// saying something happened to it. The second is nearly free and the
-    /// first is the escape hatch, so they do the same thing.
+    /// saying something happened to it.
     ///
-    /// The modes are written by `modes`, not from here: the escape sequences
-    /// that spell them belong to the terminal library, which is confined to
-    /// two files (D1), and this one is not either of them. A caller with no
-    /// host terminal to write to passes [`no_modes`].
+    /// This **blanks the host**, so the caller must draw in the same turn: a
+    /// wait for a frame token between the two is a wait staring at an empty
+    /// screen.
+    ///
+    /// The modes are written by `modes` — see [`HostModes`] — and not from
+    /// here.
     ///
     /// Does nothing unless a repaint was asked for, so the loop can call it
     /// every turn.
     pub fn repaint<B: Backend>(
         &mut self,
         terminal: &mut Terminal<B>,
-        modes: &mut dyn FnMut(&mut B) -> Result<(), B::Error>,
+        modes: HostModes<'_, B>,
     ) -> Result<(), B::Error> {
-        if !std::mem::take(&mut self.repaint) {
+        let Some(how) = self.repaint.take() else {
+            return Ok(());
+        };
+        let size = terminal.size()?;
+        let now = (size.width, size.height);
+        // A resize that did not change the size has nothing to put back, and
+        // Windows sends a run of them through a window drag. The redraw key
+        // never takes this exit: it is somebody saying the screen is wrong at
+        // a size nothing has changed.
+        if how == Repaint::Routine && self.repainted_at == Some(now) {
             return Ok(());
         }
-        modes(terminal.backend_mut())?;
+        self.repainted_at = Some(now);
+        modes(terminal.backend_mut(), how)?;
         // Writing to the backend behind the renderer's back leaves what it
         // believes is on screen and what is actually there disagreeing, so
         // what follows has to reset the diff either way.
         //
-        // `Terminal::clear` would do it, but it first asks the host where its
-        // cursor is and waits for the answer — a question this app is in no
-        // position to ask, because the reader thread owns the input and its
-        // filter would swallow the reply (the same reason the background
-        // colour is asked about before that thread starts). Resizing to the
-        // size we are already at clears the screen and resets the diff without
-        // asking anything.
-        let size = terminal.size()?;
+        // `Terminal::clear` would do it, but it asks the host where its cursor
+        // is and *waits for the answer* — and this app is in no position to
+        // ask a terminal anything once it is running. The reader thread's
+        // blocking read holds the event reader's lock for the whole of its
+        // wait, and the query's reply comes back through the same lock, so the
+        // ask would block the frame until somebody happened to press a key.
+        // (The filter is not the problem: a rejected event is kept, not
+        // dropped.) Resizing to the size we are already at clears the screen
+        // and resets the diff without asking anything.
         terminal.resize(size.into())?;
-        self.dirty = true;
         Ok(())
     }
 
@@ -221,8 +246,16 @@ impl App {
                     }
                 }
                 // Recorded rather than done: carrying it out needs the
-                // terminal, which the loop has and this does not.
-                Effect::Repaint => self.repaint = true,
+                // terminal, which the loop has and this does not. The screen
+                // is already dirty — every message dirties it and this only
+                // ever arrives on one — so the loop's own `dirty` gate is what
+                // gets the frame drawn.
+                Effect::Repaint(how) => {
+                    // Whichever tries harder wins, if both arrive at once.
+                    if how == Repaint::Everything || self.repaint.is_none() {
+                        self.repaint = Some(how);
+                    }
+                }
                 // Back into `update`, which is where the model may change: an
                 // action the harness offered opens something to confirm or to
                 // type into, exactly as a key would have. An id from a harness
@@ -237,7 +270,7 @@ impl App {
 /// For a caller with no host terminal to put back into anything — every test,
 /// and the reason [`run`] is handed one of these rather than reaching for the
 /// terminal library itself (D1).
-pub fn no_modes<B: Backend>(_: &mut B) -> Result<(), B::Error> {
+pub fn no_modes<B: Backend>(_: &mut B, _: Repaint) -> Result<(), B::Error> {
     Ok(())
 }
 
@@ -247,21 +280,20 @@ pub fn no_modes<B: Backend>(_: &mut B) -> Result<(), B::Error> {
 /// it ended up — a loop you cannot inspect after it returns is a loop you can
 /// only assert about through the screen.
 ///
-/// `modes` writes the modes the app depends on into the host terminal. It is a
-/// callback rather than something this file does itself because the escape
-/// sequences live with the terminal library, in `main.rs` (D1).
+/// `modes` is what puts the host terminal back into the modes the app runs in;
+/// see [`HostModes`].
 pub async fn run<B: Backend>(
     app: &mut App,
     terminal: &mut Terminal<B>,
     msgs: &mut Receiver<Msg>,
-    modes: &mut dyn FnMut(&mut B) -> Result<(), B::Error>,
+    modes: HostModes<'_, B>,
 ) -> Result<(), B::Error> {
     loop {
-        // Before the frame, so the frame it forces is the one that lands on a
-        // terminal that has just been put back in order.
-        app.repaint(terminal, modes)?;
-
         if app.dirty && app.pacer.try_take(Instant::now()) {
+            // Inside the token, and immediately before the frame: a repaint
+            // blanks the host, and any wait between the two is a wait looking
+            // at an empty screen.
+            app.repaint(terminal, modes)?;
             app.draw(terminal)?;
             continue;
         }

@@ -4,7 +4,7 @@
 //! function `main` does rather than a copy of it — the thing most worth knowing
 //! about a loop is that it terminates.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -18,7 +18,7 @@ use wf_tui::link::Outbox;
 use wf_tui::model::Pane;
 use wf_tui::term::RemoteScreen;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{no_modes, run, sample, App, Effect, Key, KeyChord, Model, Msg};
+use wf_tui::{no_modes, run, sample, App, Effect, Key, KeyChord, Model, Msg, Repaint};
 
 fn app() -> App {
     App::new(Model::new(sample::tree(), Theme::DARK, Caps::ASCII))
@@ -236,13 +236,13 @@ fn a_repaint_re_asserts_the_modes_and_draws_every_cell_again() {
     app.draw(&mut term).unwrap();
     assert!(screen(&term).contains("workflow"));
 
-    let asserted = Cell::new(0);
-    let mut modes = |_: &mut TestBackend| {
-        asserted.set(asserted.get() + 1);
+    let seen = RefCell::new(Vec::new());
+    let mut modes = |_: &mut TestBackend, how| {
+        seen.borrow_mut().push(how);
         Ok(())
     };
     app.repaint(&mut term, &mut modes).unwrap();
-    assert_eq!(asserted.get(), 0, "nobody asked for one");
+    assert!(seen.borrow().is_empty(), "nobody asked for one");
 
     // Something outside the app wiped the host terminal. The renderer still
     // believes every cell it drew is up there, so an ordinary frame has
@@ -260,7 +260,11 @@ fn a_repaint_re_asserts_the_modes_and_draws_every_cell_again() {
     app.repaint(&mut term, &mut modes).unwrap();
     app.draw(&mut term).unwrap();
 
-    assert_eq!(asserted.get(), 1, "the modes went out, once");
+    assert_eq!(
+        *seen.borrow(),
+        [Repaint::Everything],
+        "the key is the one that tries hardest"
+    );
     assert!(
         screen(&term).contains("workflow"),
         "and the whole frame was painted again:
@@ -270,33 +274,71 @@ fn a_repaint_re_asserts_the_modes_and_draws_every_cell_again() {
 }
 
 #[test]
-fn a_resize_re_asserts_the_modes_too() {
+fn a_resize_asks_for_the_routine_half_of_the_same_repaint() {
     // The same effect and the same code, from the other side: a resize is the
-    // one moment the host tells the app something happened to it.
+    // one moment the host tells the app something happened to it. It asks for
+    // less, because a terminal that is asked to enter the alternate screen
+    // twice may take the second as a fresh save-and-clear.
     let mut app = app();
     let mut term = terminal(90, 24);
     app.draw(&mut term).unwrap();
 
     let effects = app.handle(Msg::Resize);
     assert!(
-        effects.contains(&Effect::Repaint),
-        "a resize asks for what the redraw key asks for: {effects:?}"
+        effects.contains(&Effect::Repaint(Repaint::Routine)),
+        "a resize goes through the effect the redraw key goes through: {effects:?}"
     );
     app.apply(effects);
 
-    let asserted = Cell::new(0);
-    app.repaint(&mut term, &mut |_: &mut TestBackend| {
-        asserted.set(asserted.get() + 1);
+    let seen = RefCell::new(Vec::new());
+    app.repaint(&mut term, &mut |_: &mut TestBackend, how| {
+        seen.borrow_mut().push(how);
         Ok(())
     })
     .unwrap();
-    assert_eq!(asserted.get(), 1);
+    assert_eq!(*seen.borrow(), [Repaint::Routine]);
+}
+
+#[test]
+fn only_a_resize_that_changed_the_size_repaints_and_the_key_always_does() {
+    // Windows sends a run of resize messages through a window drag, and one
+    // that did not change the size has nothing to put back. The redraw key is
+    // never gated that way: it is somebody saying the screen is wrong at a
+    // size nothing has changed.
+    let mut app = app();
+    let mut term = terminal(90, 24);
+    app.draw(&mut term).unwrap();
+
+    let seen = RefCell::new(Vec::new());
+    let mut modes = |_: &mut TestBackend, how| {
+        seen.borrow_mut().push(how);
+        Ok(())
+    };
+
+    for _ in 0..3 {
+        let effects = app.handle(Msg::Resize);
+        app.apply(effects);
+        app.repaint(&mut term, &mut modes).unwrap();
+        app.draw(&mut term).unwrap();
+    }
+    assert_eq!(
+        *seen.borrow(),
+        [Repaint::Routine],
+        "only the first found a size it had not already put right"
+    );
+
+    let effects = app.handle(Msg::Key(KeyChord::ctrl(Key::Char('l'))));
+    app.apply(effects);
+    app.repaint(&mut term, &mut modes).unwrap();
+    assert_eq!(*seen.borrow(), [Repaint::Routine, Repaint::Everything]);
 }
 
 #[tokio::test]
-async fn the_loop_is_what_carries_a_repaint_out() {
+async fn the_loop_carries_a_repaint_out_and_draws_in_the_same_turn() {
     // Through `run` rather than by hand, because a repaint nothing in the loop
-    // calls is a repaint that never happens on a real terminal.
+    // calls is a repaint that never happens on a real terminal — and because a
+    // repaint blanks the host, so a loop that cleared and then went back to
+    // waiting would leave somebody looking at an empty screen.
     let mut term = terminal(90, 24);
     let (tx, mut rx) = mpsc::channel(8);
     tx.send(Msg::Key(KeyChord::ctrl(Key::Char('l'))))
@@ -304,13 +346,24 @@ async fn the_loop_is_what_carries_a_repaint_out() {
         .unwrap();
     tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
 
-    let asserted = Cell::new(0);
-    let mut modes = |_: &mut TestBackend| {
-        asserted.set(asserted.get() + 1);
+    let seen = RefCell::new(Vec::new());
+    let mut modes = |_: &mut TestBackend, how| {
+        seen.borrow_mut().push(how);
         Ok(())
     };
     run(&mut app(), &mut term, &mut rx, &mut modes)
         .await
         .unwrap();
-    assert_eq!(asserted.get(), 1, "the loop put the terminal back");
+
+    assert_eq!(
+        *seen.borrow(),
+        [Repaint::Everything],
+        "the loop put it back"
+    );
+    assert!(
+        screen(&term).contains("workflow"),
+        "and left a frame on the screen rather than the clear:
+{}",
+        screen(&term)
+    );
 }

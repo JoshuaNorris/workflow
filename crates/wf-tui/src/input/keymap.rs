@@ -68,6 +68,12 @@ const DEFAULT: &[Binding] = &[
     // because while the pane has the keyboard it belongs to the child — which
     // is exactly what someone pressing it in a shell wants — and `Ctrl+Q`
     // first is the way to mean this app instead.
+    //
+    // An **overlay** is the other way round and does not get it (`route.rs`):
+    // an overlay consumes every key it does not recognise, and the screen
+    // somebody opens to find out what this key is must not be the screen where
+    // it stops working. The difference is that a child is something the key is
+    // genuinely useful *to*, and an overlay is only in the way.
     bind(KeyChord::ctrl(Key::Char('l')), Action::Redraw),
     // Esc is the only way out. `q` is a letter like any other, and letters are
     // reserved (Q5) — a fold-all key that quits by mistype is worse than one

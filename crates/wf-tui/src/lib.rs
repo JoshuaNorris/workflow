@@ -41,11 +41,11 @@ pub mod theme;
 pub mod update;
 pub mod view;
 
-pub use app::{no_modes, run, App};
+pub use app::{no_modes, run, App, HostModes};
 pub use harness::{Badge, Glyph, Harness, HarnessAction, SessionView, StatusKind};
 pub use input::{Action, Key, KeyChord, Keymap, Mods, Mouse, MouseKind};
 pub use model::Model;
-pub use msg::{Effect, Msg};
+pub use msg::{Effect, Msg, Repaint};
 pub use overlay::{Overlay, OverlayOutcome};
 pub use update::{update, WHEEL_LINES};
 pub use view::{view, LayoutReport};
