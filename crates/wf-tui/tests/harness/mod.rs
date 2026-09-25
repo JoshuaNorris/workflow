@@ -184,6 +184,14 @@ impl App {
         self
     }
 
+    /// A click at a cell of the pane's own screen, zero-based — which is what
+    /// the child is told about, so a test can write the cell it means and the
+    /// expected report side by side.
+    pub fn click_pane(&mut self, col: u16, row: u16) -> &mut Self {
+        let inner = self.report.pane_viewport.expect("the pane was drawn");
+        self.mouse(MouseKind::Click, inner.x + col, inner.y + row)
+    }
+
     /// Every byte written to the child since the model was built, in order.
     pub fn written(&self) -> Vec<u8> {
         self.effects

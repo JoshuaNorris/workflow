@@ -213,6 +213,90 @@ fn an_exited_child_is_sent_nothing_but_its_history_still_scrolls() {
     assert!(app.shows("lines back"));
 }
 
+// -- the click into the pane (T2) ------------------------------------------
+
+/// A pane showing Claude Code: the alternate screen, and SGR mouse reports.
+fn wants_the_mouse() -> App {
+    let mut app = with_pane(100, 24);
+    app.output("\x1b[?1049h\x1b[?1000h\x1b[?1006hprompt");
+    app
+}
+
+#[test]
+fn a_click_reaches_a_child_that_asked_for_the_mouse() {
+    let mut app = wants_the_mouse();
+    app.click_pane(7, 3);
+    assert_eq!(
+        app.written(),
+        b"\x1b[<0;8;4M\x1b[<0;8;4m",
+        "press then release, at the pane's own cell counted from one"
+    );
+}
+
+#[test]
+fn the_click_is_at_the_pane_s_coordinates_not_the_screen_s() {
+    let mut app = wants_the_mouse();
+    let inner = app.report.pane_viewport.unwrap();
+    assert!(inner.x > 0 && inner.y > 0, "the pane is not at the origin");
+    app.click_pane(0, 0);
+    assert_eq!(
+        app.written(),
+        b"\x1b[<0;1;1M\x1b[<0;1;1m",
+        "the pane's top-left is the child's cell 1,1"
+    );
+}
+
+#[test]
+fn a_child_that_did_not_ask_for_the_mouse_hears_no_click() {
+    // A plain shell. Clicking one used to select the host terminal's text, and
+    // a report would be gibberish typed at the prompt.
+    let mut app = with_pane(100, 24);
+    app.output(&numbered(10));
+    app.click_pane(4, 4);
+    assert_eq!(app.written(), b"");
+}
+
+#[test]
+fn an_exited_child_hears_no_click() {
+    let mut app = wants_the_mouse();
+    app.send(wf_tui::Msg::Daemon(wf_core::proto::Event::Exited {
+        session: harness::SESSION,
+        code: Some(0),
+    }));
+    app.click_pane(4, 4);
+    assert_eq!(app.written(), b"");
+}
+
+#[test]
+fn a_click_while_scrolled_back_comes_to_live_instead_of_being_reported() {
+    // The rows under the pointer are history; the live screen says something
+    // else there, so a report would place the cursor at text nobody clicked.
+    let mut app = shell_with_history();
+    app.wheel_pane(true, 2);
+    app.output("\x1b[?1000h\x1b[?1006h");
+    assert!(app.shows("lines back"));
+
+    app.click_pane(4, 4);
+    assert_eq!(app.written(), b"", "the stale click was swallowed");
+    assert!(!app.shows("lines back"), "and the view came back to live");
+
+    app.click_pane(4, 4);
+    assert_eq!(
+        app.written(),
+        b"\x1b[<0;5;5M\x1b[<0;5;5m",
+        "the next one lands"
+    );
+}
+
+#[test]
+fn a_click_in_the_tree_still_selects_and_the_child_hears_nothing() {
+    let mut app = wants_the_mouse();
+    let (x, y) = app.find("light theme");
+    app.mouse(MouseKind::Click, x, y);
+    assert_eq!(app.selected_label(), "light theme");
+    assert_eq!(app.written(), b"", "the tree's click is not the pane's");
+}
+
 // -- the tree --------------------------------------------------------------
 
 #[test]

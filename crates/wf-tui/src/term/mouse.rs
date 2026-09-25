@@ -1,35 +1,66 @@
-//! The wheel, spelled for a child that asked to be told about the mouse.
+//! The mouse, spelled for a child that asked to be told about it.
 //!
-//! The same job as `keys.rs`, for the one mouse event the app passes on. A
-//! child that switched mouse reporting on — Claude Code, `vim` with
-//! `mouse=a`, htop — scrolls itself, and synthesised arrows would do something
-//! else entirely: in Claude Code they cycle the prompt history (L3 D6).
+//! The same job as `keys.rs`, for the two mouse gestures the app passes on:
+//! the wheel, and a left click. A child that switched mouse reporting on —
+//! Claude Code, `vim` with `mouse=a`, htop — scrolls itself and places its own
+//! cursor, and synthesised keys would do something else entirely: in Claude
+//! Code arrows cycle the prompt history (L3 D6).
+//!
+//! There is one spelling function, not two, because the wheel and the click
+//! differ only in which button number they carry. The encodings disagree about
+//! how a release is said, and that disagreement lives in [`spell`] alone.
 
 use super::screen::{MouseEncoding, MouseMode, MouseReport};
 
 /// xterm's button numbers for the wheel.
 const WHEEL_UP: u32 = 64;
 const WHEEL_DOWN: u32 = 65;
+/// And for the left button.
+const LEFT: u32 = 0;
+/// The legacy encodings have no room to say *which* button came back up, so
+/// every release is button 3. SGR keeps the real button and changes the
+/// terminator instead — which is part of why programs ask for SGR.
+const LEGACY_RELEASE: u32 = 3;
 
 /// One notch of the wheel at `(col, row)` in the child's screen, zero-based, in
 /// the spelling it asked for. `None` when it asked for no mouse at all, or
 /// when the position is past what its spelling can carry.
 pub fn encode_wheel(up: bool, col: u16, row: u16, mode: MouseMode) -> Option<Vec<u8>> {
+    let button = if up { WHEEL_UP } else { WHEEL_DOWN };
+    spell(button, false, col, row, mode)
+}
+
+/// Half of a left click at `(col, row)`: the press when `press`, the release
+/// otherwise. Same `None` rules as the wheel.
+///
+/// Both halves are real events and a child is entitled to both — `vim` acts on
+/// the press, but a program that tracks a selection needs to hear the button
+/// come back up or it never stops selecting.
+pub fn encode_click(press: bool, col: u16, row: u16, mode: MouseMode) -> Option<Vec<u8>> {
+    spell(LEFT, !press, col, row, mode)
+}
+
+/// A button at a position, in the encoding the child chose.
+fn spell(button: u32, release: bool, col: u16, row: u16, mode: MouseMode) -> Option<Vec<u8>> {
     if mode.report == MouseReport::Off {
         return None;
     }
-    let button = if up { WHEEL_UP } else { WHEEL_DOWN };
     // Every encoding counts from one.
     let (x, y) = (col as u32 + 1, row as u32 + 1);
     match mode.encoding {
-        MouseEncoding::Sgr => Some(format!("\x1b[<{button};{x};{y}M").into_bytes()),
+        MouseEncoding::Sgr => {
+            let end = if release { 'm' } else { 'M' };
+            Some(format!("\x1b[<{button};{x};{y}{end}").into_bytes())
+        }
         MouseEncoding::Legacy => {
+            let button = if release { LEGACY_RELEASE } else { button };
             let byte = |v: u32| u8::try_from(v + 32).ok();
             Some(vec![0x1b, b'[', b'M', byte(button)?, byte(x)?, byte(y)?])
         }
         // The same three values, each as a UTF-8 character, so a position
         // past 223 fits.
         MouseEncoding::Utf8 => {
+            let button = if release { LEGACY_RELEASE } else { button };
             let mut out = b"\x1b[M".to_vec();
             for v in [button, x, y] {
                 let ch = char::from_u32(v + 32).filter(|_| v + 32 < 2048)?;
@@ -79,5 +110,30 @@ mod tests {
     fn a_child_that_asked_for_nothing_is_sent_nothing() {
         let off = mode(MouseReport::Off, MouseEncoding::Sgr);
         assert_eq!(encode_wheel(true, 0, 0, off), None);
+        assert_eq!(encode_click(true, 0, 0, off), None);
+    }
+
+    #[test]
+    fn sgr_says_the_release_with_a_small_m_and_keeps_the_button() {
+        let sgr = mode(MouseReport::Click, MouseEncoding::Sgr);
+        assert_eq!(encode_click(true, 4, 2, sgr).unwrap(), b"\x1b[<0;5;3M");
+        assert_eq!(encode_click(false, 4, 2, sgr).unwrap(), b"\x1b[<0;5;3m");
+    }
+
+    #[test]
+    fn the_legacy_encodings_say_the_release_as_button_three() {
+        for encoding in [MouseEncoding::Legacy, MouseEncoding::Utf8] {
+            let m = mode(MouseReport::Click, encoding);
+            assert_eq!(
+                encode_click(true, 0, 0, m).unwrap(),
+                [0x1b, b'[', b'M', 32, 33, 33],
+                "the press carries the left button, {encoding:?}"
+            );
+            assert_eq!(
+                encode_click(false, 0, 0, m).unwrap(),
+                [0x1b, b'[', b'M', 35, 33, 33],
+                "and the release carries three, {encoding:?}"
+            );
+        }
     }
 }
