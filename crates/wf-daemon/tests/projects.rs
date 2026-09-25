@@ -330,7 +330,7 @@ fn forgetting_a_project_takes_its_rows_and_leaves_the_disk_alone() {
         .start_session(project, "shell", &wf_daemon::Shell::detect().spawn(&repo))
         .expect("a shell");
 
-    daemon.forget_project(project).expect("forget it");
+    daemon.forget_project(project, false).expect("forget it");
 
     assert!(daemon.projects().is_empty());
     let (left, _) = daemon.subscribe();
@@ -343,7 +343,7 @@ fn forgetting_a_project_takes_its_rows_and_leaves_the_disk_alone() {
 fn forgetting_one_that_has_already_gone_says_so() {
     let daemon = Daemon::new();
     let e = daemon
-        .forget_project(EntityId(404))
+        .forget_project(EntityId(404), false)
         .expect_err("there is no such project");
     assert!(e.to_string().contains("no longer in the list"), "{e}");
 }
@@ -383,4 +383,220 @@ fn a_folder_that_is_not_a_repository_is_a_project_with_nothing_under_it() {
     once(&daemon);
     assert!(worktrees(&daemon, project).is_empty());
     assert_eq!(daemon.projects().len(), 1);
+}
+
+/// A checkout on disk that the app cut, with the row that says so. `git` makes
+/// the checkout and we write the row, because the app's own cut goes through a
+/// harness and an agent and neither of those is what is under test here.
+fn ours(daemon: &Arc<Daemon>, repo: &Path, at: &Path, branch: &str, dir: &str) -> EntityId {
+    let project = daemon
+        .project_at(repo)
+        .expect("a project on the repository");
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            branch,
+            &format!("../{dir}"),
+        ],
+    );
+    let path = at.join(dir).display().to_string();
+    daemon.insert_worktree(|id| {
+        Entity::Worktree(WorktreeRow {
+            id,
+            project,
+            name: branch.into(),
+            path: path.clone(),
+            ours: true,
+        })
+    })
+}
+
+#[test]
+fn forgetting_a_project_can_put_the_checkouts_we_cut_away_first() {
+    // The whole of T9. The row is the only place "we cut this one" lives and it
+    // is about to go, so forgetting is the last moment the app can act on it —
+    // and it only acts because it was asked to, in the confirmation.
+    let at = scratch("spend");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    ours(&daemon, &repo, &at, "feat/x", "ours");
+    assert!(at.join("ours").is_dir());
+
+    daemon.forget_project(project, true).expect("forget it");
+
+    assert!(daemon.projects().is_empty());
+    assert!(
+        !at.join("ours").exists(),
+        "the checkout we cut was put away on the way out"
+    );
+    assert!(repo.is_dir(), "and the repository itself is untouched");
+}
+
+#[test]
+fn forgetting_without_being_asked_still_leaves_every_byte_where_it_is() {
+    // The promise the other wording makes, with the opt-in sitting right next
+    // to it: unticked has to mean exactly what it always meant.
+    let at = scratch("unspent");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    ours(&daemon, &repo, &at, "feat/x", "ours");
+
+    daemon.forget_project(project, false).expect("forget it");
+
+    assert!(daemon.projects().is_empty());
+    assert!(at.join("ours").is_dir(), "nothing on disk was touched");
+}
+
+#[test]
+fn a_checkout_we_did_not_cut_is_left_alone_even_when_the_box_is_ticked() {
+    // The asymmetry the ownership bit exists for, at the one moment ownership
+    // is ever spent: ticking the box buys the app nothing it did not already
+    // have a claim on.
+    let at = scratch("theirs-too");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    ours(&daemon, &repo, &at, "feat/x", "ours");
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/y", "../theirs"],
+    );
+    once(&daemon);
+    assert_eq!(worktrees(&daemon, project).len(), 2);
+
+    daemon.forget_project(project, true).expect("forget it");
+
+    assert!(!at.join("ours").exists(), "ours went");
+    assert!(at.join("theirs").is_dir(), "and theirs did not");
+}
+
+#[test]
+fn a_checkout_that_will_not_go_says_so_and_the_project_goes_anyway() {
+    // A confirmed forget is a confirmed forget: the row goes either way. But
+    // the person asked for the checkouts to be put away and is entitled to
+    // know it did not all work, so what failed comes back in words.
+    let at = scratch("stuck");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    // A directory git has never heard of, with a row claiming we cut it:
+    // `git worktree remove` refuses it and the directory is still there
+    // afterwards, which is exactly the shape of a removal blocked by a file
+    // lock on Windows.
+    let stuck = at.join("stuck");
+    std::fs::create_dir_all(&stuck).expect("a directory");
+    let path = stuck.display().to_string();
+    daemon.insert_worktree(|id| {
+        Entity::Worktree(WorktreeRow {
+            id,
+            project,
+            name: "feat/stuck".into(),
+            path: path.clone(),
+            ours: true,
+        })
+    });
+
+    let told = daemon
+        .forget_project(project, true)
+        .expect_err("it could not all be done");
+
+    assert!(told.to_string().contains("feat/stuck"), "{told}");
+    assert!(told.to_string().contains("still on disk"), "{told}");
+    assert!(
+        daemon.projects().is_empty(),
+        "the project went off the list all the same"
+    );
+    assert!(stuck.is_dir(), "and the directory is still there");
+}
+
+#[test]
+fn a_branch_renamed_in_another_window_renames_the_row() {
+    // T10. The name used to be whatever the checkout was called the moment it
+    // was discovered, for ever — and the sweep has to notice, or nothing asks
+    // git in the first place, so this goes through the gate rather than round
+    // it.
+    let at = scratch("renamed");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../theirs"],
+    );
+    let stamps = once(&daemon);
+    let before = worktrees(&daemon, project);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0].name, "feat/x");
+
+    git(&at.join("theirs"), &["branch", "--move", "feat/y"]);
+    sweep(&daemon, stamps);
+
+    let after = worktrees(&daemon, project);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0].name, "feat/y", "the row follows the branch");
+    assert_eq!(after[0].id, before[0].id, "and it is the same row");
+}
+
+#[test]
+fn a_checkout_on_no_branch_goes_on_showing_the_last_name_it_had() {
+    // The chosen trade: a rebase leaves a checkout with nothing but a commit
+    // id, and a row that turned into eight hex digits and back every time an
+    // agent tidied its history would be worse than one that lags for a minute.
+    // The rename comes first, so this cannot pass by never refreshing anything.
+    let at = scratch("detached-name");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../theirs"],
+    );
+    let theirs = at.join("theirs");
+    let stamps = once(&daemon);
+
+    git(&theirs, &["branch", "--move", "feat/y"]);
+    let stamps = sweep(&daemon, stamps);
+    assert_eq!(worktrees(&daemon, project)[0].name, "feat/y");
+
+    git(&theirs, &["checkout", "--quiet", "--detach"]);
+    sweep(&daemon, stamps);
+
+    let after = worktrees(&daemon, project);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(
+        after[0].name, "feat/y",
+        "a bare commit id is not a name: {after:?}"
+    );
+}
+
+#[test]
+fn a_rename_seen_once_does_not_have_to_be_seen_again() {
+    // Written down with the rest of the row, so the next daemon starts from the
+    // name this one learned rather than from the one it was discovered with.
+    let at = scratch("renamed-restart");
+    let repo = repo(&at);
+    let state = at.join("state.json");
+
+    let first = Daemon::with_store(Arc::new(Json::at(&state)));
+    let project = first.add_project(&repo).expect("a project");
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../theirs"],
+    );
+    let stamps = once(&first);
+    git(&at.join("theirs"), &["branch", "--move", "feat/y"]);
+    sweep(&first, stamps);
+    assert_eq!(worktrees(&first, project)[0].name, "feat/y");
+    drop(first);
+
+    let second = Daemon::with_store(Arc::new(Json::at(&state)));
+    let found = worktrees(&second, project);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].name, "feat/y");
 }

@@ -263,14 +263,18 @@ impl Connection {
                 });
                 true
             }
-            Request::Forget { project } => {
+            Request::Forget { project, put_away } => {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();
                 tokio::spawn(async move {
-                    let done =
-                        tokio::task::spawn_blocking(move || daemon.forget_project(project)).await;
+                    let done = tokio::task::spawn_blocking(move || {
+                        daemon.forget_project(project, put_away)
+                    })
+                    .await;
                     // The row going away is the news, and every client hears
-                    // that already.
+                    // that already. What comes back here is a checkout the
+                    // person asked to have put away that would not go, which
+                    // the row going away does not say.
                     if let Err(message) = trouble(done) {
                         let _ = out.send(Event::Error { message }).await;
                     }

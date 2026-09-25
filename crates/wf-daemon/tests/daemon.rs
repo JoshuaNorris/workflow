@@ -373,7 +373,12 @@ async fn a_folder_is_added_over_the_wire_and_the_second_ask_says_it_is_already_t
     assert!(told.contains("already in the list"), "{told}");
 
     // And forgetting it takes the row away for everyone watching.
-    client.send(Request::Forget { project: added }).await;
+    client
+        .send(Request::Forget {
+            project: added,
+            put_away: false,
+        })
+        .await;
     timeout(PATIENCE, async {
         loop {
             if let Event::Removed(id) = client.next().await {

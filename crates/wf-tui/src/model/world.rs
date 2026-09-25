@@ -45,6 +45,16 @@ impl World {
         }
     }
 
+    /// How many checkouts under this project this app cut, and so may put
+    /// away. What the forget confirmation needs to know before it can offer
+    /// anything: a project with none keeps the dialog it has always had.
+    pub fn ours_under(&self, project: EntityId) -> usize {
+        self.entities
+            .values()
+            .filter(|e| matches!(e, Entity::Worktree(w) if w.project == project && w.ours))
+            .count()
+    }
+
     /// The tree to show. `offline` shows every session as disconnected: the
     /// last word from the daemon is not a status anyone should trust once the
     /// daemon has stopped answering.

@@ -30,7 +30,14 @@ use std::time::Duration;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Cut {
     pub path: PathBuf,
+    /// What to call it: the branch it is on, or a stand-in when it is on none.
     pub branch: String,
+    /// Whether `branch` is really a branch. A checkout git reports with
+    /// nothing but a commit id gets that id as its stand-in, and a stand-in is
+    /// good enough to name a row we have never seen before and not good enough
+    /// to replace a name we already have — every rebase and every history
+    /// rewrite passes through one on its way somewhere else.
+    pub named: bool,
 }
 
 /// How many times removal is retried, and how long between. Windows releases a
@@ -132,6 +139,7 @@ pub fn create(repo: &Path, branch: &str) -> io::Result<Cut> {
     Ok(Cut {
         path,
         branch: branch.to_string(),
+        named: true,
     })
 }
 
@@ -184,22 +192,29 @@ struct Record {
 
 impl Record {
     /// Finish this entry and start the next. A checkout with no name of its own
-    /// is called after its HEAD, which is what git itself shows for one.
+    /// is called after its HEAD, which is what git itself shows for one — and
+    /// it is marked as unnamed, so nothing mistakes a commit id for a name
+    /// worth keeping.
     fn take(&mut self, found: &mut Vec<Cut>) {
         let bare = std::mem::take(&mut self.bare);
-        let branch = self.branch.take();
+        let branch = self.branch.take().filter(|b| !b.trim().is_empty());
         let head = self.head.take();
         let Some(path) = self.path.take() else { return };
         if bare {
             return;
         }
+        let named = branch.is_some();
         let name = branch.or(head).unwrap_or_else(|| {
             path.file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into()
         });
-        found.push(Cut { path, branch: name });
+        found.push(Cut {
+            path,
+            branch: name,
+            named,
+        });
     }
 }
 
@@ -364,6 +379,51 @@ mod tests {
         let found = list(here).expect("git can list its worktrees");
         assert!(!found.is_empty());
         assert!(found.iter().all(|c| c.path.exists()), "{found:?}");
+    }
+
+    #[test]
+    fn a_checkout_on_a_branch_is_named_after_it() {
+        let mut found = Vec::new();
+        Record {
+            path: Some(PathBuf::from("/code/wt")),
+            branch: Some("feat/x".into()),
+            head: Some("deadbeef".into()),
+            bare: false,
+        }
+        .take(&mut found);
+        assert_eq!(found[0].branch, "feat/x");
+        assert!(found[0].named, "a branch is a name worth keeping");
+    }
+
+    #[test]
+    fn a_checkout_on_no_branch_is_named_but_not_really() {
+        // What a rebase, a bisect and `git checkout <sha>` all leave behind.
+        // The id is good enough to label a row nobody has seen before, and it
+        // must never be written over a name a row already has.
+        let mut found = Vec::new();
+        Record {
+            path: Some(PathBuf::from("/code/wt")),
+            branch: None,
+            head: Some("deadbeef".into()),
+            bare: false,
+        }
+        .take(&mut found);
+        assert_eq!(found[0].branch, "deadbeef");
+        assert!(!found[0].named, "a commit id is not a name");
+    }
+
+    #[test]
+    fn an_empty_branch_line_is_no_name_at_all() {
+        let mut found = Vec::new();
+        Record {
+            path: Some(PathBuf::from("/code/wt")),
+            branch: Some("  ".into()),
+            head: Some("deadbeef".into()),
+            bare: false,
+        }
+        .take(&mut found);
+        assert_eq!(found[0].branch, "deadbeef");
+        assert!(!found[0].named);
     }
 
     #[test]

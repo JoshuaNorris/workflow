@@ -5,9 +5,12 @@
 //! one takes the row away and touches nothing on disk — the opposite of putting
 //! a worktree away, and the confirmation in the app says so, because a person
 //! about to remove a project from a list should never have to wonder which of
-//! the two they are doing. **Reconciling** is git having the last word on which
-//! checkouts exist, which is the only way a worktree made or removed outside
-//! this app is ever noticed.
+//! the two they are doing. It will put the checkouts this app cut away first if
+//! it is asked to, which is the one way anything here reaches the disk, and it
+//! is asked in that same confirmation and never assumed. **Reconciling** is git
+//! having the last word on which checkouts exist, which is the only way a
+//! worktree made or removed outside this app is ever noticed — including a
+//! branch renamed under one, which is how a row's name stays true.
 //!
 //! Paths are compared, not trusted. Git answers in forward slashes even on
 //! Windows, we build paths with backslashes, and Windows does not care about
@@ -16,6 +19,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use wf_agent::worktree::{self, Cut};
 use wf_core::proto::{Entity, EntityId, Project, Worktree as WorktreeRow};
@@ -82,9 +86,38 @@ impl Daemon {
     /// running in it.
     ///
     /// **Nothing on disk is touched** — not the repository, not a worktree we
-    /// cut, not a branch. Reclaiming a worktree is the verb that removes
-    /// something, and it is a different one.
-    pub fn forget_project(&self, project: EntityId) -> io::Result<()> {
+    /// cut, not a branch — unless `put_away` is set, which is the person
+    /// having ticked a box in the confirmation. Reclaiming a worktree is still
+    /// the verb that removes something; this only ever borrows it, and only
+    /// because it was asked to.
+    ///
+    /// **Why the asking has to happen here.** The row is the one place "we cut
+    /// this one" is written down, and it cannot outlive the project that holds
+    /// it: a record matched back up by path would eventually meet a path
+    /// something else had claimed, and offer to delete a checkout we never
+    /// cut. So the ownership is spent at the moment of forgetting or not at
+    /// all, and the person decides which.
+    ///
+    /// A checkout that will not go does not take the project down with it: the
+    /// row goes either way — this is a confirmed forget — and what failed comes
+    /// back as words, because the person asked for it and is entitled to know
+    /// it did not all work.
+    pub fn forget_project(self: &Arc<Self>, project: EntityId, put_away: bool) -> io::Result<()> {
+        // Before the settling lock and before any row goes: `reclaim` takes
+        // that same lock itself, and it needs the project's row to find the
+        // repository to run git in.
+        let mut trouble = Vec::new();
+        if put_away {
+            for checkout in self.worktrees_of(project).into_iter().filter(|w| w.ours) {
+                if let Err(e) = self.reclaim(checkout.id) {
+                    trouble.push(format!("{}: {e}", checkout.name));
+                }
+            }
+        }
+        let name = self
+            .project_row(project)
+            .map_or_else(|| "it".to_string(), |p| p.name);
+
         // Held for the same reason the reconcile holds it: a sweep already
         // inside `git worktree list` for this project would otherwise finish
         // and put its rows back, under a project that no longer exists.
@@ -113,7 +146,13 @@ impl Daemon {
             self.remove_entity(worktree);
         }
         self.remove_entity(project);
-        Ok(())
+        if trouble.is_empty() {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "{name} is off the list. What could not be put away is still on disk — {}",
+            trouble.join("; ")
+        )))
     }
 
     /// Every checkout row under a project.
@@ -172,6 +211,19 @@ impl Daemon {
             }
         }
 
+        // **A name is read every time, not frozen at discovery.** A branch
+        // renamed in another window leaves the row saying what the checkout
+        // used to be called, for ever — git's answer here is the cheapest
+        // truth there is about it, and we already have it in hand. Rows we
+        // already have are all this pass touches; adopting new ones is below,
+        // and is the repository's business alone.
+        let known = self.worktrees_of(project);
+        for cut in &live {
+            if let Some(row) = known.iter().find(|w| same_path(&w.path, &cut.path)) {
+                self.rename_worktree(row.id, &cut.branch, cut.named);
+            }
+        }
+
         // **Only the repository itself takes in strangers.** Git lists the main
         // checkout first, so that is how we know. A project registered *on* a
         // linked worktree would otherwise grow a row for the main checkout and
@@ -186,7 +238,6 @@ impl Daemon {
         {
             return;
         }
-        let known = self.worktrees_of(project);
         for cut in live {
             if known.iter().any(|w| same_path(&w.path, &cut.path)) {
                 continue;

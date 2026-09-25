@@ -7,6 +7,13 @@
 //! **forgetting** a project takes a row away and leaves every byte on disk, and
 //! **putting away** a worktree deletes a checkout. Whichever one a person is
 //! about to do, the panel in front of them says which.
+//!
+//! Forgetting has one exception, and it is why there are two forget dialogs
+//! here rather than one: a project this app cut checkouts under can be asked to
+//! put them away on its way off the list, because that row is the only place
+//! the app's claim on them lives and it is about to go. The exception is
+//! opt-in, it is never the default, and the dialog that offers it drops the
+//! promise the other one makes.
 
 use wf_core::proto::{EntityId, Request};
 
@@ -42,27 +49,86 @@ pub fn forget(m: &mut Model) {
     else {
         return say(m, "forget", "That project is no longer there.");
     };
-    // Says the part people are actually afraid of, first and plainly. The
-    // neighbouring action in this same list removes a checkout from disk, so
-    // "nothing is deleted" is the sentence that tells them apart.
-    //
-    // And then the part that is not free, which the first draft of this panel
-    // hid behind "add it again whenever you like": forgetting takes the rows
-    // with it, and a row is where *we cut this one* is written down. Re-adding
-    // the project finds the same checkouts and cannot tell whose they are, so
-    // it marks them all as not ours — and the app can no longer put them away.
-    let question = format!(
-        "Forget {name}? It goes off the list, and anything running in it ends. \
-         Nothing on disk is touched — not the repository, not a checkout, not a branch. \
-         Add it again whenever you like: the checkouts come back as rows, but no longer \
-         as ones this app may remove."
-    );
-    let confirm = Confirm::ask(
-        "forget",
-        question,
-        Effect::Send(Request::Forget { project }),
-    );
+    let confirm = match m.world.ours_under(project) {
+        0 => keep_the_disk(project, &name),
+        ours => spend_the_claim(project, &name, ours),
+    };
     m.overlays.push(Box::new(confirm));
+}
+
+/// The dialog for a project with no checkouts of ours under it, which is most
+/// of them.
+///
+/// Says the part people are actually afraid of, first and plainly. The
+/// neighbouring action in this same list removes a checkout from disk, so
+/// "nothing is deleted" is the sentence that tells them apart — and it is
+/// still literally true here, because there is nothing this app could remove
+/// even if it were asked to.
+fn keep_the_disk(project: EntityId, name: &str) -> Confirm {
+    Confirm::ask(
+        "forget",
+        format!(
+            "Forget {name}? It goes off the list, and anything running in it ends. \
+             Nothing on disk is touched — not the repository, not a checkout, not a branch. \
+             Add it again whenever you like: the checkouts come back as rows, but no longer \
+             as ones this app may remove."
+        ),
+        Effect::Send(Request::Forget {
+            project,
+            put_away: false,
+        }),
+    )
+}
+
+/// The dialog for a project this app cut checkouts under.
+///
+/// The claim on those checkouts lives on the project's rows and dies with
+/// them: nothing may remember a cut checkout past the project that held it,
+/// because a memory like that can only be matched back up by path, and paths
+/// get reused — which is how the app would come to believe it cut something it
+/// never cut, and offer to delete it. So forgetting is the last moment the
+/// claim can be spent, and the box is the person spending it.
+///
+/// The wording has to change with it. The other dialog promises nothing on
+/// disk is touched, and that promise would be a lie the moment somebody ticked
+/// the box, so this one says what the box does and what leaving it alone does,
+/// and both halves are true.
+fn spend_the_claim(project: EntityId, name: &str, ours: usize) -> Confirm {
+    let (count, were, them, after) = if ours == 1 {
+        (
+            "1 checkout".to_string(),
+            "was",
+            "it",
+            "it comes back as a row",
+        )
+    } else {
+        (
+            format!("{ours} checkouts"),
+            "were",
+            "them",
+            "they come back as rows",
+        )
+    };
+    Confirm::ask(
+        "forget",
+        format!(
+            "Forget {name}? It goes off the list, and anything running in it ends. \
+             {count} here {were} cut by this app, and this is the last moment it can put \
+             {them} away — afterwards {after} it may not remove. \
+             Leave the box alone and nothing on disk is touched."
+        ),
+        Effect::Send(Request::Forget {
+            project,
+            put_away: false,
+        }),
+    )
+    .offering(
+        format!("remove {them} from disk first"),
+        Effect::Send(Request::Forget {
+            project,
+            put_away: true,
+        }),
+    )
 }
 
 /// Stop the background process, and go with it.

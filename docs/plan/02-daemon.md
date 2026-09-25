@@ -691,13 +691,53 @@ sessions are torn down, while the delta is still in memory — is one line and o
 quieter moment than the one that failed. It is not the dirty flag, and it does nothing for a daemon
 that is killed rather than asked.
 
-**And forgetting a project loses the ownership it was built to keep.** The row is where "we cut
-this one" is written down, so taking it away takes that with it: adding the project again finds the
-same checkouts, cannot tell whose they are, and marks them all as not ours. The confirmation panel
-says so now rather than the code pretending otherwise, but the honest fix — remembering checkouts
-we cut past the project that held them — is not built. Related: the daemon registers its own
-working directory on every start, so forgetting the folder the app was launched from brings it back
-the next time a daemon is started from there.
+**~~And forgetting a project loses the ownership it was built to keep~~ — fixed 2026-09-25 (T9),
+by deciding the opposite of what this entry called the honest fix.** Remembering cut checkouts past
+the project that held them is the dangerous answer, and it took until somebody asked for it to be
+built to see why: a record that outlives its project can only be matched back up by **path**, and
+paths get reused. Forget a project, delete the folder, let something else claim that path, add the
+project back — and the app believes it cut a checkout it never cut, and is willing to delete it.
+That is the single failure the whole ownership design exists to prevent, so the fix that looked
+honest would have traded a lost capability for a live hazard.
+
+**So the claim is spent at the moment of forgetting instead, and nothing outlives anything.** A
+project with checkouts this app cut gets a different confirmation: it says how many, says this is
+the last moment they can be put away, and offers a box. Ticked, they are removed first and then the
+project goes. Left alone — and it is never ticked to begin with — forget still means forget and
+nothing on disk is touched. Three decisions inside that are worth keeping:
+
+- **The wording had to change with it.** The old panel promises "nothing on disk is touched", which
+  would become a lie the instant somebody ticked the box, so a project with nothing of ours keeps
+  that panel byte for byte and a project with something of ours gets one that states both
+  outcomes. A dialog that rewrites itself under the cursor was considered and rejected: a question
+  that changes as you answer it is harder to trust than one that says what each answer does.
+- **A checkout that will not go does not take the project down with it.** The reclaims run first,
+  the failures are collected, the project row goes regardless — a confirmed forget is a confirmed
+  forget — and the person is told which ones are still there. The message also says what that
+  leaves, because the end state is the original T9 bug scoped to the stuck checkout: add the
+  project again and it comes back as a row this app may not remove. Somebody would otherwise find
+  that out by trying.
+- **Reported trouble is trouble that is real.** Two ways the old shape could have said the opposite
+  of the truth, both closed in review: a failure list earned during a slow retry could be discarded
+  wholesale if a second client removed the project row first, and a checkout the sweep had already
+  dropped answered "no such worktree" into a sentence that claims it is still on disk. The disk
+  decides who goes in that list now.
+
+**One thing review caught that had nothing to do with T9 and everything to do with trusting a
+panel.** The confirmation could be *ticked* on a terminal too short to *draw* the box — six rows or
+fewer — so the one destructive answer in the app was the only state with no visible indicator.
+Fixed by refusing a tick nobody could see, and the footer that offered the key for it now agrees.
+Underneath was an older bug: the panel was hard-coded to three inner lines whatever it held, so the
+existing forget wording has been losing its last sentence off the bottom since the day it was
+written, and so has every daemon error shown through the same panel. It measures itself now, in
+cells rather than characters.
+
+*Not done:* putting several stuck checkouts away is serial and each one costs about four seconds of
+retry ladder, so a project with eight of them held open by an editor sits for half a minute before
+its row goes. It is on a blocking thread and nothing on screen stalls, but nothing says "still
+working" either. Related and unchanged: the daemon registers its own working directory on every
+start, so forgetting the folder the app was launched from brings it back the next time a daemon is
+started from there.
 
 **M2.3 — Subscribe & delta stream** *(small; depends on M2.2)*
 *Built at M3.5, over an in-memory world rather than M2.2's store. See M3.5 in 03-tui.md.*
@@ -736,9 +776,26 @@ Decisions made while building:
 - **The sweep runs on a blocking thread.** The daemon's runtime is a single thread, and a git fetch
   on it would stop every pane on the screen.
 
-*Not done:* a row's name is not updated when a branch is renamed under it, and a project registered
-*on* a linked worktree adopts the main checkout as a row — harmless, since it is genuinely another
-checkout and nothing we did not cut can be removed.
+*~~Not done: a row's name is not updated when a branch is renamed under it~~* — **fixed 2026-09-25
+(T10).** The sweep already runs `git worktree list --porcelain` every two seconds and already has
+the branch in hand, so the name is read on the pass that reads everything else: no new subprocess,
+no new work on the daemon's single thread, and one write only when the name actually changed.
+
+**The decision that needed making was what to show when git reports no name at all,** which is
+every rebase, every history rewrite and any detached head: the porcelain writes `detached` instead
+of `branch`, and this code has always quietly substituted the short commit id as a stand-in. The
+row now goes on showing **the last real name it had** and never the bare code. That is knowingly
+less than the whole truth for the minute a rebase takes — the alternative was a row that turns to
+hex and back every time an agent rewrites its own history, which is worse to look at and no more
+useful. Nothing marks the row as lagging; a second field or a badge to close that gap was
+considered and declined, because it advertises a discrepancy nobody can act on.
+
+The one structural change is that a `Cut` now records **whether it was given a name**, rather than
+leaving the caller to guess from the shape of the string. A branch legitimately called `deadbeef`
+renames the row like any other.
+
+*Not done:* a project registered *on* a linked worktree adopts the main checkout as a row —
+harmless, since it is genuinely another checkout and nothing we did not cut can be removed.
 
 **M2.5 — Session registry & PTY plane.** ✔ **DONE 2026-09-24** *(the bulk at M3.5; the tail here)*
 *Thinly built at M3.5: sessions, `Attach` / `Detach` / `Input` / `Resize`, sending screens rather

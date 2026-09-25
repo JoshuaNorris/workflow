@@ -309,6 +309,36 @@ impl Daemon {
         let _ = self.deltas.send(Event::Upserted(row));
     }
 
+    /// Say what a checkout is called now, because a branch was renamed under
+    /// it (L2 M2.4). Written down, so a rename seen once does not have to be
+    /// seen again after a restart.
+    ///
+    /// **A name we are not sure of never replaces one we have.** Git reports a
+    /// checkout that is on no branch as a bare commit id, which is what every
+    /// rebase and every history rewrite passes through; a row that turned into
+    /// eight hex digits and back again each time an agent tidied its history
+    /// would be worse than a row that lags. So `sure` false is a no-op, and the
+    /// row goes on showing the last real name there was.
+    pub(crate) fn rename_worktree(&self, id: EntityId, name: &str, sure: bool) {
+        if !sure || name.trim().is_empty() {
+            return;
+        }
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Worktree(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return;
+            };
+            if row.name == name {
+                return;
+            }
+            row.name = name.to_string();
+            let row = Entity::Worktree(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+        }
+        self.persist();
+    }
+
     fn exited(&self, id: EntityId, code: Option<i32>) {
         // **Tell the machine first.** Everything else that can move a row —
         // a hook still in the queue, a progress byte still in the pipe, someone

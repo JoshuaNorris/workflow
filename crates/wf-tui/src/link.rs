@@ -341,7 +341,10 @@ mod tests {
     const SESSION: EntityId = EntityId(9);
 
     fn forget() -> Request {
-        Request::Forget { project: PROJECT }
+        Request::Forget {
+            project: PROJECT,
+            put_away: false,
+        }
     }
 
     fn typing() -> Request {

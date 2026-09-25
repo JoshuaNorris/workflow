@@ -154,8 +154,10 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
 #[test]
 fn forgetting_a_project_says_that_nothing_on_disk_is_touched() {
     // The sentence that tells this apart from putting a worktree away, which is
-    // the row next to it in the same list.
-    let mut app = app();
+    // the row next to it in the same list. A project with a checkout of ours
+    // under it is asked a longer question — see below — so this is the one
+    // without.
+    let mut app = app_with_nothing_of_ours();
     choose(&mut app, "forget");
     assert!(app.overlay_shows("workflow"), "{}", app.dump());
     let said = said(&app);
@@ -163,7 +165,10 @@ fn forgetting_a_project_says_that_nothing_on_disk_is_touched() {
 
     app.feed(&[Key::Char('y')]);
     assert!(
-        requests(&app).contains(&Request::Forget { project: PROJECT }),
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: false,
+        }),
         "{:?}",
         requests(&app)
     );
@@ -178,7 +183,10 @@ fn forgetting_works_from_any_row_in_the_project() {
     choose(&mut app, "forget");
     app.feed(&[Key::Char('y')]);
     assert!(
-        requests(&app).contains(&Request::Forget { project: PROJECT }),
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: false,
+        }),
         "{:?}",
         requests(&app)
     );
@@ -271,4 +279,131 @@ fn rebinding_the_add_key_changes_what_help_says() {
     let line = app.overlay_line("add a project");
     assert!(line.contains("w  add a project"), "{line:?}");
     assert!(!line.contains("a  add a project"), "{line:?}");
+}
+
+/// The same world, with the one checkout marked as none of our business — the
+/// shape of a project this app never cut anything under.
+fn app_with_nothing_of_ours() -> App {
+    let mut entities = world();
+    if let Some(Entity::Worktree(w)) = entities.get_mut(1) {
+        w.ours = false;
+    }
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 90, 24);
+    app.send(Msg::Daemon(Event::Snapshot { entities }));
+    app.draw();
+    app
+}
+
+#[test]
+fn a_project_with_nothing_of_ours_under_it_is_offered_nothing() {
+    // The dialog that was always here, unchanged, for the projects that are
+    // most of them — and it still makes the promise it always made, because
+    // with nothing of ours under it there is nothing the app could remove.
+    let mut app = app_with_nothing_of_ours();
+    choose(&mut app, "forget");
+    let said = said(&app);
+    assert!(said.contains("Nothing on disk is touched"), "{said}");
+    assert!(!said.contains("[ ]"), "nothing to tick: {said}");
+
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: false,
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn a_project_with_checkouts_we_cut_is_offered_the_chance_to_put_them_away() {
+    // T9's dialog: it says how many, it offers, and it drops the promise the
+    // other one makes — which would be a lie the moment anybody ticked this.
+    let mut app = app();
+    choose(&mut app, "forget");
+    let said = said(&app);
+    assert!(
+        said.contains("1 checkout here was cut by this app"),
+        "{said}"
+    );
+    assert!(said.contains("[ ] remove it from disk first"), "{said}");
+    assert!(
+        !said.contains("Nothing on disk is touched"),
+        "that promise is not this dialog's to make: {said}"
+    );
+    // And it still says what leaving it alone does, which is the promise it
+    // can make.
+    assert!(said.contains("Leave the box alone"), "{said}");
+}
+
+#[test]
+fn leaving_the_box_alone_forgets_and_touches_nothing() {
+    let mut app = app();
+    choose(&mut app, "forget");
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: false,
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn ticking_the_box_asks_for_the_checkouts_to_be_put_away_first() {
+    let mut app = app();
+    choose(&mut app, "forget");
+    app.feed(&[Key::Char(' ')]);
+    app.draw();
+    assert!(
+        app.overlay_shows("[x] remove it from disk"),
+        "{}",
+        app.dump()
+    );
+
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: true,
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn a_box_ticked_by_mistake_can_be_unticked() {
+    // Space toggles rather than arms: the one destructive answer in this
+    // dialog should be as easy to take back as it was to give.
+    let mut app = app();
+    choose(&mut app, "forget");
+    app.feed(&[Key::Char(' '), Key::Char(' ')]);
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: false,
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn the_tail_of_a_long_confirmation_is_on_the_screen() {
+    // The panel used to be three lines tall whatever it was asked to say, so
+    // the last sentence of the longest dialog in the app — the half about what
+    // cannot be got back — was drawn off the bottom of it.
+    let mut app = app_with_nothing_of_ours();
+    choose(&mut app, "forget");
+    let said = said(&app);
+    assert!(
+        said.contains("no longer as ones this app may remove"),
+        "{said}"
+    );
 }

@@ -141,10 +141,20 @@ pub enum Request {
         path: String,
     },
     /// Take a project out of the list, with its checkouts' rows and whatever is
-    /// running in it. **Nothing on disk is touched** — that is what makes this
-    /// a different verb from `Reclaim`.
+    /// running in it. **Nothing on disk is touched** unless `put_away` says so
+    /// — and it only ever says so because the person ticked a box in the
+    /// confirmation, which is what keeps this a different verb from `Reclaim`.
     Forget {
         project: EntityId,
+        /// Put away the checkouts this app cut, before the rows that record
+        /// that it cut them go.
+        ///
+        /// The row is the only place ownership lives, and it cannot outlive
+        /// the project: a record matched back up by path would one day claim a
+        /// directory somebody else has since put there, and offer to delete
+        /// it. So forgetting is the last moment the ownership can be spent,
+        /// and this is the person spending it.
+        put_away: bool,
     },
     /// Stop the daemon and everything it holds.
     ///

@@ -76,18 +76,34 @@ pub fn sweep(daemon: &Arc<Daemon>, before: Stamps) -> Stamps {
 ///
 /// `.git` is a directory in a normal checkout and a file in a linked worktree;
 /// adding or removing a worktree writes under `.git/worktrees`, which moves the
-/// mtime of both it and its parent. The later of the two is the answer, and
-/// `None` — no `.git` at all — is a perfectly good stamp: it says "still not a
-/// repository", and it stops us asking git about a plain folder every two
-/// seconds.
+/// mtime of both it and its parent.
+///
+/// **And renaming a branch writes to the refs**, which is the other thing the
+/// sweep has to notice (T10). It moves `.git`'s own mtime today, because
+/// deleting the old ref takes a lock file beside it — but that is git's
+/// implementation and not its promise, and the failure if it ever changes is
+/// silent: a row that goes on showing a branch name nobody uses any more. So
+/// the two places a rename certainly lands are stamped as well. `refs/heads`
+/// gains and loses files for a loose rename, including the directory a nested
+/// name lives in, and `packed-refs` is rewritten for a packed one. Two more
+/// `stat`s per project per two seconds, and still no subprocess — asking git
+/// is the whole of what this gate exists to avoid.
+///
+/// The latest of them all is the answer, and `None` — nothing there at all —
+/// is a perfectly good stamp: it says "still not a repository", and it stops us
+/// asking git about a plain folder every two seconds.
 fn written_at(project: &Path) -> Option<SystemTime> {
     let git = project.join(".git");
     let mtime = |path: &Path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
-    match (mtime(&git), mtime(&git.join("worktrees"))) {
-        (a, None) => a,
-        (None, b) => b,
-        (Some(a), Some(b)) => Some(a.max(b)),
-    }
+    [
+        git.clone(),
+        git.join("worktrees"),
+        git.join("refs").join("heads"),
+        git.join("packed-refs"),
+    ]
+    .iter()
+    .filter_map(|path| mtime(path))
+    .max()
 }
 
 #[cfg(test)]
