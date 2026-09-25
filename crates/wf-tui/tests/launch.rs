@@ -377,26 +377,52 @@ fn a_build_directory_names_its_profile_except_for_dev() {
 #[test]
 fn the_daemon_is_taken_from_what_cargo_said_it_built() {
     // Two artifacts with executables and one without, in the order cargo emits
-    // them: a build script first, then the binary that is wanted, then a later
-    // one of the same shape. A reader that takes the last executable of any
-    // name, or that does not undo JSON's escaping of a Windows path, gets
-    // something that is not the daemon — and the whole of T23 is not running a
-    // binary somebody else built.
-    let said = concat!(
-        r#"{"reason":"compiler-artifact","executable":"C:\\w\\target\\debug\\build\\x-1\\build-script-build.exe"}"#,
-        "\n",
-        r#"{"reason":"compiler-artifact","executable":null}"#,
-        "\n",
-        r#"{"reason":"compiler-artifact","executable":"C:\\w\\target\\debug\\wf-daemon.exe"}"#,
-        "\n",
-        r#"{"reason":"build-finished","success":true}"#,
+    // them: a build script first, then the binary that is wanted. A reader
+    // that takes the last executable of any name gets something that is not
+    // the daemon — and the whole of T23 is not running a binary somebody else
+    // built.
+    //
+    // The paths are spelled the way *this* platform spells them, and the
+    // backslashes are doubled the way cargo doubles them, because that is what
+    // arrives here. Writing a Windows path into this fixture on both platforms
+    // proves nothing on unix: `file_name` only finds the last piece of a path
+    // its own OS understands, so `C:\w\wf-daemon.exe` is one long filename
+    // there and matches nothing. Undoing the escaping is the half that holds
+    // everywhere, and it is asserted on its own below.
+    let escaped = |p: &Path| p.display().to_string().replace('\\', r"\\");
+    let dir = Path::new("w").join("target").join("debug");
+    let exe = format!("wf-daemon{}", std::env::consts::EXE_SUFFIX);
+    let script = dir.join("build").join("x-1").join(format!(
+        "build-script-build{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let daemon = dir.join(&exe);
+    let said = format!(
+        "{{\"reason\":\"compiler-artifact\",\"executable\":\"{}\"}}\n\
+         {{\"reason\":\"compiler-artifact\",\"executable\":null}}\n\
+         {{\"reason\":\"compiler-artifact\",\"executable\":\"{}\"}}\n\
+         {{\"reason\":\"build-finished\",\"success\":true}}",
+        escaped(&script),
+        escaped(&daemon),
     );
+    assert_eq!(built_executable(&said, &exe), Some(daemon));
+    assert_eq!(built_executable(&said, "wf-tui"), None);
+    assert_eq!(built_executable("", &exe), None);
+}
+
+#[test]
+fn a_doubled_backslash_comes_back_as_one() {
+    // Pure string work, so it is the same answer on either platform — which is
+    // why the Windows spelling lives here rather than in the test above. Cargo
+    // doubles every backslash on Windows, and a reader that leaves them
+    // doubled, or eats the letter after one, turns `\target\debug` into
+    // something that names no file at all.
     assert_eq!(
-        built_executable(said, "wf-daemon.exe"),
-        Some(PathBuf::from(r"C:\w\target\debug\wf-daemon.exe"))
+        json_string(r#"C:\\w\\target\\debug\\wf-daemon.exe"}"#),
+        Some(String::from(r"C:\w\target\debug\wf-daemon.exe"))
     );
-    assert_eq!(built_executable(said, "wf-tui.exe"), None);
-    assert_eq!(built_executable("", "wf-daemon.exe"), None);
+    assert_eq!(json_string(r#""#), None);
+    assert_eq!(json_string("never closed"), None);
 }
 
 #[test]
