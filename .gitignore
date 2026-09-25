@@ -14,3 +14,7 @@ Thumbs.db
 
 # Spikes are standalone crates with their own workspaces and builds.
 /spikes/*/target/
+
+# Agent worktrees live here and are throwaway. A "git add -A" during a merge
+# will otherwise try to commit them as embedded repositories.
+/.claude/worktrees/
