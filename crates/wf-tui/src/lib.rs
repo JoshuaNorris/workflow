@@ -24,9 +24,11 @@
 //! * [`link`] — the connection to the daemon, kept up on a task of its own.
 //! * [`pacer`] — how often a frame is allowed.
 //! * [`app`] — the loop that joins them, generic over the backend.
+//! * [`crash`] — where a panic on any thread is noticed, so the loop can stop.
 //! * [`sample`] — a hardcoded tree, for the tests.
 
 pub mod app;
+pub mod crash;
 pub mod harness;
 pub mod input;
 pub mod launch;

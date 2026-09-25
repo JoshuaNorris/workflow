@@ -36,6 +36,10 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         Msg::Paste(text) => paste(m, &text, fx),
         Msg::Link(event) => daemon::link(m, event, fx),
         Msg::Daemon(event) => daemon::event(m, event, fx),
+        // Not the model's business. It is a knock on the loop's door from a
+        // panic hook, and the loop reads the state it stands for rather than
+        // anything carried here (T21).
+        Msg::FellOver => {}
     }
 }
 

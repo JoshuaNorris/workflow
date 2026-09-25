@@ -20,6 +20,7 @@ use tokio::time::sleep_until;
 
 use wf_core::proto::Request;
 
+use crate::crash::{self, Footing};
 use crate::link::Outbox;
 use crate::model::Model;
 use crate::msg::{Effect, Msg, Repaint};
@@ -282,6 +283,14 @@ pub fn no_modes<B: Backend>(_: &mut B, _: Repaint) -> Result<(), B::Error> {
 ///
 /// `modes` is what puts the host terminal back into the modes the app runs in;
 /// see [`HostModes`].
+///
+/// **A panic anywhere else in the process ends this loop** (T21). The hook has
+/// already handed the host terminal back to the shell by then, so a frame from
+/// here on would be stamped across somebody's prompt; see [`crate::crash`] for
+/// why noticing and leaving are two separate moments. The one panic that does
+/// not come through there is a panic in the frame itself, which unwinds out of
+/// `draw` below and takes this loop with it — it never reaches the check,
+/// which is why the two paths cannot interfere.
 pub async fn run<B: Backend>(
     app: &mut App,
     terminal: &mut Terminal<B>,
@@ -289,13 +298,21 @@ pub async fn run<B: Backend>(
     modes: HostModes<'_, B>,
 ) -> Result<(), B::Error> {
     loop {
-        if app.dirty && app.pacer.try_take(Instant::now()) {
-            // Inside the token, and immediately before the frame: a repaint
-            // blanks the host, and any wait between the two is a wait looking
-            // at an empty screen.
-            app.repaint(terminal, modes)?;
-            app.draw(terminal)?;
-            continue;
+        match crash::footing() {
+            // Reported. Nothing left to wait for.
+            Footing::Fell => return Ok(()),
+            // Being reported. No frames, but no leaving either: the process
+            // going now would cut the panic message off mid-print.
+            Footing::Falling => {}
+            Footing::Standing if app.dirty && app.pacer.try_take(Instant::now()) => {
+                // Inside the token, and immediately before the frame: a
+                // repaint blanks the host, and any wait between the two is a
+                // wait looking at an empty screen.
+                app.repaint(terminal, modes)?;
+                app.draw(terminal)?;
+                continue;
+            }
+            Footing::Standing => {}
         }
 
         tokio::select! {

@@ -25,6 +25,12 @@ pub enum Msg {
     Link(LinkEvent),
     /// Something the daemon said: the tree, a change to it, a screen frame.
     Daemon(Event),
+    /// A panic somewhere in the app, already reported and already off the
+    /// screen (T21). Carries nothing: what happened is in
+    /// [`crate::crash`], and this is only how the loop is woken up to read
+    /// it — otherwise a panic with nobody at the keyboard would leave the app
+    /// parked and invisible rather than gone.
+    FellOver,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

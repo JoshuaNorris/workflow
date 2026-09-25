@@ -18,6 +18,7 @@ use ratatui::termina::{
 use ratatui::Terminal;
 use tokio::sync::mpsc::{self, Sender};
 
+use wf_tui::crash::{self, Footing};
 use wf_tui::input::chord;
 use wf_tui::model::tree::TreeBuilder;
 use wf_tui::theme::{Caps, Pref, Theme, Variant};
@@ -67,8 +68,17 @@ async fn main() -> io::Result<()> {
     let (mut terminal, events, detected) = enter(mouse, pref)?;
 
     let (tx, mut rx) = mpsc::channel(128);
+    // The same channel is how a panic anywhere wakes the loop up to leave
+    // (T21) — one door for everything that can interrupt the app.
+    crash::wake_with(&tx);
     let keys = tx.clone();
-    std::thread::spawn(move || read_terminal(events, keys));
+    // Named now, because the name is what the panic message prints and what
+    // the app says on the way out: an unnamed thread falling over reads as
+    // `thread '<unnamed>' panicked`, which tells nobody anything. Still
+    // detached — the handle is dropped and the thread ends with the process.
+    let _reading = std::thread::Builder::new()
+        .name("reading the terminal".into())
+        .spawn(move || read_terminal(events, keys))?;
 
     let caps = Caps::detect();
     // Empty until the daemon's snapshot arrives; the pane says what it is
@@ -97,7 +107,31 @@ async fn main() -> io::Result<()> {
     if app.asked_to_stop_the_daemon() {
         let _ = link::shutdown(&address).await;
     }
+    if crash::footing() != Footing::Standing {
+        eprintln!("{}", fell_over(crash::who().and_then(|who| who.name())));
+        std::process::exit(1);
+    }
     result
+}
+
+/// What the app adds to a panic that has already been printed (T21).
+///
+/// Not the panic itself: the hook this sits behind has put that on stderr
+/// already, and a second copy would only make the first harder to find. What is
+/// missing from it is which of the app's threads went, and — the thing nothing
+/// else says — that the app is gone rather than sitting there wedged.
+///
+/// A panic in the link or in the launcher reads as `main`, because the runtime
+/// is a current-thread one and those are tasks rather than threads of their own.
+/// That is the truth about where it happened, and the panic message above says
+/// the same.
+fn fell_over(who: Option<&str>) -> String {
+    let who = who.unwrap_or("a thread with no name");
+    format!(
+        "workflow: '{who}' fell over — the reason is above. \
+         Your terminal has been put back the way it was found and the app has \
+         quit; it is gone, not stuck."
+    )
 }
 
 /// How long the terminal gets to answer the background question.
@@ -188,6 +222,7 @@ fn enter(
 )> {
     let mut output = PlatformTerminal::new()?;
     arm(&mut output, mouse)?;
+    tell_the_app_it_fell();
 
     let detected = match pref {
         Pref::Auto => background(&mut output),
@@ -255,12 +290,41 @@ fn assert_modes(out: &mut impl Write, mouse: bool, how: Repaint) -> io::Result<(
     out.flush()
 }
 
-/// What the panic hook does: put the terminal back before the message prints.
+/// What the panic hook does: stop the app drawing, then put the terminal back
+/// before the message prints.
 ///
 /// A named function rather than a closure inside `enter` so the panic test can
 /// drive the same code the hook runs (T14).
+///
+/// **The order is the whole of T21.** From the first byte below, the screen in
+/// front of the person is their shell again, so a frame decided on after it is
+/// a frame stamped over their prompt. Saying so first costs one atomic store
+/// and closes that window; see [`crash::falling`] for why it may not cost any
+/// more than that.
 fn restore(out: &mut impl Write) {
+    crash::falling();
     let _ = leave(out);
+}
+
+/// Chain a hook *behind* whatever is installed, to tell the app it may go once
+/// the panic has been reported (T21).
+///
+/// The other end of [`restore`], and separate from it on purpose. `restore`
+/// runs first and stops the drawing; this runs after the whole chain below it,
+/// which includes the hook that prints the panic message — so by the time the
+/// loop is sent home there is nothing left to cut off. Folding the two together
+/// would mean choosing between a frame on the shell and a half-printed reason.
+///
+/// Not part of [`arm`], because arming is about a terminal and this is about
+/// the app: `arm` is called against a recorder in the tests, and a test that
+/// quietly installs a process-wide hook and leaves it there is a test that
+/// changes how every test after it panics.
+fn tell_the_app_it_fell() {
+    let printed = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        printed(info);
+        crash::fell();
+    }));
 }
 
 /// Switch off what `enter` switched on, and show the cursor the frames hid.
@@ -337,20 +401,27 @@ mod tests {
     //! installed restores, by running it as the process hook over a real
     //! panic.
     //!
-    //! **The worse case is not here and is not this test's to fix.** A panic
-    //! on a *background* thread — the reader thread, the link task — runs the
-    //! same hook, tidies the terminal up, and then the app carries on drawing
-    //! into a terminal that has been put away. That one has a ticket of its
-    //! own. It slots in beside this: [`panicked`] takes any body, so the test
-    //! is `panicked(|| thread::spawn(|| panic!("…")).join())`, and what it
-    //! needs before it can assert anything useful is somewhere for the app to
-    //! *notice* and stop, which does not exist yet.
+    //! **The worse case is here now** *(T21)*. A panic on a *background*
+    //! thread — the reader thread, the link task — runs the same hook, tidies
+    //! the terminal up, and used to leave the app drawing into a terminal that
+    //! had been put away. [`a_panic_on_another_thread_stops_the_loop`] drives
+    //! the real loop over a backend that counts frames and says which of them
+    //! landed after the fall, so "nothing is drawn afterwards" is a number
+    //! rather than a hope.
+    //!
+    //! The two cases do not touch. A panic in the frame unwinds out of `run`
+    //! and never reaches the check that stops the loop; a panic anywhere else
+    //! is caught by nothing and only the check ends it.
 
     use std::panic::{self, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use ratatui::backend::TestBackend;
+    use ratatui::backend::{Backend, ClearType, TestBackend};
+    use ratatui::buffer::Cell;
+    use ratatui::layout::{Position, Size};
     use ratatui::termina::{PlatformHandle, WindowSize};
+    use wf_tui::{no_modes, sample};
 
     use super::*;
 
@@ -376,21 +447,37 @@ mod tests {
         }
     }
 
-    /// Run `body` with the app's own [`restore`] installed as the process
-    /// panic hook, and hand back what the hook wrote.
+    /// Hold the panic path, which is process-wide twice over: one hook, and one
+    /// [`crash`] state that the whole binary shares. Tests run in parallel, so
+    /// every test that touches either takes this first and starts on its feet.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let held = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|held| held.into_inner());
+        crash::forget();
+        held
+    }
+
+    /// Run `body` with the app's own panic path installed — [`restore`]
+    /// writing into a sink instead of a console, and
+    /// [`tell_the_app_it_fell`] chained behind it — and hand back what the
+    /// hook wrote.
     ///
     /// The hook is process-wide, so one test holds it at a time; a panic
     /// anywhere else while it is held would be swallowed rather than printed.
+    ///
+    /// The whole chain rather than half of it, because what the app does about
+    /// a panic is spread across the two halves and a test of one half only
+    /// would be a test of a thing the app never runs.
     fn panicked(body: impl FnOnce()) -> String {
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _held = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(|held| held.into_inner());
+        let _held = alone();
 
         let sink = Sink::default();
         let hook_sink = sink.clone();
         let previous = panic::take_hook();
         panic::set_hook(Box::new(move |_| restore(&mut hook_sink.clone())));
+        tell_the_app_it_fell();
         body();
         panic::set_hook(previous);
         sink.text()
@@ -430,6 +517,205 @@ mod tests {
         // Otherwise the test above would pass against a hook that never ran,
         // on bytes something else had left in the sink.
         assert_eq!(panicked(|| {}), "");
+    }
+
+    /// Somewhere to write that remembers how the app was doing when the first
+    /// byte reached it.
+    struct Watching(Option<Footing>);
+
+    impl Write for Watching {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.get_or_insert_with(crash::footing);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_app_stops_drawing_before_the_terminal_starts_going_back() {
+        let _held = alone();
+        let mut watching = Watching(None);
+        restore(&mut watching);
+        assert_eq!(
+            watching.0,
+            Some(Footing::Falling),
+            "from the first byte of the leaving sequence the screen in front of \
+             the person is their shell again, so the app has to have been told \
+             to stop drawing before it — not after, and not by somebody else \
+             later"
+        );
+    }
+
+    /// A backend that draws nothing and counts being asked to.
+    ///
+    /// Nothing here needs a screen. The only question T21 asks is *whether* a
+    /// frame was drawn, and above all whether one was drawn after the terminal
+    /// had already been handed back to the shell — which is a count, not a
+    /// picture.
+    struct Watched {
+        frames: Arc<AtomicUsize>,
+        /// Frames asked for once the app had fallen over. Every one of these
+        /// is a frame stamped across somebody's prompt.
+        on_the_shell: Arc<AtomicUsize>,
+    }
+
+    impl Backend for Watched {
+        type Error = std::convert::Infallible;
+
+        fn draw<'a, I>(&mut self, _content: I) -> Result<(), Self::Error>
+        where
+            I: Iterator<Item = (u16, u16, &'a Cell)>,
+        {
+            if crash::footing() != Footing::Standing {
+                self.on_the_shell.fetch_add(1, Ordering::Relaxed);
+            }
+            self.frames.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn show_cursor(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn get_cursor_position(&mut self) -> Result<Position, Self::Error> {
+            Ok(Position::ORIGIN)
+        }
+
+        fn set_cursor_position<P: Into<Position>>(&mut self, _: P) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn clear(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn clear_region(&mut self, _: ClearType) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn size(&self) -> Result<Size, Self::Error> {
+            Ok(Size::new(90, 24))
+        }
+
+        fn window_size(&mut self) -> Result<ratatui::backend::WindowSize, Self::Error> {
+            Ok(ratatui::backend::WindowSize {
+                columns_rows: Size::new(90, 24),
+                pixels: Size::new(0, 0),
+            })
+        }
+
+        fn flush(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    /// How long the loop gets to notice. Generous: it should take microseconds,
+    /// and the only thing the number decides is how long a broken version takes
+    /// to be called broken.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn a_panic_on_another_thread_stops_the_loop() {
+        let frames = Arc::new(AtomicUsize::new(0));
+        let on_the_shell = Arc::new(AtomicUsize::new(0));
+        let stopped = Arc::new(AtomicUsize::new(0));
+
+        // Nothing is asserted inside the body: the hook held while it runs
+        // writes into a sink instead of printing, so a panic in there — which
+        // is what a failed assertion is — would come out as a test that failed
+        // and said nothing about why.
+        let counted = Arc::clone(&frames);
+        let stamped = Arc::clone(&on_the_shell);
+        let ended = Arc::clone(&stopped);
+        let written = panicked(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("a runtime");
+            runtime.block_on(async move {
+                let mut terminal = Terminal::new(Watched {
+                    frames: Arc::clone(&counted),
+                    on_the_shell: stamped,
+                })
+                .expect("a backend that cannot fail");
+                let (tx, mut rx) = mpsc::channel(16);
+                crash::wake_with(&tx);
+                let mut app = App::new(Model::new(sample::tree(), Theme::DARK, Caps::ASCII));
+
+                let drawn = Arc::clone(&counted);
+                std::thread::Builder::new()
+                    .name("the link".into())
+                    .spawn(move || {
+                        // Wait for the app to draw and then go quiet. The
+                        // frame this test is about is one the loop *decides
+                        // on* after the fall; one already half built when the
+                        // panic landed would be nobody's fault and would only
+                        // make this flake.
+                        loop {
+                            let seen = drawn.load(Ordering::Relaxed);
+                            std::thread::sleep(Duration::from_millis(20));
+                            if seen > 0 && drawn.load(Ordering::Relaxed) == seen {
+                                break;
+                            }
+                        }
+                        panic!("the daemon said something impossible");
+                    })
+                    .expect("a thread to fall over");
+
+                // With nowhere for the app to notice this, the loop runs for
+                // ever — so a timeout rather than a bare await, because a test
+                // that hangs says nothing either.
+                let left = tokio::time::timeout(
+                    PATIENCE,
+                    run(&mut app, &mut terminal, &mut rx, &mut no_modes),
+                )
+                .await;
+                ended.store(usize::from(left.is_ok()), Ordering::Relaxed);
+                // Held until here on purpose: a loop that stopped because its
+                // last sender went away would pass without noticing anything.
+                drop(tx);
+            });
+        });
+
+        assert_eq!(
+            stopped.load(Ordering::Relaxed),
+            1,
+            "the loop has to stop when a thread under it falls over, and it had \
+             {:?} to do it in",
+            PATIENCE
+        );
+        assert!(
+            frames.load(Ordering::Relaxed) > 0,
+            "the app drew while it was standing, or the count below proves nothing"
+        );
+        assert_eq!(
+            on_the_shell.load(Ordering::Relaxed),
+            0,
+            "nothing may be drawn once the hook has handed the terminal back: \
+             those frames land on the person's own shell"
+        );
+        // And the hook still did its own job on the way past.
+        assert!(
+            written.contains("\x1b[?1049l"),
+            "the alternate screen is still left: {written:?}"
+        );
+    }
+
+    #[test]
+    fn what_the_app_says_on_the_way_out_names_the_thread() {
+        // The panic message above it says where; this says who and that the
+        // app is gone. A version that dropped the name would leave a person
+        // with "something fell over" and nothing to act on.
+        let said = fell_over(Some("reading the terminal"));
+        assert!(said.contains("reading the terminal"), "{said}");
+        assert!(said.contains("quit"), "and that the app is gone: {said}");
     }
 
     /// A terminal that records what was done to it rather than doing it.
