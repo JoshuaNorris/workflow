@@ -7,7 +7,7 @@
 //! nothing else.
 
 use std::io::{self, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratatui::backend::TerminaBackend;
 use ratatui::termina::escape::csi::{Csi, DecPrivateMode, DecPrivateModeCode, Mode, Sgr};
@@ -76,9 +76,16 @@ async fn main() -> io::Result<()> {
     // the app says on the way out: an unnamed thread falling over reads as
     // `thread '<unnamed>' panicked`, which tells nobody anything. Still
     // detached — the handle is dropped and the thread ends with the process.
+    //
+    // `expect` and not `?`. The hook is armed by now, so a panic here puts the
+    // terminal back; returning an error would leave the process with the
+    // alternate screen, the mouse and bracketed paste all still switched on,
+    // which is the very thing this file exists to prevent. `thread::spawn`,
+    // which this replaced, panicked for the same reason.
     let _reading = std::thread::Builder::new()
         .name("reading the terminal".into())
-        .spawn(move || read_terminal(events, keys))?;
+        .spawn(move || read_terminal(events, keys))
+        .expect("a thread to read the terminal on");
 
     let caps = Caps::detect();
     // Empty until the daemon's snapshot arrives; the pane says what it is
@@ -97,7 +104,16 @@ async fn main() -> io::Result<()> {
     let mut modes = |out: &mut TerminaBackend<PlatformTerminal>, how| assert_modes(out, mouse, how);
     let result = run(&mut app, &mut terminal, &mut rx, &mut modes).await;
 
-    let _ = leave(terminal.backend_mut());
+    // Not if the hook has already done it. termina restores the console's
+    // *original* output mode behind the hook, and on Windows that can be a
+    // mode with no VT processing in it — so a second leaving sequence would be
+    // thirty bytes of literal `←[?1049l` printed into the person's prompt. The
+    // hook is not always the one that did it, either: its own handle on the
+    // console can fail to open, and then nothing has been undone and this is
+    // the only chance (T21).
+    if !crash::already_handed_back() {
+        let _ = leave(terminal.backend_mut());
+    }
     // Dropping the terminal hands the console its original modes back. The
     // sessions are the daemon's and carry on without us — unless this is the
     // one way out that takes them with it, which is said here rather than
@@ -105,14 +121,39 @@ async fn main() -> io::Result<()> {
     // before the process goes.
     drop(terminal);
     if app.asked_to_stop_the_daemon() {
-        let _ = link::shutdown(&address).await;
+        // Bounded, because this is the last thing between a person and their
+        // prompt. A daemon that is answering says goodbye in microseconds; a
+        // daemon that is wedged would otherwise hold the app open with the
+        // terminal already back and nothing on screen to explain it — a wedge
+        // in the one place this app promises there is not one.
+        let _ = tokio::time::timeout(GOODBYE, link::shutdown(&address)).await;
     }
     if crash::footing() != Footing::Standing {
+        // A quit that raced the panic: the loop can leave while `Falling` if a
+        // message asking it to was already queued, and exiting then is the
+        // half-printed reason the two steps exist to make impossible. Wait for
+        // the printing to finish — but not for ever, because stderr may be a
+        // pipe nobody is draining.
+        let deadline = Instant::now() + REPORTING;
+        while crash::footing() == Footing::Falling && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         eprintln!("{}", fell_over(crash::who().and_then(|who| who.name())));
         std::process::exit(1);
     }
     result
 }
+
+/// How long the daemon gets to hear "stop" before the app goes without it.
+const GOODBYE: Duration = Duration::from_secs(2);
+
+/// How long the app waits for a panic to finish being printed before it adds
+/// its own line and goes.
+///
+/// Only ever reached when a quit and a panic land together, and normally over
+/// in microseconds. The number is a ceiling on the pathological case, not a
+/// wait anybody pays.
+const REPORTING: Duration = Duration::from_secs(2);
 
 /// What the app adds to a panic that has already been printed (T21).
 ///
@@ -125,12 +166,20 @@ async fn main() -> io::Result<()> {
 /// is a current-thread one and those are tasks rather than threads of their own.
 /// That is the truth about where it happened, and the panic message above says
 /// the same.
+///
+/// **The one case that never gets this line is a panic in the frame itself.**
+/// That one unwinds out of `main` and past everything here, so all there is to
+/// read is the panic. It is also the only case that needs nothing else said:
+/// the terminal is correct, the process is visibly gone, and nothing was left
+/// half done — drawing cannot change any state (Rule 1), which is what made it
+/// the safe one in T14.
 fn fell_over(who: Option<&str>) -> String {
     let who = who.unwrap_or("a thread with no name");
     format!(
         "workflow: '{who}' fell over — the reason is above. \
          Your terminal has been put back the way it was found and the app has \
-         quit; it is gone, not stuck."
+         quit; it is gone, not stuck. The background process and the sessions \
+         in it are untouched and still running."
     )
 }
 
@@ -412,6 +461,13 @@ mod tests {
     //! The two cases do not touch. A panic in the frame unwinds out of `run`
     //! and never reaches the check that stops the loop; a panic anywhere else
     //! is caught by nothing and only the check ends it.
+    //!
+    //! **The loop tests live here rather than in `tests/`** although Rule 4
+    //! sends app-driving tests there, because what they are about — `restore`,
+    //! `tell_the_app_it_fell`, and the order the two run in — is private to
+    //! this binary and has to stay that way: it is the hook, and the hook is
+    //! the terminal's business (D1). Moving them out would mean making the
+    //! hook public, which would be a worse trade than a large test module.
 
     use std::panic::{self, AssertUnwindSafe};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -450,6 +506,10 @@ mod tests {
     /// Hold the panic path, which is process-wide twice over: one hook, and one
     /// [`crash`] state that the whole binary shares. Tests run in parallel, so
     /// every test that touches either takes this first and starts on its feet.
+    ///
+    /// **Not reentrant, and there is no timeout behind it.** [`panicked`] takes
+    /// it too, so a test that holds this and then calls `panicked` deadlocks
+    /// the whole suite silently. Take it, or call `panicked` — never both.
     fn alone() -> std::sync::MutexGuard<'static, ()> {
         static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
         let held = ONE_AT_A_TIME
@@ -470,6 +530,13 @@ mod tests {
     /// The whole chain rather than half of it, because what the app does about
     /// a panic is spread across the two halves and a test of one half only
     /// would be a test of a thing the app never runs.
+    ///
+    /// The body is caught, because a body that unwinds — which is what a failed
+    /// assertion inside one is — would otherwise leave this chain installed for
+    /// the rest of the binary, so every later panic would drive `crash::fell()`
+    /// and print nothing at all. It is said again afterwards with the real hook
+    /// back, because `resume_unwind` does not run one and a test that fails
+    /// without saying why is barely a test.
     fn panicked(body: impl FnOnce()) -> String {
         let _held = alone();
 
@@ -478,9 +545,20 @@ mod tests {
         let previous = panic::take_hook();
         panic::set_hook(Box::new(move |_| restore(&mut hook_sink.clone())));
         tell_the_app_it_fell();
-        body();
+        let outcome = panic::catch_unwind(AssertUnwindSafe(body));
         panic::set_hook(previous);
+        if let Err(fell) = outcome {
+            panic!("{}", said(&*fell));
+        }
         sink.text()
+    }
+
+    /// What a caught panic was about, in words.
+    fn said(fell: &(dyn std::any::Any + Send)) -> String {
+        fell.downcast_ref::<String>()
+            .cloned()
+            .or_else(|| fell.downcast_ref::<&str>().map(|s| (*s).to_string()))
+            .unwrap_or_else(|| "a panic with nothing to say".to_string())
     }
 
     #[test]
@@ -709,6 +787,54 @@ mod tests {
     }
 
     #[test]
+    fn the_loop_is_not_sent_home_until_the_reason_has_been_printed() {
+        // `tell_the_app_it_fell` chains *behind* whatever is installed, and in
+        // the app what is installed is termina's wrapper with the printing
+        // hook inside it. The stand-in below is that printer: whatever
+        // `crash::footing()` says while it runs is the state a person's
+        // reason is being written in. It has to be `Falling`. `Fell` would
+        // mean the loop had already been sent home and `main` was free to
+        // `exit(1)` with the reason half written — the exact outcome the two
+        // steps exist to make impossible, and the half of the ordering that
+        // `the_app_stops_drawing_before_the_terminal_starts_going_back` does
+        // not cover.
+        //
+        // Not `panicked`: this builds its own chain, and `alone` must not be
+        // taken twice.
+        let _held = alone();
+        let sink = Sink::default();
+        let printed_at = Arc::new(Mutex::new(None));
+
+        let hook_sink = sink.clone();
+        let at = Arc::clone(&printed_at);
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |_| {
+            restore(&mut hook_sink.clone());
+            *at.lock().expect("the note") = Some(crash::footing());
+        }));
+        tell_the_app_it_fell();
+        let fell = panic::catch_unwind(AssertUnwindSafe(|| panic!("something under the app")));
+        panic::set_hook(previous);
+
+        assert!(fell.is_err(), "it did panic");
+        assert_eq!(
+            *printed_at.lock().expect("the note"),
+            Some(Footing::Falling),
+            "the reason is printed while the app is still falling, never after \
+             it has been told it may go"
+        );
+        assert_eq!(
+            crash::footing(),
+            Footing::Fell,
+            "and once the reason is out, it is told"
+        );
+        assert!(
+            sink.text().contains("\x1b[?1049l"),
+            "with the terminal handed back first of all"
+        );
+    }
+
+    #[test]
     fn what_the_app_says_on_the_way_out_names_the_thread() {
         // The panic message above it says where; this says who and that the
         // app is gone. A version that dropped the name would leave a person
@@ -716,6 +842,9 @@ mod tests {
         let said = fell_over(Some("reading the terminal"));
         assert!(said.contains("reading the terminal"), "{said}");
         assert!(said.contains("quit"), "and that the app is gone: {said}");
+        // And that what it was watching is not: "the app has quit" on its own
+        // reads as though the sessions went with it, which they did not.
+        assert!(said.contains("still running"), "{said}");
     }
 
     /// A terminal that records what was done to it rather than doing it.

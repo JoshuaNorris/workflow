@@ -1173,10 +1173,39 @@ Not done, with reasons:
   installed, so a hook that installed and then did nothing passed everything, clippy included. The
   hook is named as a plain function pointer now so its identity can be checked.
 
-  **The worse sibling is not fixed and is its own ticket (T21):** the hook is process-wide, so a
-  panic on a background thread puts the host terminal back while the render loop keeps drawing into
-  it. The test is shaped so that case can be added beside it, but asserting anything useful about
-  it needs somewhere for the app to notice a background panic and stop, which does not exist.
+  **~~The worse sibling is not fixed~~ — fixed 2026-09-25 (T21).** The hook is process-wide, so a
+  panic on a background thread put the host terminal back and then the render loop, still alive and
+  still holding a frame, went on drawing into the shell the person was now looking at. The app
+  looked like it was working while writing over something else.
+
+  **It needed two notifications rather than one, and the reason is in somebody else's code.** The
+  terminal library runs *our* hook first and the panic printer second — so the message reaches the
+  screen *after* the terminal has been handed back, not before. One notification therefore has to
+  lose one of two races: tell the loop early and the app can exit with the reason half printed;
+  tell it late and one more frame still lands on the shell. So the app learns twice. The **instant
+  before the first restoring byte**, from inside the hook, it stops drawing — one atomic write,
+  which is all that is safe on a thread that is already falling over. Once the reason has printed,
+  a hook chained behind the whole chain records which thread it was, wakes the loop, and the app
+  leaves with a line saying it is gone rather than stuck, and that the background process and its
+  sessions are untouched.
+
+  **Three things review caught, and the first is the point of the whole ticket.** The fix wrote the
+  leaving sequence into the shell a **second** time, after the hook had already handed it back —
+  and on a terminal that had not already enabled escape processing, `cmd.exe` being the obvious
+  one, those bytes print visibly into the prompt. That is the same bug wearing different clothes.
+  It could not be closed by reading the state alone, because the hook's restoring body is skipped
+  entirely when the library cannot open the console, and in that case the terminal genuinely does
+  still need leaving; so whether the hook restored is now its own recorded fact. The second was a
+  busy wait that burned a core for the length of a stderr write. The third was ours and the
+  smallest and the most galling: naming the reader thread, which the ticket needed so the message
+  could say *which* thread, turned an infallible spawn into one that could return an error — and
+  that path walked out with the alternate screen and the mouse still on. A change made purely to
+  improve a message reintroduced the failure the ticket exists to prevent.
+
+  *Not pinned by a test, said rather than hidden:* the busy wait. The obvious test passed against
+  the broken version, because the runtime's own budget makes a spinning loop yield anyway, so
+  nothing is starved outright — what is real is the CPU, and asserting that needs a timing
+  threshold, which is the flaky kind of test. The reason sits at the code instead.
 - **No settings file.** `WORKFLOW_THEME`, `WORKFLOW_COLOR` and `WORKFLOW_ASCII` join
   `WORKFLOW_MOUSE` and `WORKFLOW_SHELL`. M3.8 said "a config override"; the overview cut a config
   file from v1, so an environment variable is the override there is.

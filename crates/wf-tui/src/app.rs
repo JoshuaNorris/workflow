@@ -298,7 +298,8 @@ pub async fn run<B: Backend>(
     modes: HostModes<'_, B>,
 ) -> Result<(), B::Error> {
     loop {
-        match crash::footing() {
+        let footing = crash::footing();
+        match footing {
             // Reported. Nothing left to wait for.
             Footing::Fell => return Ok(()),
             // Being reported. No frames, but no leaving either: the process
@@ -315,6 +316,17 @@ pub async fn run<B: Backend>(
             Footing::Standing => {}
         }
 
+        // A frame is only *waiting* on a token while the app is allowed to
+        // draw one. While it is falling over nothing takes a token, so the
+        // deadline below is already past and the timer is ready the moment it
+        // is polled: the select finishes at once, every turn, and the loop
+        // spins at full speed until the panic has finished being printed. It
+        // does not starve the runtime outright — tokio's cooperative budget
+        // hands the thread back every so often, which is also why no test here
+        // can tell the two apart — but it is a core burnt for the length of a
+        // stderr write, on the thread that write is happening on.
+        let waiting_for_a_frame = app.dirty && footing == Footing::Standing;
+
         tokio::select! {
             msg = msgs.recv() => {
                 // The source is gone: the terminal reader died or the app is
@@ -327,7 +339,7 @@ pub async fn run<B: Backend>(
             }
             // Only armed when there is a frame waiting on a token; otherwise an
             // idle app would wake sixty times a second to draw nothing.
-            _ = sleep_until(frame_deadline(app)), if app.dirty => {}
+            _ = sleep_until(frame_deadline(app)), if waiting_for_a_frame => {}
             _ = sleep_until(resize_deadline(app)), if app.resize_due.is_some() => {
                 app.flush_resize();
             }

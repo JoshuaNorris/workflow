@@ -25,12 +25,19 @@
 //!
 //! **Globals, because the hook has nowhere else to write.** It is a plain `fn`
 //! with nothing captured in it, which is exactly what lets T14 compare it by
-//! identity, so a handle passed in is not on offer. It also runs on whichever
-//! thread fell over, possibly while the main thread is halfway through a frame,
-//! which is why [`falling`] is one atomic store and nothing else: a lock or an
-//! allocation there is a way for a crash to become a hang.
+//! identity, so a handle passed in is not on offer.
+//!
+//! **Only [`falling`] is held to the no-lock, no-allocation rule**, and it is
+//! two atomic stores. It runs on whichever thread fell over, possibly while the
+//! main thread is halfway through a frame, before anything has been printed:
+//! blocking there would turn a crash into a hang with nothing on screen to say
+//! why. [`fell`] is a different moment — the panic message is already out — and
+//! it does allocate and can block briefly, in `thread::current`, in the
+//! `OnceLock` behind [`who`], and in the send below. That is affordable because
+//! the hook it is chained behind has just formatted and printed the whole panic
+//! message, which does far more of both.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::OnceLock;
 use std::thread::Thread;
 
@@ -53,6 +60,18 @@ pub enum Footing {
 }
 
 static FOOTING: AtomicU8 = AtomicU8::new(Footing::Standing as u8);
+
+/// Whether the hook put the terminal back for itself.
+///
+/// Separate from [`Footing`] because the two really are different facts, and
+/// the app acts on both. termina's hook opens a fresh handle to the console
+/// first and **skips the whole restoring body if it cannot**, so a panic can
+/// reach [`fell`] with nothing undone at all. Whoever leaves has to know which
+/// happened: writing the leaving sequence a second time, after termina has put
+/// the console's *original* output mode back, prints thirty bytes of literal
+/// escape codes into the person's prompt on any shell that had not already
+/// enabled VT processing.
+static HANDED_BACK: AtomicBool = AtomicBool::new(false);
 
 /// The thread that fell over, so the app can say which one. Set once: a second
 /// panic while the first is being reported says nothing new.
@@ -80,11 +99,21 @@ pub fn footing() -> Footing {
 /// so the last frame the loop can possibly decide on is one taken while the app
 /// still owned the screen.
 ///
+/// It also records that the hook is the one putting the terminal back, which is
+/// the question [`already_handed_back`] answers for whoever leaves.
+///
 /// `fetch_max` rather than a plain store because this and [`fell`] race on two
 /// threads and the app only ever goes one way along [`Footing`] — a late
 /// `Falling` must not undo a `Fell` that has already sent the app home.
 pub fn falling() {
+    HANDED_BACK.store(true, Ordering::Release);
     FOOTING.fetch_max(Footing::Falling as u8, Ordering::AcqRel);
+}
+
+/// Whether the terminal has already been handed back to the shell by the hook,
+/// so nobody does it a second time. See [`HANDED_BACK`].
+pub fn already_handed_back() -> bool {
+    HANDED_BACK.load(Ordering::Acquire)
 }
 
 /// It has fallen over and the reason has been printed: the app may go.
@@ -99,9 +128,19 @@ pub fn fell() {
     let _ = WHO.set(std::thread::current());
     FOOTING.fetch_max(Footing::Fell as u8, Ordering::AcqRel);
     if let Some(app) = DOORBELL.get().and_then(WeakSender::upgrade) {
-        // The state above is the truth; this is only the knock at the door. A
-        // channel with no room and a loop that has already left both mean
-        // there is nobody to tell, and neither is worth doing anything about.
+        // The state above is the truth; this is only the knock at the door,
+        // and a knock that does not land costs latency rather than the app.
+        // There are exactly two ways it can fail and neither strands anybody:
+        //
+        // * **Closed** — the loop has already dropped the receiver, so it has
+        //   already left and is on its way to reading the state for itself.
+        // * **Full** — there are messages queued, which means the loop's
+        //   `recv` is ready and it is either running or has a wake pending.
+        //   It cannot be parked on an empty channel *and* full at once: a
+        //   parked loop is one whose `recv` saw nothing and registered a
+        //   waker, and the send that filled the channel woke it. Every turn
+        //   round the loop re-reads [`footing`] before it does anything else,
+        //   so it leaves on the next one either way.
         let _ = app.try_send(Msg::FellOver);
     }
 }
@@ -114,7 +153,12 @@ pub fn who() -> Option<&'static Thread> {
 /// Knock on this channel when something falls over — the one the loop is
 /// already listening to, so a panic wakes it exactly the way a keypress does.
 ///
-/// Said once, by whoever owns the loop. There is only one loop.
+/// **Said once**, by whoever owns the loop; there is only one loop, and a
+/// second call is ignored rather than replacing the first. A test binary
+/// therefore gets one doorbell between all of its tests: the first channel to
+/// be offered is the one every later panic knocks on, and once that channel is
+/// gone the knock simply does not land — which is a case the loop survives, but
+/// it means a second test cannot expect a doorbell of its own.
 pub fn wake_with(app: &Sender<Msg>) {
     let _ = DOORBELL.set(app.downgrade());
 }
@@ -122,9 +166,15 @@ pub fn wake_with(app: &Sender<Msg>) {
 /// Put the app back on its feet.
 ///
 /// Only the tests need this — a real app gets one panic and then leaves — and
-/// they need it because the state above is process-wide while a test binary
-/// runs many tests in the one process.
+/// they need it because the state here is process-wide while a test binary runs
+/// many tests in the one process.
+///
+/// **It does not clear [`who`] or the doorbell**, both of which are set once
+/// and for the life of the process. Nothing in the app reads either more than
+/// once, and a test that wants to assert on [`who`] has to be the only test in
+/// its binary that makes anything fall over.
 pub fn forget() {
+    HANDED_BACK.store(false, Ordering::Release);
     FOOTING.store(Footing::Standing as u8, Ordering::Release);
 }
 
