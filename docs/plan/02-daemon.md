@@ -559,9 +559,28 @@ Decisions made while building:
   another turn before the process goes.
 
 *Not done:* nothing has watched a detached daemon survive its terminal closing on Linux — the
-process-group call is one line and is the documented way, but this machine is Windows. And a
-request made while the link is down is still dropped rather than queued (M3.5's rule), which now
-includes a "forget this project" confirmed during a reconnect: it goes nowhere and says nothing.
+process-group call is one line and is the documented way, but this machine is Windows.
+
+*~~And a request made while the link is down is still dropped rather than queued~~* — **fixed
+2026-09-24 (T7).** The case this entry named turned out to be the sharp one, and it was not really
+"while the link is down" at all: a "forget this project" confirmed a few milliseconds before a
+reconnect finished was thrown away **as stale although the connection was already back**, because
+the client emptied its pending requests on completing the handshake. The dialog closed, the project
+stayed, and nothing said a word.
+
+Deliberate actions are now held across a reconnect and sent when the link returns, ahead of
+whatever the app asks for on hearing that it is up. Keys, resizes, attaches and scrollback are
+still dropped — M3.5's rule was right about those. Two decisions worth keeping:
+
+- **The classification is on the wire type and the match is exhaustive**, so a message added to the
+  protocol does not compile until somebody has decided which it is. That is the only mechanism that
+  stops the next message being silently discarded the way this one was; a rule written in a plan
+  document plainly did not.
+- **Held for seconds, then the person is told.** Five, which is six or seven attempts at the retry.
+  Long enough for the two things this is for — a daemon being replaced, a socket dropping under a
+  reconnect already on its way — and short enough that nobody has moved on. Past it, the action is
+  reported as *not done* in the same panel everything else that failed uses: an action that quietly
+  lands a minute after it was given up on is its own kind of wrong, and so is one that vanishes.
 
 *~~The log is truncated on each start~~ —* **fixed 2026-09-24 (T6).** It is appended to now. The
 collision was real and the single-instance lock was never going to catch it: two apps both find

@@ -29,6 +29,15 @@ pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
             m.pane_locked = false;
             m.link = Link::Down(reason);
         }
+        // Held for the link to come back, and it did not. Nothing about the
+        // connection has changed — it is still down, and was already said so —
+        // and the tree looks no different; what is new is that something a
+        // person chose is not going to happen, which is the panel's business
+        // and not the tree's.
+        LinkEvent::Failed(message) => {
+            trouble(m, message);
+            return;
+        }
     }
     m.rebuild_tree();
 }
@@ -102,18 +111,21 @@ pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
         // "attaching a session that has just gone" and the `Removed` behind it
         // explained itself. Now a keypress can fail, and a keypress that does
         // nothing and says nothing is the worst answer available.
-        Event::Error { message } => {
-            // One panel, however many go wrong. A burst — every session in a
-            // worktree failing to attach as it is reclaimed — would otherwise
-            // be one Esc each.
-            if m.overlays.last().is_some_and(|top| top.title() == TROUBLE) {
-                m.overlays.pop();
-            }
-            m.overlays.push(Box::new(Confirm::say(TROUBLE, message)));
-        }
+        Event::Error { message } => trouble(m, message),
         // The handshake is the link task's business.
         Event::Welcome { .. } | Event::Incompatible { .. } => {}
     }
+}
+
+/// Say that something did not happen.
+///
+/// One panel, however many go wrong. A burst — every session in a worktree
+/// failing to attach as it is reclaimed — would otherwise be one Esc each.
+fn trouble(m: &mut Model, message: String) {
+    if m.overlays.last().is_some_and(|top| top.title() == TROUBLE) {
+        m.overlays.pop();
+    }
+    m.overlays.push(Box::new(Confirm::say(TROUBLE, message)));
 }
 
 fn drop_pane(m: &mut Model) {

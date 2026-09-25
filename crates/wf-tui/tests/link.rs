@@ -233,6 +233,27 @@ fn coming_back_reattaches_the_same_session() {
 }
 
 #[test]
+fn an_action_held_for_a_daemon_that_never_came_back_is_reported() {
+    // The other half of what the link does with a request made while it is
+    // down: one it kept and could not deliver is news, and it is the same
+    // "that did not work" panel as anything else that did not happen, not a
+    // second surface of its own.
+    let mut app = connected();
+    app.send(Msg::Link(LinkEvent::Down("not running".into())));
+    app.send(Msg::Link(LinkEvent::Failed(
+        "forgetting that project never reached the background process".into(),
+    )));
+    app.draw();
+    assert!(app.shows("that did not work"), "{}", app.dump());
+    assert!(app.shows("forgetting that project"), "{}", app.dump());
+    assert_eq!(
+        app.model.link,
+        Link::Down("not running".into()),
+        "and it says nothing new about the connection itself"
+    );
+}
+
+#[test]
 fn no_attach_is_asked_for_while_there_is_no_daemon() {
     let mut app = connected();
     app.send(Msg::Link(LinkEvent::Down("not running".into())));

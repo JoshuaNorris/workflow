@@ -829,6 +829,15 @@ Decisions made while building:
   wire carries bytes rather than our own key vocabulary.
 - **Requests made while disconnected are dropped, not queued.** Keys typed at nothing go nowhere; the
   snapshot after reconnecting re-attaches the pane at its current size.
+
+  > **Reversed by half at T7 (2026-09-24).** The rule was right about keys and wrong about
+  > everything a person *chose*. Typing, resizing, attaching and scrollback are still dropped — the
+  > snapshot asks for them again anyway. A confirmed "forget this project", a task started, a
+  > checkout put away: those are held across the reconnect and sent when the link returns, because
+  > nothing else told the person it happened. The decision now lives on the wire type rather than
+  > in this paragraph, and the match is exhaustive, so a message added to the protocol does not
+  > compile until it has chosen a side — which is the only reason the next one will not be silently
+  > thrown away at the first blip, the way this one was.
 - **No `opt-level` override for dependencies in dev** — M3.3 left this to revisit here. An attach is
   one screen now, not a 1MB replay, so the reason nebula needed it is gone.
 - **`sample.rs` stays, for the tests.** A test about folding should not need a daemon.

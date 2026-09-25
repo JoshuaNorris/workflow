@@ -157,6 +157,59 @@ pub enum Request {
     Shutdown,
 }
 
+/// What becomes of a request made while there is no daemon to send it to.
+///
+/// The client keeps one connection open for as long as it runs and dials again
+/// the moment it drops, so "disconnected" is normally a second or two rather
+/// than a state anyone sits in. What is at stake is only what happens to
+/// something asked for inside that window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Keep {
+    /// Dropped. A key typed at nothing really is stale by the time there is
+    /// something to type at, and the rest of these the client asks again for
+    /// itself as soon as the link is back.
+    WhileConnected,
+    /// Held across the reconnect and sent when the link is up. A person
+    /// confirmed or chose this and was given no other sign that it happened,
+    /// so it is not the client's to throw away. The words are what they are
+    /// told if it never gets through.
+    UntilSent(&'static str),
+}
+
+impl Request {
+    /// Which of the two this is.
+    ///
+    /// **Exhaustive on purpose.** A message added to the wire does not compile
+    /// until it has chosen a side, which is the only way the next one is not
+    /// silently thrown away at the first blip — which is how this was found.
+    pub fn keep(&self) -> Keep {
+        match self {
+            // The link says its own hello on every connection it makes.
+            Request::Hello { .. } => Keep::WhileConnected,
+            // Asked again the moment the link is up, and the snapshot that
+            // answers it re-attaches the pane and re-sizes it.
+            Request::Subscribe
+            | Request::Attach { .. }
+            | Request::Detach { .. }
+            | Request::Resize { .. } => Keep::WhileConnected,
+            // Keys, and scrollback for a screen about to be redrawn from a
+            // fresh snapshot anyway.
+            Request::Input { .. } | Request::History { .. } => Keep::WhileConnected,
+            Request::Start { .. } => Keep::UntilSent("starting that agent"),
+            Request::Prompt { .. } => Keep::UntilSent("sending that prompt"),
+            Request::StartAgain { .. } => Keep::UntilSent("starting that session again"),
+            Request::Reclaim { .. } => Keep::UntilSent("putting that checkout away"),
+            Request::AddProject { .. } => Keep::UntilSent("adding that project"),
+            Request::Forget { .. } => Keep::UntilSent("forgetting that project"),
+            // Never sent through the link at all: the binary writes this one
+            // itself, on its way out, because it has to be on the socket
+            // before the process goes. One held and delivered later would stop
+            // a daemon the person had since gone back to using.
+            Request::Shutdown => Keep::WhileConnected,
+        }
+    }
+}
+
 /// Daemon to client.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Event {
