@@ -324,14 +324,12 @@ fn a_row_says_what_its_session_was_launched_with() {
     let app = app();
     assert!(
         app.line_containing("fix the tree").contains("edits"),
-        "the agent's row should say what it may do:
-{}",
+        "the agent's row should say what it may do:\n{}",
         app.dump()
     );
     assert!(
         !app.line_containing("read the plan").contains("edits"),
-        "and a session nobody told should say nothing:
-{}",
+        "and a session nobody told should say nothing:\n{}",
         app.dump()
     );
 }
@@ -341,23 +339,65 @@ fn a_row_says_what_its_session_was_launched_with() {
 /// The row already carries a rank, a name and a state; the tag is the least of
 /// the four, and a name cut short to make space for it is the wrong trade. At
 /// this width the name still fits whole and the badge is gone.
+///
+/// The row is found by a fragment that survives either way, so a regression
+/// here reads as the name being cut — which is what it is — rather than as the
+/// test harness failing to find a row at all.
 #[test]
 fn a_narrow_row_keeps_the_name_and_drops_the_badge() {
     let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
     let mut app = App::with_model(model, 56, 24);
     app.send(Msg::Daemon(Event::Snapshot { entities: world() }));
     app.draw();
-    let row = app.line_containing("fix the tree");
+    let row = app.line_containing("fix the");
     assert!(
-        !row.contains("edits"),
-        "the badge should give way first:
-{}",
+        row.contains("fix the tree"),
+        "the name should survive whole; the badge is what gives way:\n{}",
         app.dump()
     );
     assert!(
-        row.contains("fix the tree"),
-        "and the name should survive whole:
-{}",
+        !row.contains("edits"),
+        "and the badge should be gone:\n{}",
+        app.dump()
+    );
+}
+
+/// **A mode nobody has a short word for is cut, not dropped.**
+///
+/// The `other` arm of the harness's table shows an unfamiliar mode as the CLI
+/// spells it, and those are long. Uncapped, such a badge costs so much room
+/// that it loses the fight for space at every width the app is ever drawn at —
+/// so the one row worth a second look would be the only row saying nothing.
+#[test]
+fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 90, 24);
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: vec![
+            Entity::Project(Project {
+                id: PROJECT,
+                name: "workflow".into(),
+                path: "C:/code/workflow".into(),
+            }),
+            Entity::Session(Session {
+                id: IN_THE_PROJECT,
+                parent: PROJECT,
+                name: "fix the tree".into(),
+                status: "running".into(),
+                permission_mode: Some("someUnheardOfMode".into()),
+            }),
+        ],
+    }));
+    app.draw();
+    let row = app.line_containing("fix the tree");
+    assert!(
+        row.contains("someUn"),
+        "an unfamiliar mode should still say something:\n{}",
+        app.dump()
+    );
+    assert!(
+        !row.contains("someUnheardOfMode"),
+        "cut to fit, rather than taking the whole row:\n{}",
         app.dump()
     );
 }

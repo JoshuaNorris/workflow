@@ -400,9 +400,21 @@ a worktree away says that uncommitted work goes with it, which it always did.
   it, and it passed on 2026-09-23: real Claude Code launched under our PTY, reported on the URL in
   the file we wrote it, and the row went yellow and then green in under six seconds, with nothing
   in the test knowing a hook from a screen.
-- **No badge shows how freely a session may act.** Every payload carries `permission_mode` and the
-  row has room for a tag, but with every agent launched the same way it would distinguish nothing.
-  The moment a launch can choose, it is worth adding.
+- ~~**No badge shows how freely a session may act.**~~ **Built 2026-09-25 (T13), on the
+  understanding that it distinguishes nothing today.** Every row says `edits`, and will until a
+  launch can choose. That was the argument for leaving it deferred and it still holds; it was
+  built because Josh asked for it, and this entry is where the argument is kept rather than lost.
+  Two things came out of it that are worth having regardless:
+  - **The ticket's premise was wrong.** It said every payload already carries `permission_mode`.
+    Nothing did — the wire, the tree node, the row and the view all had to grow a field. That is
+    the largest surface area in the batch for the least present information, which is the honest
+    accounting of it.
+  - **The badge reports rather than echoes.** It is read back **out of the argv the harness
+    produced**, not off the plan we made, so a harness with no such flag says nothing instead of
+    saying what we meant. It also makes the divergence above visible to the eye rather than only
+    to a test, which is the one use the badge genuinely has today. The row's fight for room — the
+    badge is cut to eight columns and dropped before the name is — is the part that will still be
+    worth having when there is a second mode to show.
 - ~~**Nobody has watched Claude Code actually emit `OSC 9;4`.**~~ **Watched 2026-09-24 (T11), and
   it does not.** A recorded session of Claude Code v2.1.281 under our own PTY — two whole turns,
   8,211 bytes, kept as `crates/wf-screen/tests/fixtures/claude-code.120x30.log` — contains no
@@ -847,6 +859,18 @@ and is what is left of T3.
 
 The cost is real and is the point: an agent that would have run straight through now stops and
 waits, and its row says so.
+
+**The reversal only reached one of the two doors, and nobody noticed for a day.** Starting a task
+asked for `acceptEdits`; **picking one back up went on asking for `bypassPermissions`** until
+2026-09-25, because the two launch paths each spelled a mode of their own and only one of them was
+edited. So resuming a session walked into exactly the disclaimer the reversal had just taken off
+the start path — a full-screen warning nothing in this app can answer — and the task sat there. It
+was found by hand, not by a test, and it is a good argument for the shape of the fix: **neither
+path spells a mode any more.** The freedoms come with the plan, so forgetting is safe and asking
+for something else is an act of commission. On top of that a test says the one thing a default
+cannot: that the mode is `acceptEdits` and never bypass, with the reason written as a wall rather
+than a preference, because otherwise the bug returns in a one-word edit with a green suite —
+which review demonstrated it did.
 If sessions launch with `--permission-mode bypassPermissions`, `Waiting` almost never happens and
 the red dot loses most of its value — the product becomes "yellow vs green". If you want the red
 dot to be the point, sessions must run with prompts on, which means M4.5's late-notification grace

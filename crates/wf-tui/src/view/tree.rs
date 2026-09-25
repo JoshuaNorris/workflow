@@ -108,6 +108,16 @@ fn overflow(m: &Model, first: usize, visible: usize, total: usize) -> Option<Str
 /// shorter than this never costs a badge anything — there is nothing to lose.
 const ENOUGH_NAME: usize = 12;
 
+/// The most room one badge may take.
+///
+/// A harness hands us whatever word it likes, and the one worth reading is the
+/// *unusual* one — a mode nobody has a short name for arrives as the CLI
+/// spells it, seventeen columns of `bypassPermissions`. Uncapped, it costs so
+/// much room that it is dropped at every width the app is ever drawn at, so
+/// the strangest thing on the row is the only thing never shown. Cut it
+/// instead: four characters of something odd beats nothing at all.
+const ENOUGH_BADGE: usize = 8;
+
 fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     let theme = &m.theme;
     // indent + twisty + dot + space
@@ -119,13 +129,18 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     // it the badge is the first thing to go, from the end backwards, because
     // the row already carries a rank, a name and a state and the tag is the
     // least of the four.
+    //
+    // The test is against the room the row has, not against what is left after
+    // the tags: a row with no name at all leaves nothing to compare, and the
+    // badge would be hard-clipped at the pane edge with nothing saying so.
+    let on_the_row = (width as usize).saturating_sub(gutter);
     let floor = ENOUGH_NAME.min(row.label.width());
     let mut tags = room_for(&badges);
-    while !badges.is_empty() && (width as usize).saturating_sub(gutter + tags) < floor {
+    while !badges.is_empty() && on_the_row < floor + tags {
         badges.pop();
         tags = room_for(&badges);
     }
-    let room = (width as usize).saturating_sub(gutter + tags);
+    let room = on_the_row.saturating_sub(tags);
     let label = truncate(&row.label, room, m);
     let mut spans = vec![
         Span::raw("  ".repeat(row.depth as usize)),
@@ -161,7 +176,7 @@ fn badges(row: &Row, m: &Model) -> Vec<Span<'static>> {
     m.harness
         .badges(&session)
         .into_iter()
-        .map(|b| Span::styled(b.text, m.theme.style(b.role)))
+        .map(|b| Span::styled(truncate(&b.text, ENOUGH_BADGE, m), m.theme.style(b.role)))
         .collect()
 }
 

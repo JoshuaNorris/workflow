@@ -197,10 +197,26 @@ impl Harness {
     /// should say what the CLI was told and not what we meant to tell it: a
     /// harness with no permission-mode flag drops the plan's mode on the
     /// floor, and there the honest answer is `None` — nothing to show.
+    ///
+    /// **Backwards, and only over the flags [`Harness::launch`] wrote.** An
+    /// argv is not a map: a session named after a prompt of `--permission-mode`
+    /// puts that text in it as a *value*, and a forward search would read the
+    /// real flag that follows as the mode. The separator ends the span,
+    /// because everything past it is the person's own words. Backwards also
+    /// resolves a repeated flag to the last, which is how a CLI reads one.
+    ///
+    /// One corner is left and is not worth more code: a launch that asks for
+    /// no mode at all, under a name that is exactly the flag's spelling,
+    /// reports that name's neighbour. Nothing in this app asks for no mode.
     pub fn permission_mode_of(&self, launch: &Launch) -> Option<String> {
         let flag = self.permission_mode_flag?;
-        let at = launch.args.iter().position(|arg| arg == flag)?;
-        launch.args.get(at + 1).cloned()
+        let flags = launch
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(launch.args.len());
+        let at = launch.args[..flags].iter().rposition(|arg| arg == flag)?;
+        launch.args.get(at + 1).filter(|_| at + 1 < flags).cloned()
     }
 }
 
@@ -420,10 +436,29 @@ mod tests {
         assert_eq!(at("--permission-mode").as_deref(), Some(LAUNCH_MODE));
     }
 
+    /// **`bypassPermissions` is not a preference, it is a wall.**
+    ///
+    /// Everything else here is written against [`LAUNCH_MODE`], which makes it
+    /// all blind to what `LAUNCH_MODE` *is*: point it at [`BYPASS`] and the
+    /// suite stays green while every launch in the app stops dead on a
+    /// full-screen disclaimer that nothing here can accept (T3, watched by
+    /// hand twice). So one assertion pins the value, and it is this one.
+    ///
+    /// Changing it is not forbidden — [`ACCEPT_EDITS`] was itself a reversal —
+    /// but it has to be done on purpose, with the person who will have to
+    /// answer that dialog in the room.
+    #[test]
+    fn the_app_never_launches_with_the_mode_nothing_can_answer() {
+        assert_eq!(LAUNCH_MODE, ACCEPT_EDITS);
+        assert_ne!(LAUNCH_MODE, BYPASS);
+    }
+
     /// **A plan nobody edited still asks for this app's freedoms.** Which is
     /// what stops a second launch path — resume was one, and asked for
     /// `bypassPermissions` until 2026-09-25 — from quietly asking for
     /// something else.
+    ///
+    /// What it does *not* do is pin the value; that is the test above.
     #[test]
     fn the_freedoms_come_with_the_plan_rather_than_from_the_call_site() {
         assert_eq!(
@@ -435,6 +470,10 @@ mod tests {
 
     /// A launch can still be told to ask for something else on purpose — the
     /// live cancel probe does, and that is what the seam is for.
+    ///
+    /// Half of a pair with the test below: this one fails if reading the mode
+    /// back always answers `None`, and that one fails if it always answers
+    /// something. Neither is coverage on its own.
     #[test]
     fn a_plan_that_says_otherwise_is_obeyed() {
         let mut plan = plan();
@@ -445,12 +484,58 @@ mod tests {
 
     /// What the row shows is read back out of the argv, so a CLI that was
     /// never told has nothing to show rather than what we meant to tell it.
+    ///
+    /// The other half of the pair above.
     #[test]
     fn a_harness_with_no_such_flag_reports_no_freedoms() {
         let mut harness = local();
         harness.permission_mode_flag = None;
         let launch = harness.launch(&plan()).expect("a program that exists");
         assert_eq!(harness.permission_mode_of(&launch), None);
+    }
+
+    /// **A name that is spelled like the flag is still only a name.**
+    ///
+    /// Reachable today: a session is named after its first prompt, so a prompt
+    /// of `--permission-mode` puts that text in the argv twice over — once as
+    /// the name's value, once as the real flag. Read forwards, the first hit
+    /// is the name's, and the row would show `--permission-mode` as the mode.
+    #[test]
+    fn a_name_that_looks_like_the_flag_is_not_read_as_one() {
+        let mut plan = plan();
+        plan.name = "--permission-mode".into();
+        let launch = local().launch(&plan).expect("a program that exists");
+        assert_eq!(
+            local().permission_mode_of(&launch).as_deref(),
+            Some(LAUNCH_MODE)
+        );
+    }
+
+    /// And a repeated flag resolves to the last, which is how every CLI reads
+    /// one and the opposite of a forward search.
+    #[test]
+    fn a_flag_said_twice_means_the_last_one() {
+        let mut plan = plan();
+        // No prompt, so there is no separator and the second flag is still
+        // inside the span `launch` wrote. Past the separator it would not be a
+        // flag at all, which is the test below.
+        plan.prompt = String::new();
+        let mut launch = local().launch(&plan).expect("a program that exists");
+        launch.args.push("--permission-mode".into());
+        launch.args.push("plan".into());
+        assert_eq!(local().permission_mode_of(&launch).as_deref(), Some("plan"));
+    }
+
+    /// The prompt is the person's own words and is never read as an argv.
+    #[test]
+    fn a_prompt_spelled_like_the_flag_is_not_read_as_one() {
+        let mut plan = plan();
+        plan.prompt = "--permission-mode".into();
+        let launch = local().launch(&plan).expect("a program that exists");
+        assert_eq!(
+            local().permission_mode_of(&launch).as_deref(),
+            Some(LAUNCH_MODE)
+        );
     }
 
     #[test]
