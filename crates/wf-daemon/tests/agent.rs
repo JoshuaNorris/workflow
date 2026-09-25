@@ -996,6 +996,16 @@ async fn until_gone(daemon: &Arc<Daemon>, session: EntityId) {
 /// disclaimer that nothing in this app can accept — so a resumed session
 /// stopped dead on a modal nobody could see. The two launch paths are two
 /// functions and will stay two functions; this is what says they still agree.
+///
+/// **It compares the two that exist.** A third launch path would not be
+/// noticed here, and the thing that would catch it is upstream: both of these
+/// get their freedoms from `Plan::default()`, so a new path has to go out of
+/// its way to ask for something else. What this test proves is that neither of
+/// these two has gone out of its way.
+///
+/// What it does not pin is the *value*; that is `wf-agent`'s
+/// `the_app_never_launches_with_the_mode_nothing_can_answer`, and without it
+/// this test is green whatever `LAUNCH_MODE` is set to.
 #[tokio::test]
 async fn picking_a_session_up_again_asks_for_the_same_freedoms() {
     let at = start_in("agent-freedoms", &std::env::temp_dir(), flagged_shell()).await;

@@ -121,6 +121,13 @@ pub struct Plan {
     pub effort: Option<String>,
     /// The freedoms to ask for. Defaulted to [`LAUNCH_MODE`]; `None` launches
     /// without the flag at all, which leaves the CLI on its own default.
+    ///
+    /// **`Some("")` is the same as `None`** — [`Harness::launch`] drops an
+    /// empty value, like every other flag here. Worth knowing because it is
+    /// the one way round the single source of truth that leaves no trace: no
+    /// flag in the argv, and so nothing on the row either. Nothing does this
+    /// today, and a launch that wants the CLI's own default should say `None`
+    /// and mean it.
     pub permission_mode: Option<String>,
     /// Continue the session with `session_id` rather than start it.
     pub resume: bool,
