@@ -67,6 +67,22 @@ impl Session {
         self.gone_within(grace);
         if let Some(hold) = self.hold() {
             hold.settled(grace);
+            // **And say so if something got out** (T16). The tree has been
+            // ended and has had its moment to go; anything the child started
+            // that is still running now was never in the hold, which on
+            // Windows means it was born in the microseconds between the spawn
+            // and the assign. Nothing here acts on it — the process may be
+            // somebody's editor by now — but a leaked process and the
+            // directory it is sitting in should not be the first anyone hears
+            // of it.
+            let escaped = hold.escaped();
+            if !escaped.is_empty() {
+                crate::log(format_args!(
+                    "session {} left {:?} running outside its job; \
+                     what it is holding open will not go away",
+                    self.id.0, escaped
+                ));
+            }
         }
     }
 

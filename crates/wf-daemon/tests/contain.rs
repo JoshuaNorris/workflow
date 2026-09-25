@@ -292,3 +292,133 @@ async fn a_daemon_killed_outright_takes_the_trees_with_it() {
     let _ = std::fs::remove_file(&pidfile);
     let _ = std::fs::remove_dir_all(&data);
 }
+
+/// A child under a pseudoconsole, with its output drained and its questions
+/// answered.
+///
+/// The daemon's own session does both, and a Windows child that gets neither
+/// never reaches the work: it blocks on its startup cursor query, or on a
+/// console nobody is reading. The master comes back so the caller can keep it
+/// alive; dropping it ends the conversation.
+#[cfg(windows)]
+fn under_a_pseudoconsole(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+) -> (
+    Box<dyn portable_pty::Child + Send + Sync>,
+    Box<dyn portable_pty::MasterPty + Send>,
+) {
+    use std::io::{Read, Write};
+
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    use wf_screen::Screen;
+
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a pseudoconsole");
+    let mut cmd = CommandBuilder::new(program);
+    cmd.args(args);
+    cmd.cwd(cwd);
+    let child = pair.slave.spawn_command(cmd).expect("spawn");
+    drop(pair.slave);
+
+    let mut reader = pair.master.try_clone_reader().expect("a reader");
+    let mut writer = pair.master.take_writer().expect("a writer");
+    std::thread::spawn(move || {
+        let mut screen = Screen::new(80, 24);
+        let mut buf = vec![0u8; 16 * 1024];
+        while let Ok(read) = reader.read(&mut buf) {
+            if read == 0 {
+                return;
+            }
+            screen.feed(&buf[..read]);
+            let replies = screen.take_replies();
+            if !replies.is_empty() {
+                let _ = writer.write_all(&replies).and_then(|()| writer.flush());
+            }
+        }
+    });
+    (child, pair.master)
+}
+
+/// **What gets through the assign-after-spawn window is noticed** (T16).
+///
+/// The window is microseconds wide and nobody can reproduce it by waiting for
+/// it, so this widens it on purpose: the hold is made, the child is spawned,
+/// the child starts a grandchild, and only *then* is the child assigned to the
+/// job. That is exactly the shape of the race - a grandchild born before the
+/// assign is not in the job, and terminating the job does not touch it.
+///
+/// Two things are under test, and the first is the bad news: the escapee
+/// really does survive, which is what makes T16 a real ticket rather than a
+/// theoretical one. The second is the point of the change: the daemon can ask
+/// what got out, and name it, instead of leaving a process nobody hears about
+/// holding a directory open.
+///
+/// Windows only, because the window is. A unix child is in its process group
+/// from the moment it is forked; there is nothing there to get out of.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_process_born_before_the_assign_is_seen_rather_than_lost() {
+    use wf_daemon::contain::Hold;
+
+    let cwd = std::env::current_dir().expect("a working directory");
+    let pidfile = scratch("escapee");
+    let (program, args) = grandchild_maker(&pidfile);
+    let mut hold = Hold::ready();
+    let (child, _master) = under_a_pseudoconsole(&program, &args, &cwd);
+    // The widened window: everything the real one only has microseconds for.
+    let escapee = grandchild(&pidfile).await;
+    hold.take(child.as_ref());
+
+    hold.force();
+    hold.settled(Duration::from_secs(5));
+    assert!(
+        alive(escapee),
+        "the point of the ticket: what was born before the assign outlives the job"
+    );
+    assert_eq!(
+        hold.escaped(),
+        vec![escapee],
+        "and the daemon can say which process that was"
+    );
+
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &escapee.to_string(), "/F"])
+        .output();
+    let _ = std::fs::remove_file(&pidfile);
+}
+
+/// The same question asked of a session that was held from the start: nothing
+/// got out, so nothing is reported. Without this the check could cry wolf on
+/// every session that ever ended and nobody would know.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_session_held_from_the_start_reports_nothing_escaped() {
+    use wf_daemon::contain::Hold;
+
+    let cwd = std::env::current_dir().expect("a working directory");
+    let pidfile = scratch("contained");
+    let (program, args) = grandchild_maker(&pidfile);
+    let mut hold = Hold::ready();
+    let (child, _master) = under_a_pseudoconsole(&program, &args, &cwd);
+    // The order the daemon uses: the assign first, and the grandchild is born
+    // into the job afterwards.
+    hold.take(child.as_ref());
+    let held = grandchild(&pidfile).await;
+
+    hold.force();
+    hold.settled(Duration::from_secs(5));
+    until_gone(held).await;
+    assert!(
+        hold.escaped().is_empty(),
+        "nothing got out, so there is nothing to report"
+    );
+    let _ = std::fs::remove_file(&pidfile);
+}

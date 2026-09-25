@@ -130,10 +130,16 @@ impl Session {
             cmd.env(name, value);
         }
 
+        // Made **before** the child is, so that nothing but the assign itself
+        // sits between `CreateProcess` returning and the child being held
+        // (T16). On Windows that is a job object and its kill-on-close limit —
+        // two kernel calls that used to happen with a live child already
+        // running and free to fork.
+        let mut hold = Hold::ready();
         let mut child = pair.slave.spawn_command(cmd).map_err(io::Error::other)?;
         // **Immediately**, before the child has had time to start anything of
         // its own: from here on its descendants are ours to end as well.
-        let hold = Hold::around(child.as_ref());
+        hold.take(child.as_ref());
         // The child holds its own handle now. Keeping ours would stop the
         // reader ever seeing the end of the output.
         drop(pair.slave);

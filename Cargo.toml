@@ -50,6 +50,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
     # Who is answering on the pipe, asked of the pipe itself (T5).
     "Win32_System_Pipes",
+    # Who a session left behind (T16): the one process walk in the tree, used
+    # to notice an escapee after the fact and never to decide a kill.
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
 ] }
 libc = "0.2"
