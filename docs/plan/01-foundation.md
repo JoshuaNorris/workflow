@@ -475,6 +475,15 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
     undeletable worktree. The reap is also the last moment the child's id still means the child,
     which is what the whole parent match rests on.
 
+  **What asking Windows costs, learned by making the suite slower.** The membership check first
+  asked for the shim's child every 50ms, each ask a fresh PowerShell and a WMI query — which cannot
+  make the answer come sooner and only queues process starts on the machine that is the reason it
+  is late. Under load it took the whole `contain` target from seconds to a run that reached 91% of
+  its own timeout. Asking every 500ms instead made the target *cheaper*, not dearer: 7–9 seconds
+  down to 2.35 idle and 5.70 under sixteen saturating burners. The query also ran blocking on the
+  test's own runtime, so the timeout around it could not fire while it ran — a hung query would
+  have spent the whole budget and then reported itself as patience rather than as a hang.
+
   **A note for anyone reading those logs, learned by a test that flaked one run in six.** The
   first version of the escape test asserted a *count*, and intermittently saw three where it
   expected two. The third was a `conhost.exe` — a real child of the escaped shim, really running,

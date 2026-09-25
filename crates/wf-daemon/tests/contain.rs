@@ -31,7 +31,22 @@ use wf_daemon::contain::alive;
 use wf_daemon::session::Spawn;
 use wf_daemon::Daemon;
 
-const PATIENCE: Duration = Duration::from_secs(30);
+/// Long enough for the slowest thing any of these waits on, on a runner
+/// rather than on a desk: a daemon coming up on a pipe, a shell reaching a
+/// prompt, WMI answering, and a process tree dying. Measured at 27.2s of a
+/// 30s budget under load, which is not a budget, so it is doubled — the cost
+/// of a bigger one is paid only by a test that was going to fail anyway.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// How long to leave between asking Windows the same question twice.
+///
+/// Every ask starts a `powershell.exe` with a WMI query behind it, which
+/// together cost a good part of a second. Asking again 50ms later — which is
+/// what this did when it was written — cannot make the answer come sooner and
+/// does put a queue of process starts on a machine that is already the reason
+/// the answer is late.
+#[cfg(windows)]
+const BETWEEN_ASKS: Duration = Duration::from_millis(500);
 
 /// Shorten the grace every stop waits out. The escalation is the same; what
 /// changes is that a test which is about containment does not spend most of
@@ -124,10 +139,19 @@ async fn worker_under(shim: u32) -> u32 {
     );
     timeout(PATIENCE, async {
         loop {
-            let asked = std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &query])
-                .output();
-            if let Ok(answer) = asked {
+            // On a blocking thread, because starting a process and waiting on
+            // it is one: made on the runtime, it would stop the `timeout`
+            // around this from being able to fire while it ran, so a query
+            // that hung would take the whole budget and report as patience
+            // rather than as a hang.
+            let asking = query.clone();
+            let asked = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("powershell.exe")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &asking])
+                    .output()
+            })
+            .await;
+            if let Ok(Ok(answer)) = asked {
                 let digits: String = String::from_utf8_lossy(&answer.stdout)
                     .chars()
                     .filter(char::is_ascii_digit)
@@ -136,7 +160,7 @@ async fn worker_under(shim: u32) -> u32 {
                     return pid;
                 }
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(BETWEEN_ASKS).await;
         }
     })
     .await
