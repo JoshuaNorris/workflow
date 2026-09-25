@@ -77,6 +77,30 @@ pub fn soft(grace: Duration) -> Duration {
     grace / 5
 }
 
+/// What a hold found still running after its tree was ended (T16).
+///
+/// Three answers, not two, because "the platform would not say" is not "there
+/// is nothing there": an elevated or protected process refuses to be asked
+/// whether it is in a job, and that is exactly the installer-shaped thing that
+/// gets through the window and then holds a directory open.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Survivors {
+    /// Running, started by the child, and the job never held it.
+    pub escaped: Vec<u32>,
+    /// Running, started by the child, and the platform would not say whether
+    /// the job held it. Reported as loudly as an escapee, and separately, so
+    /// nobody reads a refusal as an all-clear.
+    pub unreadable: Vec<u32>,
+}
+
+impl Survivors {
+    /// Whether the hold has nothing to report — which is the ordinary answer
+    /// and the only one worth staying quiet about.
+    pub fn is_empty(&self) -> bool {
+        self.escaped.is_empty() && self.unreadable.is_empty()
+    }
+}
+
 /// What the child and everything under it are held in.
 pub struct Hold {
     inner: Inner,
@@ -111,16 +135,25 @@ impl Hold {
 
     /// What the child started that the hold never held.
     ///
-    /// Asked once, after a session has been ended and its tree has settled, so
-    /// anything it names is a survivor rather than a straggler: the job has
-    /// been terminated, so a live process that our child started and that is
-    /// not in the job got through the assign-after-spawn window (T16). Empty
-    /// on unix, where containment is inherited and there is no such window.
+    /// Asked once, at the moment the child is reaped, by the thread that
+    /// reaped it — the same moment the sweep happens, and for a related
+    /// reason. The answer leans on the child's process id still meaning the
+    /// child, and that is only certain while its handle is open, which the
+    /// waiter's own `Child` keeps open until it has finished with it. Asked
+    /// from anywhere later, the number could be a stranger's.
+    ///
+    /// It is asked on **every** ending, not only on the ones we caused: a
+    /// session that finished by itself at three in the morning is exactly the
+    /// one whose escapee nobody would otherwise hear about until the worktree
+    /// refused to go away (T16).
+    ///
+    /// Empty on unix, where containment is inherited and there is no such
+    /// window.
     ///
     /// **Not a kill list.** It is asked after the killing is over, and the
     /// answer goes in the log. Acting on it would be the process-tree walk
-    /// this module exists to avoid.
-    pub fn escaped(&self) -> Vec<u32> {
+    /// the kill path must never have.
+    pub fn escaped(&self) -> Survivors {
         self.inner.escaped()
     }
 

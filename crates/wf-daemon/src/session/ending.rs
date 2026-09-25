@@ -67,22 +67,6 @@ impl Session {
         self.gone_within(grace);
         if let Some(hold) = self.hold() {
             hold.settled(grace);
-            // **And say so if something got out** (T16). The tree has been
-            // ended and has had its moment to go; anything the child started
-            // that is still running now was never in the hold, which on
-            // Windows means it was born in the microseconds between the spawn
-            // and the assign. Nothing here acts on it — the process may be
-            // somebody's editor by now — but a leaked process and the
-            // directory it is sitting in should not be the first anyone hears
-            // of it.
-            let escaped = hold.escaped();
-            if !escaped.is_empty() {
-                crate::log(format_args!(
-                    "session {} left {:?} running outside its job; \
-                     what it is holding open will not go away",
-                    self.id.0, escaped
-                ));
-            }
         }
     }
 
@@ -98,11 +82,42 @@ impl Session {
         }
     }
 
-    /// End everything in the hold. The waiter calls this as it reaps, and
-    /// `Drop` calls it for a child that is still running.
+    /// End everything in the hold, and say what got away from it.
+    ///
+    /// The waiter calls this as it reaps, and `Drop` calls it for a child that
+    /// is still running. **Every ending comes through here** — the ones we
+    /// caused and the ones the agent chose — which is why the escapee check
+    /// lives here rather than in [`Session::stop`]. A session that finished by
+    /// itself overnight and left something behind is precisely the case that
+    /// would otherwise be found the next morning, by a worktree that will not
+    /// delete, with nothing in the log about it.
+    ///
+    /// Nothing acts on the answer: what got out may be somebody's editor by
+    /// now. It is a line in the log, which is the difference between a leak
+    /// and a mystery (T16).
     pub(super) fn sweep(&self) {
-        if let Some(hold) = self.hold() {
-            hold.force();
+        let Some(hold) = self.hold() else { return };
+        hold.force();
+        // Asked here, and here only, because the answer rests on this
+        // session's child process id still meaning this session's child —
+        // true while its handle is open, which the waiter's own `Child` keeps
+        // open across this call. No wait for the tree to settle first: what
+        // the job holds is dying and reports as held, and what escaped was
+        // never in the job to be killed.
+        let left = hold.escaped();
+        if !left.escaped.is_empty() {
+            crate::log(format_args!(
+                "session {} left {:?} running outside its job; what they are holding open \
+                 will not go away",
+                self.id.0, left.escaped
+            ));
+        }
+        if !left.unreadable.is_empty() {
+            crate::log(format_args!(
+                "session {} started {:?}, which are still running and will not say whether \
+                 they were contained; treat them as loose",
+                self.id.0, left.unreadable
+            ));
         }
     }
 

@@ -442,11 +442,44 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
 
   *Not done:* only Windows has been watched **by a person**. The unix half is the same test and it
   is green on ubuntu-latest — pushed 2026-09-24, both jobs passing — so it has run, but nobody has
-  sat in front of it. The assign-after-spawn window is real: a child that forks in the microseconds before
-  the assign escapes the job, which is the fork-the-PTY-crate conversation if it is ever seen
-  happening (**T16**). And the unix force leg is only reached because the test's grandchild traps
+  sat in front of it. And the unix force leg is only reached because the test's grandchild traps
   the hangup; a real one that does not would die politely, so what is proven there is the group
   signal rather than the order of the escalation.
+
+  **The assign-after-spawn window is narrower and is no longer silent** *(T16, 2026-09-25)*, **and
+  it is not closed.** Said plainly because it would be easy to read this as a fix: the race-free
+  placement is `PROC_THREAD_ATTRIBUTE_JOB_LIST`, the PTY crate does not expose it, and we are not
+  forking the crate for it. What changed is that creating the job and setting its kill-on-close
+  limit moved *ahead* of the spawn, so one call is left inside the window instead of three — two
+  kernel calls out of it, on the order of microseconds against process startups of hundreds of
+  milliseconds, which is the honest size of the win.
+
+  **The part expected to actually pay is the reporting.** When a session's tree is reaped, one
+  snapshot is walked from the child outwards and anything alive that is ours but not in the job is
+  named in the log. Four decisions in that are worth keeping:
+  - **A parent id alone is not evidence.** Windows never clears a dead parent's recorded id, so a
+    long-lived process whose parent exited keeps pointing at that number — and the moment our
+    child is given it, that stranger looks like our escapee. Measured during review: four of 474
+    live processes on this machine pointed at a parent younger than themselves. Anything older
+    than the child is refused.
+  - **"Could not ask" is its own answer and gets its own line.** A process we may not open — an
+    elevated installer, say — used to read as "fine". That is the single case most worth hearing
+    about, because it is both the likeliest to escape and the likeliest to hold a checkout open.
+  - **The walk is transitive**, because the classic leak is a shim: the child spawns `cmd /c ...`,
+    the shim spawns the worker and exits, and the worker's recorded parent is a dead id. A chain
+    whose middle has already gone cannot be reattributed by anybody, so what the log reports is a
+    lower bound and says so.
+  - **It is asked at the reap, not at the kill.** A session that ends on its own never goes through
+    the stopping path, and after half an hour idle the handles are let go entirely — so asking
+    there would have missed the overnight case, which is the one that produces the morning's
+    undeletable worktree. The reap is also the last moment the child's id still means the child,
+    which is what the whole parent match rests on.
+
+  *Not tested, and it cannot be:* neither the recycled-id refusal nor the unreadable case has a
+  deterministic test — a pid cannot be forced to be reused, and an elevated process cannot be made
+  the child of a test. What is tested is the machinery underneath and the walk itself, against a
+  real escapee under a real shim. Unix has no window of this shape: a child is in its group from
+  the moment it is forked, so the check is empty there and says why.
 
 - **M1.3 — `Screen` trait + `alacritty_terminal` implementation.**
   *Started at M3.5 as crate `wf-screen`: bytes in, a `Grid` out, queries answered. See M3.5 in

@@ -10,7 +10,9 @@ use std::ptr::null;
 use std::time::{Duration, Instant};
 
 use portable_pty::Child;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, FILETIME, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS,
 };
@@ -22,9 +24,10 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+use crate::contain::Survivors;
 use crate::log;
 
 /// What a terminated tree is told to report. Nothing reads it — every path
@@ -40,6 +43,17 @@ pub struct Inner {
     /// question asked after the session has ended: what is still running
     /// that this child started (T16).
     child: u32,
+    /// When the child was created, as the platform counts it.
+    ///
+    /// Windows never clears a dead parent's recorded process id, so a process
+    /// whose own parent exited long ago goes on pointing at that number — and
+    /// the day our child is given it, that stranger starts claiming to be
+    /// ours. On this machine, 4 of 474 live processes name a parent id whose
+    /// current owner is younger than they are. Anything our child started was
+    /// created after our child was, so this is the line that tells the two
+    /// apart. `None` if the platform would not say, in which case the check
+    /// is simply not made.
+    born: Option<u64>,
 }
 
 // SAFETY: a job handle is a kernel handle, not bound to a thread, and
@@ -58,7 +72,11 @@ impl Inner {
                 "no job object for this session ({}); what it starts will outlive it",
                 std::io::Error::last_os_error()
             ));
-            return Inner { job, child: 0 };
+            return Inner {
+                job,
+                child: 0,
+                born: None,
+            };
         }
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -79,7 +97,11 @@ impl Inner {
                 std::io::Error::last_os_error()
             ));
         }
-        Inner { job, child: 0 }
+        Inner {
+            job,
+            child: 0,
+            born: None,
+        }
     }
 
     /// **The whole of the assign-after-spawn window is this function.**
@@ -101,6 +123,10 @@ impl Inner {
                         std::io::Error::last_os_error()
                     ));
                 }
+                // **After** the assign, and only because it is bookkeeping:
+                // the window closes on the line above, and nothing that is
+                // not containment belongs in front of it.
+                self.born = born(handle as HANDLE);
             }
             None => log(format_args!(
                 "no handle for this session's child; what it starts will outlive it"
@@ -109,57 +135,106 @@ impl Inner {
         self.child = child.process_id().unwrap_or(0);
     }
 
-    /// Live processes our child started that are not in our job.
+    /// Live processes our child started, and whether the job held them.
     ///
-    /// The parent id is enough to trust here because the caller still
-    /// holds an open handle to the child, so its process id cannot have
-    /// been handed to anybody else while this is being asked; and each
-    /// candidate is checked against the job itself rather than assumed
-    /// out of it.
-    pub fn escaped(&self) -> Vec<u32> {
+    /// The subtree rather than the first level: the classic leak is a shim —
+    /// our child starts `cmd /c something`, the shim starts the worker and
+    /// leaves — so the process worth finding is usually a grandchild. The
+    /// walk goes through whatever it finds, held or escaped, and only stops
+    /// where the snapshot stops.
+    ///
+    /// **It is a lower bound, and cannot be anything else.** A chain whose
+    /// middle has already exited is broken in the snapshot: the worker's
+    /// recorded parent id names a process that is no longer listed, and
+    /// Windows keeps no other record of who started it. What this finds is
+    /// everything still reachable, which is more than the direct children and
+    /// less than the truth.
+    pub fn escaped(&self) -> Survivors {
+        let mut found = Survivors::default();
         if self.child == 0 || self.job.is_null() {
-            return Vec::new();
+            return found;
         }
-        // SAFETY: a snapshot of the process list, walked with the entry
-        // size the API asks for and closed before returning. Nothing is
-        // read unless the call succeeded.
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                return Vec::new();
-            }
-            let mut entry: PROCESSENTRY32 = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32>() as u32;
-            let mut found = Vec::new();
-            let mut more = Process32First(snapshot, &mut entry);
-            while more != 0 {
-                let pid = entry.th32ProcessID;
-                if entry.th32ParentProcessID == self.child && pid != self.child && self.outside(pid)
-                {
-                    found.push(pid);
+        let processes = snapshot();
+        // Breadth-first from our child, through everything that turns out to
+        // be ours. `seen` is not an optimisation: a recycled process id can
+        // point a subtree back at itself, and a walk without it would not end.
+        let mut ours = vec![self.child];
+        let mut seen = vec![self.child];
+        let mut at = 0;
+        while at < ours.len() {
+            let parent = ours[at];
+            at += 1;
+            for &(pid, ppid) in &processes {
+                if ppid != parent || pid == parent || seen.contains(&pid) {
+                    continue;
                 }
-                more = Process32Next(snapshot, &mut entry);
+                seen.push(pid);
+                match self.look(pid) {
+                    // Ours either way, so the walk carries on through it.
+                    Verdict::Escaped => {
+                        found.escaped.push(pid);
+                        ours.push(pid);
+                    }
+                    Verdict::Unreadable => {
+                        found.unreadable.push(pid);
+                        ours.push(pid);
+                    }
+                    Verdict::Held => ours.push(pid),
+                    Verdict::Stranger => {}
+                }
             }
-            CloseHandle(snapshot);
-            found
         }
+        found
     }
 
-    /// Whether `pid` is running and is not in this job.
-    fn outside(&self, pid: u32) -> bool {
+    /// What one candidate turns out to be.
+    ///
+    /// Three answers where there were two. "The platform would not say" is
+    /// not "it is fine": `PROCESS_QUERY_LIMITED_INFORMATION` is refused
+    /// against an elevated or protected process, which is exactly the
+    /// installer-or-updater shape that gets through the window and then holds
+    /// the directory open. Reported as its own thing rather than swallowed.
+    fn look(&self, pid: u32) -> Verdict {
         // SAFETY: plain Win32 on a pid; the handle is closed before
         // returning and nothing is read unless the call succeeded.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
-                return false;
+                // A refusal and a departure arrive the same way and are not
+                // the same news.
+                let why = std::io::Error::last_os_error().raw_os_error();
+                return match why {
+                    Some(code) if code == ERROR_ACCESS_DENIED as i32 => Verdict::Unreadable,
+                    _ => Verdict::Stranger,
+                };
             }
             let mut code = 0u32;
             let running = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
-            let mut ours = 0i32;
-            let asked = IsProcessInJob(handle, self.job, &mut ours);
+            let theirs = born(handle);
+            let mut in_job = 0i32;
+            let asked = IsProcessInJob(handle, self.job, &mut in_job);
             CloseHandle(handle);
-            running && asked != 0 && ours == 0
+
+            if !running {
+                return Verdict::Stranger;
+            }
+            match (theirs, self.born) {
+                // Older than our child, so its parent id is pointing at
+                // whoever held that number before we did.
+                (Some(theirs), Some(ours)) if theirs < ours => return Verdict::Stranger,
+                // It opened and then would not say when it started, which is
+                // the same kind of silence as the job question.
+                (None, Some(_)) => return Verdict::Unreadable,
+                _ => {}
+            }
+            if asked == 0 {
+                return Verdict::Unreadable;
+            }
+            if in_job != 0 {
+                Verdict::Held
+            } else {
+                Verdict::Escaped
+            }
         }
     }
 
@@ -233,6 +308,75 @@ impl Inner {
     }
 }
 
+/// What one candidate process turns out to be.
+enum Verdict {
+    /// Running, ours, and the job never held it.
+    Escaped,
+    /// Running, ours, and in the job: contained, and on its way out.
+    Held,
+    /// Gone, or never ours — a process older than our child, whose recorded
+    /// parent id is pointing at whoever had that number before.
+    Stranger,
+    /// The platform would not say. Not the same as "fine".
+    Unreadable,
+}
+
+/// When a process was created, as a single number. `None` when the platform
+/// would not say.
+fn born(handle: HANDLE) -> Option<u64> {
+    let mut created = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut ignored = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    // SAFETY: four out-parameters of the type the call wants, all owned
+    // here; nothing is read unless it succeeded.
+    let ok = unsafe {
+        GetProcessTimes(
+            handle,
+            &mut created,
+            &mut ignored,
+            &mut ignored,
+            &mut ignored,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    Some(((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64)
+}
+
+/// Every live process and the process id it records as its parent.
+///
+/// **The one process walk in this tree, and it decides nothing.** It is taken
+/// after the killing is over and its answer goes in the log; the module note
+/// on not walking trees is about the kill path, which still asks the kernel
+/// one question and no more.
+fn snapshot() -> Vec<(u32, u32)> {
+    // SAFETY: a snapshot of the process list, walked with the entry size the
+    // API asks for and closed before returning. Nothing is read unless the
+    // call succeeded.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Vec::new();
+        }
+        let mut entry: PROCESSENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32>() as u32;
+        let mut all = Vec::new();
+        let mut more = Process32First(snapshot, &mut entry);
+        while more != 0 {
+            all.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            more = Process32Next(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+        all
+    }
+}
+
 impl Drop for Inner {
     /// Closing the last handle to the job ends everything in it, which is
     /// the guarantee this whole module is for: a daemon that goes away
@@ -241,6 +385,48 @@ impl Drop for Inner {
         if !self.job.is_null() {
             // SAFETY: closed once, from the one owner.
             unsafe { CloseHandle(self.job) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    /// The whole of the recycled-parent check rests on these numbers being
+    /// comparable, and a `FILETIME` is two halves that have to go back
+    /// together the right way round. A process started now is younger than
+    /// this one; if the halves were swapped, or the call's answer thrown
+    /// away, it would not be.
+    #[test]
+    fn a_process_started_now_is_younger_than_this_one() {
+        // SAFETY: a pseudo-handle to ourselves, which needs no closing.
+        let ours = born(unsafe { GetCurrentProcess() }).expect("our own start time");
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "exit"])
+            .spawn()
+            .expect("a process every Windows has");
+        // Read before reaping: a handle we have waited on may be released.
+        let theirs = born(child.as_raw_handle_for_test()).expect("its start time");
+        let _ = child.wait();
+        assert!(
+            theirs >= ours,
+            "a process started now reads as older than this one: {theirs} < {ours}"
+        );
+    }
+
+    /// `std::process::Child` has no stable accessor for its handle, so the
+    /// test reaches for the one the standard library does expose.
+    trait RawHandleForTest {
+        fn as_raw_handle_for_test(&self) -> HANDLE;
+    }
+
+    impl RawHandleForTest for std::process::Child {
+        fn as_raw_handle_for_test(&self) -> HANDLE {
+            use std::os::windows::io::AsRawHandle;
+            AsRawHandle::as_raw_handle(self) as HANDLE
         }
     }
 }

@@ -14,6 +14,13 @@
 //! a real daemon, killed outright, must take its sessions' trees with it. That
 //! is the kill-on-close half of the job object, and nothing about it is
 //! exercised by a tidy shutdown, which terminates the job by hand.
+//!
+//! **Three of the tests here are Windows only**, because what they are about
+//! is: the handle whose closing ends a process group has no unix equivalent,
+//! and neither does the assign-after-spawn window (T16). With two elsewhere
+//! that is five in the workspace, and nothing is unix-only — so the suite
+//! counts differently per platform. As of 2026-09-25 it is 445 here and 440 on
+//! the Ubuntu, and a count quoted without its platform means little.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -347,19 +354,49 @@ fn under_a_pseudoconsole(
     (child, pair.master)
 }
 
-/// **What gets through the assign-after-spawn window is noticed** (T16).
+/// A child that starts something outside the job which **itself** starts
+/// something, with the middle still alive.
+///
+/// The leak that matters is rarely the process our child started: it is a shim
+/// — `cmd /c worker` — and the worker underneath it. `cmd /c` waits for what
+/// it started, so the middle of this chain is still there to be walked
+/// through, which is the only version of the shape a snapshot can still
+/// attribute to us.
+#[cfg(windows)]
+fn starts_a_chain(pidfile: &Path) -> (String, Vec<String>) {
+    let pid = pidfile.display().to_string();
+    let script = format!(
+        "$p = Start-Process -PassThru -WindowStyle Hidden cmd \
+         -ArgumentList '/c','powershell -NoProfile -Command Start-Sleep 300'; \
+         Set-Content -Path '{pid}' -Value $p.Id; Start-Sleep 300"
+    );
+    (
+        "powershell.exe".to_string(),
+        vec![
+            "-NoProfile".to_string(),
+            "-NonInteractive".to_string(),
+            "-Command".to_string(),
+            script,
+        ],
+    )
+}
+
+/// **What gets through the assign-after-spawn window is noticed, and so is
+/// what it started** (T16).
 ///
 /// The window is microseconds wide and nobody can reproduce it by waiting for
 /// it, so this widens it on purpose: the hold is made, the child is spawned,
-/// the child starts a grandchild, and only *then* is the child assigned to the
-/// job. That is exactly the shape of the race - a grandchild born before the
-/// assign is not in the job, and terminating the job does not touch it.
+/// the child starts a shim which starts a worker, and only *then* is the child
+/// assigned to the job. That is exactly the shape of the race — everything
+/// born before the assign is outside the job, and terminating the job does not
+/// touch any of it.
 ///
-/// Two things are under test, and the first is the bad news: the escapee
-/// really does survive, which is what makes T16 a real ticket rather than a
-/// theoretical one. The second is the point of the change: the daemon can ask
-/// what got out, and name it, instead of leaving a process nobody hears about
-/// holding a directory open.
+/// Three things are under test. The first is the bad news: the escapees really
+/// do survive, which is what makes T16 a real ticket rather than a theoretical
+/// one. The second is the point of the change — the daemon can ask what got
+/// out and name it. The third is that it names the **subtree**: the worker
+/// under the shim is the process that will still be holding the worktree open,
+/// and looking only one level down would miss it.
 ///
 /// Windows only, because the window is. A unix child is in its process group
 /// from the moment it is forked; there is nothing there to get out of.
@@ -370,27 +407,38 @@ async fn a_process_born_before_the_assign_is_seen_rather_than_lost() {
 
     let cwd = std::env::current_dir().expect("a working directory");
     let pidfile = scratch("escapee");
-    let (program, args) = grandchild_maker(&pidfile);
+    let (program, args) = starts_a_chain(&pidfile);
     let mut hold = Hold::ready();
     let (child, _master) = under_a_pseudoconsole(&program, &args, &cwd);
     // The widened window: everything the real one only has microseconds for.
-    let escapee = grandchild(&pidfile).await;
+    let shim = grandchild(&pidfile).await;
     hold.take(child.as_ref());
 
     hold.force();
     hold.settled(Duration::from_secs(5));
     assert!(
-        alive(escapee),
+        alive(shim),
         "the point of the ticket: what was born before the assign outlives the job"
     );
+    let left = hold.escaped();
+    assert!(
+        left.escaped.contains(&shim),
+        "the daemon should name what got out: {left:?}"
+    );
     assert_eq!(
-        hold.escaped(),
-        vec![escapee],
-        "and the daemon can say which process that was"
+        left.escaped.len(),
+        2,
+        "and what that started, which is the process that will still be holding \
+         the directory open: {left:?}"
+    );
+    assert!(
+        left.unreadable.is_empty(),
+        "nothing here refuses to be asked: {left:?}"
     );
 
+    // `/T` because the worker under the shim is the point of the test.
     let _ = std::process::Command::new("taskkill")
-        .args(["/PID", &escapee.to_string(), "/F"])
+        .args(["/PID", &shim.to_string(), "/T", "/F"])
         .output();
     let _ = std::fs::remove_file(&pidfile);
 }
@@ -416,9 +464,10 @@ async fn a_session_held_from_the_start_reports_nothing_escaped() {
     hold.force();
     hold.settled(Duration::from_secs(5));
     until_gone(held).await;
+    let left = hold.escaped();
     assert!(
-        hold.escaped().is_empty(),
-        "nothing got out, so there is nothing to report"
+        left.is_empty(),
+        "nothing got out, so there is nothing to report: {left:?}"
     );
     let _ = std::fs::remove_file(&pidfile);
 }

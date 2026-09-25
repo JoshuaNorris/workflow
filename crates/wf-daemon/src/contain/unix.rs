@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use portable_pty::Child;
 
+use crate::contain::Survivors;
 use crate::log;
 
 pub struct Inner {
@@ -33,11 +34,14 @@ impl Inner {
         }
     }
 
-    /// Always empty. A unix child is in the group from the moment it is
-    /// forked — there is no window between creating it and containing it,
-    /// so there is nothing here that could have got out of one.
-    pub fn escaped(&self) -> Vec<u32> {
-        Vec::new()
+    /// Always empty, and not a stub. A unix child is in the group from the
+    /// moment it is forked — there is no window between creating it and
+    /// containing it, so there is nothing here that could have got out of
+    /// one. A deliberate `setsid` still escapes, and always will; that is a
+    /// decision somebody made rather than a race, and finding it would want
+    /// the process-tree walk this module refuses.
+    pub fn escaped(&self) -> Survivors {
+        Survivors::default()
     }
 
     pub fn hangup(&self) {
