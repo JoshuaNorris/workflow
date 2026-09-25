@@ -775,6 +775,18 @@ Decisions made while building:
   the row that refuses to be put away. Reclaiming has the same gap the other way round.
 - **The sweep runs on a blocking thread.** The daemon's runtime is a single thread, and a git fetch
   on it would stop every pane on the screen.
+- **What decides that a project is worth re-reading is the repository's own git directory** —
+  resolved once per project and remembered, not assumed. *(Corrected 2026-09-25, alongside T10.)*
+  It used to be `<project>/.git`, which is right for exactly one of the three shapes a project can
+  take. A project registered on a **subdirectory** of a repository has no such path at all, so the
+  stamp was `None` for ever; a project registered on a **linked worktree** has a `.git` *file*
+  whose mtime does not move when anything happens in the repository. Under both, the gate went
+  false on the first pass and stayed false, so reconcile ran **once** and then never again unless a
+  row's directory vanished — which means worktree add and remove detection has never worked under
+  either shape, not just the rename this was found by. This app cuts linked worktrees for a living
+  and registers them as projects, so that is not an exotic case here. A folder that is not in a
+  repository at all is remembered as such rather than asked every two seconds, but a `.git`
+  appearing beside it is still noticed, so cloning or initialising into a registered folder works.
 
 *~~Not done: a row's name is not updated when a branch is renamed under it~~* — **fixed 2026-09-25
 (T10).** The sweep already runs `git worktree list --porcelain` every two seconds and already has

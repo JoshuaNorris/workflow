@@ -58,6 +58,29 @@ pub fn root(path: &Path) -> io::Result<PathBuf> {
     Ok(PathBuf::from(out.trim()))
 }
 
+/// Where the repository's bookkeeping really lives — the directory shared by
+/// the main checkout and every worktree cut from it.
+///
+/// **Not `<path>/.git`.** That is only the answer for a project registered on
+/// the repository's own root. A project registered on a subdirectory has no
+/// `.git` under it at all, and one registered on a *linked worktree* has a
+/// `.git` **file** whose contents and mtime never change again. Both are
+/// ordinary shapes here — this app registers the worktrees it cuts — and
+/// anything watching `<path>/.git` for changes is watching nothing in either.
+///
+/// Git answers relative to the directory it was asked in, or absolutely; both
+/// are made absolute here. The answer does not move for the life of a
+/// repository, so a caller is expected to ask once and remember.
+pub fn common_dir(path: &Path) -> io::Result<PathBuf> {
+    let out = git(path, &["rev-parse", "--git-common-dir"])?;
+    let dir = PathBuf::from(out.trim());
+    Ok(if dir.is_absolute() {
+        dir
+    } else {
+        path.join(dir)
+    })
+}
+
 /// Where a worktree for `branch` goes: a **sibling** of the repository, never
 /// inside it. A nested worktree pollutes the parent's status and its ignore
 /// rules, and every tool that walks the tree finds it twice.

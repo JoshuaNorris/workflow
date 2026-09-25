@@ -6,14 +6,13 @@
 //! deleted without telling git — and a fake would only prove that our idea of
 //! git matches our idea of git.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use wf_core::proto::{Entity, EntityId, Worktree as WorktreeRow};
 use wf_daemon::projects::tidy;
-use wf_daemon::reconcile::sweep;
+use wf_daemon::reconcile::{sweep, Stamps};
 use wf_daemon::store::{Json, Saved, Store};
 use wf_daemon::Daemon;
 
@@ -67,8 +66,6 @@ fn worktrees(daemon: &Arc<Daemon>, project: EntityId) -> Vec<WorktreeRow> {
 fn once(daemon: &Arc<Daemon>) -> Stamps {
     sweep(daemon, Stamps::new())
 }
-
-type Stamps = HashMap<EntityId, Option<std::time::SystemTime>>;
 
 #[test]
 fn a_project_is_still_there_after_the_daemon_restarts() {
@@ -388,7 +385,7 @@ fn a_folder_that_is_not_a_repository_is_a_project_with_nothing_under_it() {
 /// A checkout on disk that the app cut, with the row that says so. `git` makes
 /// the checkout and we write the row, because the app's own cut goes through a
 /// harness and an agent and neither of those is what is under test here.
-fn ours(daemon: &Arc<Daemon>, repo: &Path, at: &Path, branch: &str, dir: &str) -> EntityId {
+fn ours(daemon: &Arc<Daemon>, repo: &Path, at: &Path, branch: &str, dir: &str) {
     let project = daemon
         .project_at(repo)
         .expect("a project on the repository");
@@ -412,7 +409,7 @@ fn ours(daemon: &Arc<Daemon>, repo: &Path, at: &Path, branch: &str, dir: &str) -
             path: path.clone(),
             ours: true,
         })
-    })
+    });
 }
 
 #[test]
@@ -599,4 +596,79 @@ fn a_rename_seen_once_does_not_have_to_be_seen_again() {
     let found = worktrees(&second, project);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].name, "feat/y");
+}
+
+/// A row for a checkout we cut, under whichever project is given. Used by the
+/// shape tests, where the project is not the repository's own root and so
+/// adopts nothing — the only rows it can have are ones we made.
+fn our_row(daemon: &Arc<Daemon>, project: EntityId, branch: &str, path: &Path) {
+    let path = path.display().to_string();
+    daemon.insert_worktree(|id| {
+        Entity::Worktree(WorktreeRow {
+            id,
+            project,
+            name: branch.into(),
+            path: path.clone(),
+            ours: true,
+        })
+    });
+}
+
+#[test]
+fn a_project_on_a_subdirectory_still_notices_a_rename() {
+    // There is no `.git` under `repo/crates`, so the gate used to stamp `None`
+    // for ever: one sweep at startup and then nothing, whatever happened in the
+    // repository afterwards. Through the gate with real stamps, which is the
+    // only way this shape's hole is visible.
+    let at = scratch("subdir-gate");
+    let repo = repo(&at);
+    let inside = repo.join("crates");
+    std::fs::create_dir_all(&inside).expect("a subdirectory");
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&inside).expect("a project");
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../ours"],
+    );
+    our_row(&daemon, project, "feat/x", &at.join("ours"));
+    let stamps = once(&daemon);
+
+    git(&at.join("ours"), &["branch", "--move", "feat/y"]);
+    sweep(&daemon, stamps);
+
+    let found = worktrees(&daemon, project);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].name, "feat/y", "{found:?}");
+}
+
+#[test]
+fn a_project_on_a_linked_worktree_still_notices_a_rename() {
+    // Here `<project>/.git` is a *file*, written once when the worktree was cut
+    // and never touched again, so its mtime was a constant and the gate never
+    // opened. This app registers the worktrees it cuts, so this is an everyday
+    // shape rather than an odd one.
+    let at = scratch("linked-gate");
+    let repo = repo(&at);
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/home", "../home"],
+    );
+    let home = at.join("home");
+    assert!(home.join(".git").is_file(), "a linked worktree's .git");
+
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&home).expect("a project");
+    git(
+        &repo,
+        &["worktree", "add", "--quiet", "-b", "feat/x", "../ours"],
+    );
+    our_row(&daemon, project, "feat/x", &at.join("ours"));
+    let stamps = once(&daemon);
+
+    git(&at.join("ours"), &["branch", "--move", "feat/y"]);
+    sweep(&daemon, stamps);
+
+    let found = worktrees(&daemon, project);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].name, "feat/y", "{found:?}");
 }
