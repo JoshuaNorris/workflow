@@ -188,6 +188,9 @@ pub enum Action {
     /// Esc: back to the live screen from a pane scrolled back, and out of the
     /// app otherwise.
     Quit,
+    /// Throw away everything the renderer remembers, put the host terminal
+    /// back into the modes the app runs in, and paint the whole frame again.
+    Redraw,
     /// Every key there is, read back out of the map that binds them.
     Help,
     /// The fuzzy finder over every session, and the harness's named actions.
@@ -232,6 +235,7 @@ impl Action {
             Action::Open => "type, or fold",
             Action::PageUp | Action::PageDown => "scroll",
             Action::Quit => "quit",
+            Action::Redraw => "redraw everything",
             Action::Help => "keys",
             Action::Jump => "jump to",
             Action::NewTask => "new task",

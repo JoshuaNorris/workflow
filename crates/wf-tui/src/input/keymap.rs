@@ -61,6 +61,14 @@ const DEFAULT: &[Binding] = &[
     // instead: both end whatever is running, and neither is undone by doing it
     // again, so they are worth having to read before choosing.
     bind(KeyChord::char('a'), Action::AddProject),
+    // The way out of a host terminal somebody else has confused. `Ctrl+L` is
+    // what every shell, pager and editor has meant by "draw that again" for
+    // forty years, it is one hand and two fingers, and it is bound to nothing
+    // else here. It is in the map rather than hardwired like the hatch,
+    // because while the pane has the keyboard it belongs to the child — which
+    // is exactly what someone pressing it in a shell wants — and `Ctrl+Q`
+    // first is the way to mean this app instead.
+    bind(KeyChord::ctrl(Key::Char('l')), Action::Redraw),
     // Esc is the only way out. `q` is a letter like any other, and letters are
     // reserved (Q5) — a fold-all key that quits by mistype is worse than one
     // more Esc.

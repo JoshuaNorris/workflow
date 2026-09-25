@@ -165,6 +165,55 @@ fn the_map_is_the_seven_bindings_and_nothing_else() {
 }
 
 #[test]
+fn no_chord_is_bound_twice() {
+    // `lookup` takes the first match, so a chord bound twice is a binding that
+    // silently does nothing — and nothing else in the app would say so. This
+    // is the check a new key has to get past.
+    let keymap = Keymap::default();
+    let mut seen: Vec<KeyChord> = Vec::new();
+    for binding in keymap.bindings() {
+        assert!(
+            !seen.contains(&binding.chord),
+            "{} is bound twice",
+            binding.chord.name()
+        );
+        seen.push(binding.chord);
+    }
+}
+
+#[test]
+fn the_redraw_key_is_ctrl_l_and_the_bare_letter_is_still_free() {
+    let keymap = Keymap::default();
+    assert_eq!(
+        keymap.lookup(KeyChord::ctrl(Key::Char('l'))),
+        Some(Action::Redraw)
+    );
+    // Q5: `l` is a direction an arrow already covers, and a mistyped session
+    // name must not redraw the world.
+    assert_eq!(keymap.lookup(KeyChord::char('l')), None);
+}
+
+#[test]
+fn the_redraw_key_asks_the_loop_for_a_repaint() {
+    let mut app = App::new(90, 24);
+    app.feed(&[KeyChord::ctrl(Key::Char('l'))]);
+    assert!(app.effects.contains(&Effect::Repaint), "{:?}", app.effects);
+}
+
+#[test]
+fn a_locked_pane_keeps_ctrl_l_for_the_child() {
+    // In a shell, Ctrl+L means "clear and redraw" to the shell. While the pane
+    // has the keyboard that is whose key it is; Ctrl+Q first is how to mean
+    // this app instead.
+    let mut app = App::new(90, 24);
+    app.model.pane = Some(harness::pane("sh"));
+    app.model.pane_locked = true;
+    app.feed(&[KeyChord::ctrl(Key::Char('l'))]);
+    assert!(!app.effects.contains(&Effect::Repaint));
+    assert_eq!(app.written(), b"\x0c", "the child got the form feed");
+}
+
+#[test]
 fn the_table_reads_backwards_for_the_help_it_generates() {
     let keymap = Keymap::default();
     assert_eq!(

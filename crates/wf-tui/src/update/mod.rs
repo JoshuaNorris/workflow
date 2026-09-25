@@ -27,8 +27,11 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
             dispatch(m, routed, fx);
         }
         // Nothing to change: the next frame measures the new size and
-        // `apply_layout` feeds it back. The message exists to force that frame.
-        Msg::Resize => {}
+        // `apply_layout` feeds it back. The message exists to force that
+        // frame — and to take the modes with it, because a resize is the one
+        // moment the app is told the host terminal has been through something
+        // (T12).
+        Msg::Resize => fx.push(Effect::Repaint),
         Msg::Mouse(event) => mouse::mouse(m, event, fx),
         Msg::Paste(text) => paste(m, &text, fx),
         Msg::Link(event) => daemon::link(m, event, fx),

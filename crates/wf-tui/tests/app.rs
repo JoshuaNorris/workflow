@@ -4,11 +4,11 @@
 //! function `main` does rather than a copy of it — the thing most worth knowing
 //! about a loop is that it terminates.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
-use ratatui::backend::TestBackend;
+use ratatui::backend::{Backend, TestBackend};
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 
@@ -18,7 +18,7 @@ use wf_tui::link::Outbox;
 use wf_tui::model::Pane;
 use wf_tui::term::RemoteScreen;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{run, sample, App, Key, Model, Msg};
+use wf_tui::{no_modes, run, sample, App, Effect, Key, KeyChord, Model, Msg};
 
 fn app() -> App {
     App::new(Model::new(sample::tree(), Theme::DARK, Caps::ASCII))
@@ -44,7 +44,9 @@ async fn it_draws_before_anything_happens_and_leaves_when_asked() {
     tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
 
     let mut app = app();
-    run(&mut app, &mut terminal, &mut rx).await.unwrap();
+    run(&mut app, &mut terminal, &mut rx, &mut no_modes)
+        .await
+        .unwrap();
 
     let screen = screen(&terminal);
     assert!(
@@ -61,7 +63,9 @@ async fn it_stops_when_the_source_of_messages_goes_away() {
 
     // The terminal reader thread dying must end the app rather than leave it
     // waiting on a channel nothing can ever send to.
-    run(&mut app(), &mut terminal, &mut rx).await.unwrap();
+    run(&mut app(), &mut terminal, &mut rx, &mut no_modes)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -77,7 +81,9 @@ async fn a_burst_of_messages_all_land_before_it_quits() {
     tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
 
     let mut app = app();
-    run(&mut app, &mut terminal, &mut rx).await.unwrap();
+    run(&mut app, &mut terminal, &mut rx, &mut no_modes)
+        .await
+        .unwrap();
 
     let rows = app.model.tree.rows().len();
     assert_eq!(
@@ -211,10 +217,100 @@ async fn what_is_typed_goes_to_the_daemon_addressed_to_the_pane() {
     tx.send(Msg::Key(Key::Char('x').into())).await.unwrap();
     drop(tx);
 
-    run(&mut app, &mut term, &mut rx).await.unwrap();
+    run(&mut app, &mut term, &mut rx, &mut no_modes)
+        .await
+        .unwrap();
 
     assert!(io.sent.borrow().contains(&Request::Input {
         session: SESSION,
         data: b"x".to_vec(),
     }));
+}
+
+// -- a frame from nothing (T12) --------------------------------------------
+
+#[test]
+fn a_repaint_re_asserts_the_modes_and_draws_every_cell_again() {
+    let mut app = app();
+    let mut term = terminal(90, 24);
+    app.draw(&mut term).unwrap();
+    assert!(screen(&term).contains("workflow"));
+
+    let asserted = Cell::new(0);
+    let mut modes = |_: &mut TestBackend| {
+        asserted.set(asserted.get() + 1);
+        Ok(())
+    };
+    app.repaint(&mut term, &mut modes).unwrap();
+    assert_eq!(asserted.get(), 0, "nobody asked for one");
+
+    // Something outside the app wiped the host terminal. The renderer still
+    // believes every cell it drew is up there, so an ordinary frame has
+    // nothing to say and the screen stays blank — which is the case the
+    // redraw key exists for.
+    term.backend_mut().clear().unwrap();
+    app.draw(&mut term).unwrap();
+    assert!(
+        !screen(&term).contains("workflow"),
+        "a diffing renderer redraws nothing it thinks is already there"
+    );
+
+    let effects = app.handle(Msg::Key(KeyChord::ctrl(Key::Char('l'))));
+    assert!(app.apply(effects), "the redraw key does not end the app");
+    app.repaint(&mut term, &mut modes).unwrap();
+    app.draw(&mut term).unwrap();
+
+    assert_eq!(asserted.get(), 1, "the modes went out, once");
+    assert!(
+        screen(&term).contains("workflow"),
+        "and the whole frame was painted again:
+{}",
+        screen(&term)
+    );
+}
+
+#[test]
+fn a_resize_re_asserts_the_modes_too() {
+    // The same effect and the same code, from the other side: a resize is the
+    // one moment the host tells the app something happened to it.
+    let mut app = app();
+    let mut term = terminal(90, 24);
+    app.draw(&mut term).unwrap();
+
+    let effects = app.handle(Msg::Resize);
+    assert!(
+        effects.contains(&Effect::Repaint),
+        "a resize asks for what the redraw key asks for: {effects:?}"
+    );
+    app.apply(effects);
+
+    let asserted = Cell::new(0);
+    app.repaint(&mut term, &mut |_: &mut TestBackend| {
+        asserted.set(asserted.get() + 1);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(asserted.get(), 1);
+}
+
+#[tokio::test]
+async fn the_loop_is_what_carries_a_repaint_out() {
+    // Through `run` rather than by hand, because a repaint nothing in the loop
+    // calls is a repaint that never happens on a real terminal.
+    let mut term = terminal(90, 24);
+    let (tx, mut rx) = mpsc::channel(8);
+    tx.send(Msg::Key(KeyChord::ctrl(Key::Char('l'))))
+        .await
+        .unwrap();
+    tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
+
+    let asserted = Cell::new(0);
+    let mut modes = |_: &mut TestBackend| {
+        asserted.set(asserted.get() + 1);
+        Ok(())
+    };
+    run(&mut app(), &mut term, &mut rx, &mut modes)
+        .await
+        .unwrap();
+    assert_eq!(asserted.get(), 1, "the loop put the terminal back");
 }

@@ -35,6 +35,9 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
                 fx.push(Effect::Quit);
             }
         }
+        // The loop owns the terminal, so all this can do is say so. The same
+        // effect a resize raises, and the same code carries both out.
+        Action::Redraw => fx.push(Effect::Repaint),
         Action::Help => overlay::help(m),
         Action::Jump => overlay::jump(m),
         Action::NewTask => agent::new_task(m),

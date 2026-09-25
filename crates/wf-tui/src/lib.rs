@@ -41,7 +41,7 @@ pub mod theme;
 pub mod update;
 pub mod view;
 
-pub use app::{run, App};
+pub use app::{no_modes, run, App};
 pub use harness::{Badge, Glyph, Harness, HarnessAction, SessionView, StatusKind};
 pub use input::{Action, Key, KeyChord, Keymap, Mods, Mouse, MouseKind};
 pub use model::Model;

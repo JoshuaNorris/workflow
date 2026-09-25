@@ -12,7 +12,7 @@ use std::time::Duration;
 use ratatui::backend::TerminaBackend;
 use ratatui::termina::escape::csi::{Csi, DecPrivateMode, DecPrivateModeCode, Mode};
 use ratatui::termina::escape::osc::{ColorOrQuery, DynamicColorNumber, Osc};
-use ratatui::termina::{Event, EventReader, PlatformTerminal, Terminal as _};
+use ratatui::termina::{Event, EventReader, PlatformTerminal, Terminal as HostTerminal};
 use ratatui::Terminal;
 use tokio::sync::mpsc::{self, Sender};
 
@@ -70,7 +70,11 @@ async fn main() -> io::Result<()> {
     let address = link::address();
     let outbox = link::spawn(address.clone(), tx);
     let mut app = App::new(model).with_outbox(Box::new(outbox));
-    let result = run(&mut app, &mut terminal, &mut rx).await;
+    // The loop's way of putting the host terminal back the way the app needs
+    // it, for the redraw key and for a resize (T12). It is a callback because
+    // these sequences belong here, with the terminal library (D1).
+    let mut modes = |out: &mut TerminaBackend<PlatformTerminal>| assert_modes(out, mouse);
+    let result = run(&mut app, &mut terminal, &mut rx, &mut modes).await;
 
     let _ = leave(terminal.backend_mut());
     // Dropping the terminal hands the console its original modes back. The
@@ -169,15 +173,7 @@ fn enter(
     Option<Variant>,
 )> {
     let mut output = PlatformTerminal::new()?;
-    output.enter_raw_mode()?;
-    output.set_panic_hook(|handle| {
-        let _ = leave(handle);
-    });
-    let mouse_modes = if mouse { &MOUSE_MODES[..] } else { &[] };
-    for mode in MODES.iter().chain(mouse_modes) {
-        write!(output, "{}", set(*mode, true))?;
-    }
-    output.flush()?;
+    arm(&mut output, mouse)?;
 
     let detected = match pref {
         Pref::Auto => background(&mut output),
@@ -187,6 +183,47 @@ fn enter(
     let events = output.event_reader();
     let terminal = Terminal::new(TerminaBackend::new(output))?;
     Ok((terminal, events, detected))
+}
+
+/// Everything done to a terminal on the way in: raw mode, the panic hook, and
+/// the modes — in that order, so the first thing that can go wrong already has
+/// somewhere to land.
+///
+/// Generic over the terminal rather than taking the platform's one, so the
+/// panic test can watch it arm a terminal that records instead of a console
+/// (T14). `set_panic_hook` is the reason it has to: it wants a real console
+/// handle to give the hook, and there is no making one of those in a test.
+fn arm<T: HostTerminal>(out: &mut T, mouse: bool) -> io::Result<()> {
+    out.enter_raw_mode()?;
+    out.set_panic_hook(restore);
+    assert_modes(out, mouse)
+}
+
+/// Every mode the app runs in, written into a terminal. Called on the way in,
+/// and again whenever the host may have been put back to its own defaults by
+/// something outside the app — the redraw key, and every resize (T12).
+///
+/// Writing a mode that is already set costs a handful of bytes and nothing
+/// else, which is what makes re-asserting them worth doing on a resize rather
+/// than only when somebody asks.
+///
+/// Raw mode is not here. It is a console-driver setting rather than an escape
+/// sequence, it is undone by leaving the process, and nothing a child does can
+/// reach it: the app never passes a child's bytes through to the host (L1 D3).
+fn assert_modes(out: &mut impl Write, mouse: bool) -> io::Result<()> {
+    let mouse_modes = if mouse { &MOUSE_MODES[..] } else { &[] };
+    for mode in MODES.iter().chain(mouse_modes) {
+        write!(out, "{}", set(*mode, true))?;
+    }
+    out.flush()
+}
+
+/// What the panic hook does: put the terminal back before the message prints.
+///
+/// A named function rather than a closure inside `enter` so the panic test can
+/// drive the same code the hook runs (T14).
+fn restore(out: &mut impl Write) {
+    let _ = leave(out);
 }
 
 /// Switch off what `enter` switched on, and show the cursor the frames hid.

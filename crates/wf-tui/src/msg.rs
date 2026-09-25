@@ -52,6 +52,15 @@ pub enum Effect {
     PaneWrite(Vec<u8>),
     /// Anything else for the daemon.
     Send(Request),
+    /// Start the next frame from nothing: the modes the app depends on written
+    /// into the host terminal again, and the whole screen redrawn rather than
+    /// diffed against what the renderer believes is up there.
+    ///
+    /// Asked for by the redraw key, and by a resize — the one moment the app
+    /// already knows the host may have been through something. One effect for
+    /// both, so there is one piece of code that knows what "from nothing"
+    /// means.
+    Repaint,
     /// Stop the daemon, then leave. Its own effect rather than a `Send` and a
     /// `Quit`, because the request has to be *written* before the process goes
     /// — and nothing can know that a request handed to the link task ever
