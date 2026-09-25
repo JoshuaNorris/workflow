@@ -296,13 +296,13 @@ impl Session {
     /// must not sprout half a line of it a moment later.
     ///
     /// **Asked under the screen's own lock, which is the whole of what makes
-    /// it true.** Asked before taking the lock, the answer can go stale in the
-    /// gap: the reader is entitled to be preempted there, and
-    /// [`Session::let_go`] blanks the screen and gives the terminal back while
-    /// it waits. Under the lock the two orderings are the only two there are —
-    /// the chunk lands in the screen that is about to be thrown away, or it is
-    /// refused — and neither of them leaves the dead child's last line in the
-    /// blank screen the next client attaches to.
+    /// it true.** Asked before taking the lock, the answer can go stale in
+    /// the gap: this thread is entitled to be preempted there, and
+    /// `Session::let_go` hands the terminal back and blanks the screen while
+    /// it waits. Under the lock there are only two orderings and no third —
+    /// the chunk lands in the screen that is about to be thrown away, or it
+    /// is refused — and neither leaves a dead child's last line in the blank
+    /// screen the next client attaches to.
     fn output(&self, bytes: &[u8]) -> Option<bool> {
         let (replies, progress) = {
             let mut screen = self.screen.lock().expect("screen lock");

@@ -889,15 +889,39 @@ Decisions made while building:
   gets an empty screen and the border that already says the session has exited. The child's handle
   and the job's go too, so what a daemon holds does not climb with the number of sessions that have
   ended.
-- **A session that has been let go takes no more output** *(added 2026-09-24, after a CI failure
-  on Windows)*. The reader thread keeps draining after a session is let go, deliberately — closing
-  a pseudoconsole can wait on output nobody is reading — but it was still feeding what it drained
-  into the screen. Nothing orders the reader against the waiter, so the last chunk of a child's
-  output can arrive after the row has been reaped: the blank screen handed to whoever attaches next
-  sprouts half a line of a session that was supposed to have been let go of. It is a real race by
-  construction, it showed up as `a_finished_session_nobody_is_watching_gives_its_terminal_back`
-  failing on a loaded runner, and it has never reproduced locally. Draining still happens; feeding
-  a released screen does not.
+- **A session that has been let go takes no more output** *(added 2026-09-24 after a CI failure on
+  Windows; **finished 2026-09-25 after the same CI failure again**)*. The reader thread keeps
+  draining after a session is let go, deliberately — closing a pseudoconsole can wait on output
+  nobody is reading — but it was still feeding what it drained into the screen, so the blank screen
+  handed to whoever attached next sprouted half a line of a session that was supposed to have been
+  let go of.
+
+  **The first fix diagnosed the race correctly and then put the check one line outside the lock
+  that would have made it true.** `output` asked "am I still holding a terminal?" *before* taking
+  the screen lock, and `let_go` blanked the screen *before* clearing the terminal — so a chunk
+  drained a moment earlier could pass the question, be preempted, and land in the blank screen that
+  had already replaced the one it was meant for. It narrowed the window from always to sometimes
+  and the same test failed again a day later. The question is asked under the lock that answers it
+  now, and the two halves of letting go happen under that one lock, so there are exactly two
+  orderings and no third.
+
+  **The second fix was worse than the bug and review caught it, which is the part worth keeping.**
+  Holding the screen lock across letting go meant holding it across *closing the pseudoconsole* —
+  and that close waits for the console host to drain, while the only thread that drains it has to
+  take the same lock first. Reviewed and measured: with the reader stalled, the close did not
+  return in a hundred seconds. Worse, the screen lock is taken on the daemon's own thread, so the
+  first client to attach to that session would have wedged every other session, every pane, the
+  accept loop and the sweep. **The same hazard the bullet below already records for the sessions
+  map, rediscovered one lock over.** The terminal is taken out under the lock and closed outside
+  it, which keeps the atomicity and moves the only blocking call out of the critical section.
+
+  **Two things about this that are worth a future afternoon knowing.** First, **only CI can catch
+  it coming back**: with the fix reverted, the test passed 40 times in a row locally. Second, the
+  reason is not subtlety but coupling — the console host backpressures the child, so a child cannot
+  exit until the reader has drained nearly everything, and this test waits for the exit before it
+  lets go. Any local reproduction of anything on this path has to break that coupling first. Two
+  independent reviews reproduced the failure deterministically only by slowing *letting go* rather
+  than the reader, which is faithful to Windows for exactly that reason.
 - **The sweep never holds the map of sessions while it works**, and never runs on the daemon's own
   thread. Both were wrong in the first cut and a review caught them: closing a pseudoconsole waits
   for a console host to drain and exit, so a sweep that held the lock stopped every other session's

@@ -172,23 +172,49 @@ impl Session {
     /// the border that says the session has exited, which is the honest
     /// picture of a session whose output nobody kept.
     pub fn let_go(&self) {
-        // Blanked and handed back as one step, under the screen's own lock.
-        // The reader asks its question under the same lock (see
-        // [`Session::output`]) and that pairing is what makes the handing back
-        // clean: done in two steps, a chunk the reader drained a moment before
-        // this ran can land in the blank screen after it was blanked but
-        // before the terminal was gone, and the next client to attach reads
-        // the dead child's last line. Both locks are held for a handful of
-        // instructions and neither is ever waited on across a write.
-        let mut screen = self.screen.lock().expect("screen lock");
-        *screen = Screen::new(2, 1);
+        // **Taken out under the screen's lock; closed with nothing held.**
+        // Those are two separate rules and both of them matter.
+        //
+        // Under the lock, because the reader asks whether the terminal is
+        // still ours under that same lock (see [`Session::output`]) and the
+        // pairing is the whole of what makes the handing back clean. Done as
+        // two steps, a chunk the reader drained a moment before this ran
+        // lands in the blank screen after it was blanked but before the
+        // terminal was gone, and whoever attaches next reads a dead child's
+        // last line.
+        //
+        // With nothing held for the close, because dropping the master closes
+        // the pseudoconsole, and that waits for its console host to drain and
+        // exit — the rule this module, [`crate::lifecycle`] and
+        // [`crate::reap`] are all built around. The only thread that can
+        // drain it is the reader, and the reader's first act is to take the
+        // screen lock. Closed while this held that lock, the two would wait
+        // on each other for ever, and every `grid` and `resize` that arrived
+        // afterwards would join them — on the daemon's single runtime thread.
+        // So the lock buys the swap and nothing else.
+        let released = {
+            let mut screen = self.screen.lock().expect("screen lock");
+            // The terminal first and the screen second, so that there is no
+            // way for this to stop half-way and leave a blanked screen with
+            // `holding` still answering yes. Neither line can block: a `take`
+            // is a pointer move, and the only thing that could panic between
+            // them is the master lock being poisoned — which takes the screen
+            // lock with it, this being the one place a second lock is held
+            // under it. That is accepted rather than guarded: the master lock
+            // is only ever held to ask `is_some`, to `take`, and across one
+            // resize call, so a poisoned one means something has gone far
+            // more wrong than a stale screen.
+            let released = self.master.lock().expect("master lock").take();
+            *screen = Screen::new(2, 1);
+            released
+        };
         // Closed rather than taken away: the thread that owns the writer may
         // be inside a write this very moment, and taking a lock it holds is
         // how the old shape could stall whoever was letting go. It drops the
         // writer itself once that write comes back.
         self.writer.close();
-        *self.master.lock().expect("master lock") = None;
-        drop(screen);
+        // The close, with the screen lock let go of — see above.
+        drop(released);
         // The child's handle and, on Windows, the job's. Two kernel handles is
         // not much, but "memory is flat overnight" ought to mean that what is
         // held does not climb with the number of sessions that have ended.
