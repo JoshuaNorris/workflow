@@ -94,19 +94,23 @@ fn keep_the_disk(project: EntityId, name: &str) -> Confirm {
 /// the box, so this one says what the box does and what leaving it alone does,
 /// and both halves are true.
 fn spend_the_claim(project: EntityId, name: &str, ours: usize) -> Confirm {
-    let (count, were, them, after) = if ours == 1 {
+    // "Afterwards" was wrong, and wrong in the direction that matters: nothing
+    // comes back after forgetting at all. It comes back if the project is added
+    // again, which is the condition the other dialog states and which this one
+    // dropped on its way to being one sentence shorter.
+    let (count, were, them, comes_back) = if ours == 1 {
         (
             "1 checkout".to_string(),
             "was",
             "it",
-            "it comes back as a row",
+            "the checkout comes back as a row",
         )
     } else {
         (
             format!("{ours} checkouts"),
             "were",
             "them",
-            "they come back as rows",
+            "the checkouts come back as rows",
         )
     };
     Confirm::ask(
@@ -114,7 +118,7 @@ fn spend_the_claim(project: EntityId, name: &str, ours: usize) -> Confirm {
         format!(
             "Forget {name}? It goes off the list, and anything running in it ends. \
              {count} here {were} cut by this app, and this is the last moment it can put \
-             {them} away — afterwards {after} it may not remove. \
+             {them} away: add the project again and {comes_back} this app may not remove. \
              Leave the box alone and nothing on disk is touched."
         ),
         Effect::Send(Request::Forget {

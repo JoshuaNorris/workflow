@@ -284,6 +284,15 @@ fn rebinding_the_add_key_changes_what_help_says() {
     assert!(!line.contains("a  add a project"), "{line:?}");
 }
 
+/// An app showing exactly these entities.
+fn app_showing(entities: Vec<Entity>) -> App {
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 90, 24);
+    app.send(Msg::Daemon(Event::Snapshot { entities }));
+    app.draw();
+    app
+}
+
 /// The same world, with the one checkout marked as none of our business — the
 /// shape of a project this app never cut anything under.
 fn app_with_nothing_of_ours() -> App {
@@ -291,11 +300,51 @@ fn app_with_nothing_of_ours() -> App {
     if let Some(Entity::Worktree(w)) = entities.get_mut(1) {
         w.ours = false;
     }
-    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
-    let mut app = App::with_model(model, 90, 24);
-    app.send(Msg::Daemon(Event::Snapshot { entities }));
-    app.draw();
-    app
+    app_showing(entities)
+}
+
+/// Two checkouts this app cut, which is the shape the forget dialog's plural
+/// half is written for — and which the single-checkout fixture above means no
+/// test ever read.
+fn app_with_two_of_ours() -> App {
+    let mut entities = world();
+    entities.push(Entity::Worktree(Worktree {
+        id: EntityId(4),
+        project: PROJECT,
+        name: "feat/y".into(),
+        path: "C:/code/workflow-worktrees/feat-y".into(),
+        ours: true,
+    }));
+    app_showing(entities)
+}
+
+#[test]
+fn the_dialog_counts_the_checkouts_and_says_it_in_the_plural() {
+    let mut app = app_with_two_of_ours();
+    choose(&mut app, "forget");
+    let said = said(&app);
+    assert!(
+        said.contains("2 checkouts here were cut by this app"),
+        "{said}"
+    );
+    assert!(said.contains("the checkouts come back as rows"), "{said}");
+    assert!(said.contains("[ ] remove them from disk first"), "{said}");
+}
+
+#[test]
+fn the_plural_dialog_ticks_and_answers_like_the_singular_one() {
+    let mut app = app_with_two_of_ours();
+    choose(&mut app, "forget");
+    app.feed(&[Key::Char(' ')]);
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::Forget {
+            project: PROJECT,
+            put_away: true,
+        }),
+        "{:?}",
+        requests(&app)
+    );
 }
 
 #[test]
@@ -313,6 +362,13 @@ fn a_project_with_checkouts_we_cut_is_offered_the_chance_to_put_them_away() {
     assert!(
         !said.contains("Nothing on disk is touched"),
         "that promise is not this dialog's to make: {said}"
+    );
+    // Nothing comes back from being forgotten. It comes back if the project is
+    // added again, and the sentence has to carry the condition or it is not a
+    // true wording either.
+    assert!(
+        said.contains("add the project again and the checkout comes back as a row"),
+        "{said}"
     );
     // And it still says what leaving it alone does, which is the promise it
     // can make.

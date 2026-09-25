@@ -110,7 +110,15 @@ impl Daemon {
         if put_away {
             for checkout in self.worktrees_of(project).into_iter().filter(|w| w.ours) {
                 if let Err(e) = self.reclaim(checkout.id) {
-                    trouble.push(format!("{}: {e}", checkout.name));
+                    // Not every refusal leaves something behind. This list was
+                    // taken before the lock, so a row the sweep dropped in the
+                    // meantime answers "no such worktree" — and its directory
+                    // is gone, which is the outcome that was asked for. The
+                    // message below claims the checkout is still on disk, so
+                    // the disk is what decides who goes in it.
+                    if Path::new(&checkout.path).exists() {
+                        trouble.push(format!("{}: {}", checkout.name, one_line(&e.to_string())));
+                    }
                 }
             }
         }
@@ -128,7 +136,14 @@ impl Daemon {
                 .iter()
                 .any(|e| matches!(e, Entity::Project(p) if p.id == project))
         }) {
-            return Err(io::Error::other("that project is no longer in the list"));
+            // Two clients confirming at once, and this is the slower one — but
+            // it may still have spent seconds inside the retry ladder and have
+            // a real warning to deliver. Saying only that the project has gone
+            // would swallow it.
+            return Err(io::Error::other(add_trouble(
+                "that project is no longer in the list",
+                &trouble,
+            )));
         }
         let under: Vec<EntityId> = self.with_world(|entities| {
             entities
@@ -149,9 +164,9 @@ impl Daemon {
         if trouble.is_empty() {
             return Ok(());
         }
-        Err(io::Error::other(format!(
-            "{name} is off the list. What could not be put away is still on disk — {}",
-            trouble.join("; ")
+        Err(io::Error::other(add_trouble(
+            &format!("{name} is off the list"),
+            &trouble,
         )))
     }
 
@@ -330,6 +345,36 @@ fn key(path: &Path) -> String {
     } else {
         text
     }
+}
+
+/// What happened, plus anything that would not be put away — and what a
+/// checkout left behind now is, which is the part a person will otherwise find
+/// out by trying it: ownership died with the project's row, so the leftover
+/// comes back as a checkout this app is no longer allowed to remove.
+///
+/// `what` alone when nothing was left behind.
+fn add_trouble(what: &str, trouble: &[String]) -> String {
+    if trouble.is_empty() {
+        return what.to_string();
+    }
+    let (comes, rows) = if trouble.len() == 1 {
+        ("it comes back", "a row")
+    } else {
+        ("they come back", "rows")
+    };
+    format!(
+        "{what}. What could not be put away is still on disk — {}. \
+         Add the project again and {comes} as {rows} this app may not remove.",
+        trouble.join("; ")
+    )
+}
+
+/// One line of it. Git's complaints are several lines long, and the panel that
+/// shows this draws a string as a single line: an embedded newline arrives as a
+/// control cell rather than a break, and it defeats the wrapping the panel
+/// sizes itself by.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What to call a project: the folder's own name, or its whole path when it has

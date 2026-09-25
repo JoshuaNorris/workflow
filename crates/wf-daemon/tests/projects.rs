@@ -21,9 +21,43 @@ use wf_daemon::Daemon;
 /// `C:\Users\RUNNER~1\...` on a GitHub runner, and git answers in long names.
 fn scratch(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("wf-projects-{test}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    // **Emptied loudly.** Process ids are reused, and a run that has been given
+    // one of last week's finds that run's directory sitting there — so a
+    // removal that quietly fails leaves a repository and a checkout from
+    // another run for this one to trip over, somewhere much later and with a
+    // message about git rather than about this. Windows also hands back
+    // ACCESS_DENIED while a scanner still has a handle inside one, which is
+    // the same patience `worktree::remove` needs and for the same reason.
+    for attempt in 0..5u32 {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) if attempt == 4 => panic!("could not empty {}: {e}", dir.display()),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(
+                200 * u64::from(attempt + 1),
+            )),
+        }
+    }
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     tidy(&dir).expect("a real directory")
+}
+
+/// Whether a directory is there, with a moment's patience.
+///
+/// Every use of this is about a directory git created seconds earlier, and
+/// Windows fails a metadata query *outright* — not "no", an error, which
+/// `is_dir` reports as `false` — while a scanner still has the directory open.
+/// A directory that is really gone is still gone after the wait, so the
+/// patience weakens no assertion and takes a class of Windows flake out of
+/// this file.
+fn still_there(path: &Path) -> bool {
+    for _ in 0..10 {
+        if path.is_dir() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    path.is_dir()
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {
@@ -332,8 +366,8 @@ fn forgetting_a_project_takes_its_rows_and_leaves_the_disk_alone() {
     assert!(daemon.projects().is_empty());
     let (left, _) = daemon.subscribe();
     assert!(left.is_empty(), "no row of any kind is left: {left:?}");
-    assert!(repo.is_dir(), "the repository is still there");
-    assert!(at.join("theirs").is_dir(), "and so is the checkout");
+    assert!(still_there(&repo), "the repository is still there");
+    assert!(still_there(&at.join("theirs")), "and so is the checkout");
 }
 
 #[test]
@@ -422,7 +456,7 @@ fn forgetting_a_project_can_put_the_checkouts_we_cut_away_first() {
     let daemon = Daemon::new();
     let project = daemon.add_project(&repo).expect("a project");
     ours(&daemon, &repo, &at, "feat/x", "ours");
-    assert!(at.join("ours").is_dir());
+    assert!(still_there(&at.join("ours")));
 
     daemon.forget_project(project, true).expect("forget it");
 
@@ -431,7 +465,7 @@ fn forgetting_a_project_can_put_the_checkouts_we_cut_away_first() {
         !at.join("ours").exists(),
         "the checkout we cut was put away on the way out"
     );
-    assert!(repo.is_dir(), "and the repository itself is untouched");
+    assert!(still_there(&repo), "and the repository itself is untouched");
 }
 
 #[test]
@@ -447,7 +481,7 @@ fn forgetting_without_being_asked_still_leaves_every_byte_where_it_is() {
     daemon.forget_project(project, false).expect("forget it");
 
     assert!(daemon.projects().is_empty());
-    assert!(at.join("ours").is_dir(), "nothing on disk was touched");
+    assert!(still_there(&at.join("ours")), "nothing on disk was touched");
 }
 
 #[test]
@@ -470,7 +504,7 @@ fn a_checkout_we_did_not_cut_is_left_alone_even_when_the_box_is_ticked() {
     daemon.forget_project(project, true).expect("forget it");
 
     assert!(!at.join("ours").exists(), "ours went");
-    assert!(at.join("theirs").is_dir(), "and theirs did not");
+    assert!(still_there(&at.join("theirs")), "and theirs did not");
 }
 
 #[test]
@@ -505,11 +539,21 @@ fn a_checkout_that_will_not_go_says_so_and_the_project_goes_anyway() {
 
     assert!(told.to_string().contains("feat/stuck"), "{told}");
     assert!(told.to_string().contains("still on disk"), "{told}");
+    // And what that leaves, which is the thing a reasonable person will
+    // otherwise discover by adding the project back and being refused.
+    assert!(
+        told.to_string()
+            .contains("Add the project again and it comes back as a row this app may not remove"),
+        "{told}"
+    );
+    // Git's complaint is several lines long; the panel that shows this draws
+    // one line, so an embedded newline would arrive as a control cell.
+    assert!(!told.to_string().contains('\n'), "{told}");
     assert!(
         daemon.projects().is_empty(),
         "the project went off the list all the same"
     );
-    assert!(stuck.is_dir(), "and the directory is still there");
+    assert!(still_there(&stuck), "and the directory is still there");
 }
 
 #[test]

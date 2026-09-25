@@ -264,6 +264,15 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_glyph_takes_the_two_cells_it_is_drawn_in() {
+        // Counting characters where the terminal counts cells is how a panel
+        // comes to be a line shorter than its own text, which is the bug this
+        // measurement exists to prevent.
+        assert_eq!(wrapped("日本語", 6), 1);
+        assert_eq!(wrapped("日本語", 4), 2);
+    }
+
+    #[test]
     fn a_word_too_long_for_the_line_still_gets_its_lines() {
         assert_eq!(wrapped(&"a".repeat(25), 10), 3);
     }
