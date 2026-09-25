@@ -481,15 +481,44 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   real escapee under a real shim. Unix has no window of this shape: a child is in its group from
   the moment it is forked, so the check is empty there and says why.
 
-- **M1.3 — `Screen` trait + `alacritty_terminal` implementation.**
-  *Started at M3.5 as crate `wf-screen`: bytes in, a `Grid` out, queries answered. See M3.5 in
-  03-tui.md. M3.6 added line-capped scrollback with absolute line numbers, counted across
-  eviction, and reads of it by number; see M3.6 there. The dumper is still to do.*
-  Feed bytes → grid + line-capped scrollback, cursor, modes, alt-screen, title. Plus our own
-  `dump()` (grid → VT bytes), which `alacritty_terminal` does not provide.
-  Demonstrable: `ptycat --render` draws the emulated screen instead of passing bytes through.
-  *~5 days (the dumper is the extra day or two). Depends on M1.0; can run in parallel with M1.1/M1.2
-  against recorded logs.*
+- **M1.3 — `Screen` trait + `alacritty_terminal` implementation.** ✔ **DONE 2026-09-25**
+  *(the emulator at M3.5/M3.6; the dumper here)*
+  *Bytes in, a `Grid` out, queries answered — see M3.5 in 03-tui.md. M3.6 added line-capped
+  scrollback with absolute line numbers, counted across eviction, and reads of it by number.*
+
+  **The dumper is built and has no caller.** Its only consumer is R2, which is parked, and Josh has
+  already said restore is not needed for this version — so it was built knowing it would land dead.
+  That was worth doing for one reason that was not the stated one: the round trip is a test of the
+  **emulator**, which does have callers, and it found things nothing else had. A tab left in a cell
+  is the emulator's own doing — it writes `\t` where the tab was pressed and then jumps to the next
+  stop — so writing the cell back as a tab and carrying on shifted the rest of the row eight
+  columns, which the `bash` fixture caught immediately.
+
+  **What it is:** alternate screen if the grid is on one, each non-blank row painted with an
+  explicit column per run, then the modes and the cursor. Round-tripped through all five recorded
+  fixtures, cell for cell, and again a byte at a time.
+
+  **The important part of the entry is what it does not carry**, because the contract is "replay
+  reproduces the grid" and a silent gap in that is worse than a loud one. Two of them were found by
+  review and are the ones that matter for R2, and **neither is fixable in the dumper**:
+  - **Pending wrap.** A cursor parked past the last column after a full row replays without it, so
+    the two grids compare **equal** and every test passes — and then the next byte the child writes
+    lands in the wrong place. A shell that has just printed a full-width line is in that state
+    constantly.
+  - **The wrapped-line flag.** `Grid` has no equivalent of alacritty's `WRAPLINE`, so a restored
+    pane reflows differently from the original the first time anybody resizes it, which is the
+    thing R2 exists to do.
+
+  Both are what `Grid` does not hold rather than what `dump` forgets, so closing them is a change
+  to the wire type. Until then a dump is not enough for a restore that survives a resize, and the
+  module says so in those words. The rest of the list — character set, application keypad, the
+  kitty-keyboard flags, alternate scroll, underline style and colour, the pen after the last byte
+  — is written down beside them.
+
+  **One correction to this document's own ambition:** `ptycat --render` was never built and never
+  will be; the substance is the daemon's session, as M1.1 already records.
+  *As planned: feed bytes → grid + line-capped scrollback, cursor, modes, alt-screen, title, plus
+  our own `dump()`, which `alacritty_terminal` does not provide. ~5 days estimated.*
 
 *(M1.4 was here. Most of it exists — it was pulled forward at M3.5 — and what is left of it is in
 **the restore series** below, with M1.7.)*

@@ -25,7 +25,12 @@
 //!   does not count what it drops off the far end. So it is given a little more
 //!   room than [`HISTORY`] and trimmed back after every [`CHUNK`] of input:
 //!   what the trim drops is counted, and the count is where numbering starts.
+//! * **Give the screen back as bytes.** [`dump`] is the other direction — a
+//!   `Grid` turned into the VT bytes that would draw it — which the emulator
+//!   does not provide and R2 will need. It has no caller yet; [`dump`] says
+//!   what it carries and what it does not.
 
+mod dump;
 mod progress;
 
 use std::sync::{Arc, Mutex};
@@ -38,6 +43,7 @@ use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{self, NamedColor, Processor};
 use alacritty_terminal::Term;
 
+pub use dump::dump;
 pub use progress::Progress;
 
 use wf_core::screen::{
