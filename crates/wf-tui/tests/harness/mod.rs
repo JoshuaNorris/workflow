@@ -192,6 +192,16 @@ impl App {
         self.mouse(MouseKind::Click, inner.x + col, inner.y + row)
     }
 
+    /// How many separate writes went to the child. One write is one frame on
+    /// the wire, and a click's two halves must share one or a dropped link can
+    /// come between them.
+    pub fn writes(&self) -> usize {
+        self.effects
+            .iter()
+            .filter(|e| matches!(e, Effect::PaneWrite(_)))
+            .count()
+    }
+
     /// Every byte written to the child since the model was built, in order.
     pub fn written(&self) -> Vec<u8> {
         self.effects

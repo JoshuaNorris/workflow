@@ -36,6 +36,12 @@ pub fn encode_wheel(up: bool, col: u16, row: u16, mode: MouseMode) -> Option<Vec
 /// Both halves are real events and a child is entitled to both — `vim` acts on
 /// the press, but a program that tracks a selection needs to hear the button
 /// come back up or it never stops selecting.
+///
+/// **No modifiers.** xterm carries shift, alt and ctrl as bits inside the
+/// button number, and this always sends a bare [`LEFT`], so a Ctrl+click is
+/// reported to the child as an ordinary click — wrong rather than missing. The
+/// fix is not here: [`crate::input::Mouse`] has no modifier field to read, so
+/// the whole input path has to carry them first. Raised as its own ticket.
 pub fn encode_click(press: bool, col: u16, row: u16, mode: MouseMode) -> Option<Vec<u8>> {
     spell(LEFT, !press, col, row, mode)
 }
@@ -47,22 +53,30 @@ fn spell(button: u32, release: bool, col: u16, row: u16, mode: MouseMode) -> Opt
     }
     // Every encoding counts from one.
     let (x, y) = (col as u32 + 1, row as u32 + 1);
+    // Said once for the two encodings that share it, and deliberately not
+    // hoisted over SGR, which is the one that keeps the button.
+    let legacy_button = if release { LEGACY_RELEASE } else { button };
     match mode.encoding {
         MouseEncoding::Sgr => {
             let end = if release { 'm' } else { 'M' };
             Some(format!("\x1b[<{button};{x};{y}{end}").into_bytes())
         }
         MouseEncoding::Legacy => {
-            let button = if release { LEGACY_RELEASE } else { button };
             let byte = |v: u32| u8::try_from(v + 32).ok();
-            Some(vec![0x1b, b'[', b'M', byte(button)?, byte(x)?, byte(y)?])
+            Some(vec![
+                0x1b,
+                b'[',
+                b'M',
+                byte(legacy_button)?,
+                byte(x)?,
+                byte(y)?,
+            ])
         }
         // The same three values, each as a UTF-8 character, so a position
         // past 223 fits.
         MouseEncoding::Utf8 => {
-            let button = if release { LEGACY_RELEASE } else { button };
             let mut out = b"\x1b[M".to_vec();
-            for v in [button, x, y] {
+            for v in [legacy_button, x, y] {
                 let ch = char::from_u32(v + 32).filter(|_| v + 32 < 2048)?;
                 let mut utf8 = [0u8; 4];
                 out.extend_from_slice(ch.encode_utf8(&mut utf8).as_bytes());

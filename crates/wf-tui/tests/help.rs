@@ -185,6 +185,48 @@ fn growing_the_window_redraws_rather_than_leaving_a_gap() {
 }
 
 #[test]
+fn the_mouse_rows_name_the_pane_and_the_key_that_takes_typing() {
+    // The help screen is the app's only statement of what the mouse does, and
+    // T2 gave the click a second surface. The warning matters more than the
+    // list: a click into an unlocked pane moves the child's own cursor, so it
+    // plainly worked — and the next key still goes to the tree, where an arrow
+    // swaps the pane out from under the person who just clicked into it.
+    let mut app = App::new(90, 30);
+    open(&mut app);
+    let click = app.line_containing("put the cursor in the pane");
+    assert!(click.contains("click"), "{click:?}");
+    assert!(
+        app.shows("enter first: a click alone does not send typing"),
+        "the warning is missing:\n{}",
+        app.dump()
+    );
+}
+
+#[test]
+fn the_mouse_warning_follows_a_rebound_open_key() {
+    // Typed out, that sentence would go stale the moment Enter was rebound —
+    // which is the one thing this whole file exists to make impossible.
+    let mut model = Model::new(wf_tui::sample::tree(), Theme::DARK, Caps::ASCII);
+    model.keymap = Keymap::from(vec![
+        Binding {
+            chord: KeyChord::char('g'),
+            action: Action::Open,
+        },
+        Binding {
+            chord: KeyChord::char('?'),
+            action: Action::Help,
+        },
+    ]);
+    let mut app = App::with_model(model, 90, 30);
+    open(&mut app);
+    assert!(
+        app.shows("g first: a click alone does not send typing"),
+        "the warning should name the key that is actually bound:\n{}",
+        app.dump()
+    );
+}
+
+#[test]
 fn keys_meant_for_the_tree_do_not_reach_it_through_help() {
     let mut app = App::new(90, 30);
     let rows = app.model.tree.rows().len();

@@ -19,7 +19,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::input::route::HATCH;
-use crate::input::{Key, KeyChord};
+use crate::input::{Action, Key, KeyChord};
 use crate::model::Model;
 use crate::msg::Effect;
 use crate::theme::{Caps, Role, Theme};
@@ -84,11 +84,33 @@ impl Help {
 
         rows.push(Row::Blank);
         rows.push(Row::Heading("mouse"));
+        // The key that hands the pane the keyboard, read out of the map like
+        // every other key here rather than typed out, so a rebind moves it.
+        //
+        // It is on this line because of the surprise underneath it: a click in
+        // the pane moves the child's own cursor, so it plainly *worked*, and
+        // the next key still goes to the tree — where an arrow changes the
+        // selection and the pane you just clicked into is replaced by another.
+        // Until clicking a pane is decided to take the keyboard or not, this
+        // sentence is the only warning there is.
+        let lock = m
+            .keymap
+            .bindings()
+            .iter()
+            .find(|b| b.action == Action::Open)
+            .map_or_else(|| "enter".to_string(), |b| b.chord.name());
         for (keys, what) in [
-            ("click", "select a row"),
-            ("wheel", "scroll the list, or the pane under it"),
+            (
+                "click",
+                "select a row, or put the cursor in the pane".to_string(),
+            ),
+            (
+                "",
+                format!("{lock} first: a click alone does not send typing"),
+            ),
+            ("wheel", "scroll the list, or the pane under it".to_string()),
         ] {
-            rows.push(Row::Entry(keys.to_string(), what.to_string(), Role::Muted));
+            rows.push(Row::Entry(keys.to_string(), what, Role::Muted));
         }
 
         rows.push(Row::Blank);

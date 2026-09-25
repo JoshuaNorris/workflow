@@ -231,6 +231,12 @@ fn a_click_reaches_a_child_that_asked_for_the_mouse() {
         b"\x1b[<0;8;4M\x1b[<0;8;4m",
         "press then release, at the pane's own cell counted from one"
     );
+    assert_eq!(
+        app.writes(),
+        1,
+        "and in one write: two frames can come apart, and the half that goes \
+         missing leaves the child believing the button is still down"
+    );
 }
 
 #[test]
@@ -268,6 +274,25 @@ fn an_exited_child_hears_no_click() {
 }
 
 #[test]
+fn a_click_does_not_cancel_scrollback_for_a_child_that_never_asked() {
+    // The wheel does not throw a plain shell's history away and neither does
+    // this: before T2 the click was inert, and a feature that excludes this
+    // child must not have taken its reading position with it.
+    let mut app = shell_with_history();
+    app.wheel_pane(true, 2);
+    let back = 2 * WHEEL_LINES as usize;
+    assert!(app.shows(&format!("^ {back} lines back")));
+
+    app.click_pane(4, 4);
+    assert_eq!(app.written(), b"", "the shell hears nothing, as before");
+    assert!(
+        app.shows(&format!("^ {back} lines back")),
+        "and the view stayed where it was being read:\n{}",
+        app.dump()
+    );
+}
+
+#[test]
 fn a_click_while_scrolled_back_comes_to_live_instead_of_being_reported() {
     // The rows under the pointer are history; the live screen says something
     // else there, so a report would place the cursor at text nobody clicked.
@@ -288,6 +313,11 @@ fn a_click_while_scrolled_back_comes_to_live_instead_of_being_reported() {
     );
 }
 
+/// The twin of `a_click_selects_the_row_under_it` further down, and the one
+/// difference is the whole point: there the pane's child wants no mouse, so a
+/// leak could not be seen. Here it is hungry for one, and the assertion that
+/// matters is the last line — a click hit-tested to the tree must not also be
+/// reported to the child.
 #[test]
 fn a_click_in_the_tree_still_selects_and_the_child_hears_nothing() {
     let mut app = wants_the_mouse();

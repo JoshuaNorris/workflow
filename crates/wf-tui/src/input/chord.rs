@@ -94,6 +94,17 @@ fn normalise_char(c: char, mods: Mods) -> KeyChord {
 
 /// A mouse event, when it is one the app acts on: the wheel, and a left press.
 /// A release, a drag and a move are dropped here, so they never wake the loop.
+///
+/// **Left only, and the right and middle buttons go with the rest.** Nothing
+/// downstream has a vocabulary for them, so htop's right-click menu and vim's
+/// middle-click paste do nothing through the pane. Left is the button
+/// click-to-place-cursor uses, which is what the pane's click was added for
+/// (T2); each of the other two is one more arm of the match below and one more
+/// `MouseKind`, to be added when something actually wants them.
+///
+/// **The release is dropped here, and that is why `update` invents one.** It is
+/// reported — the host terminal is asked for mode 1000, which says both — but
+/// it stops at this line, so a press is the only half `update` ever sees.
 pub fn from_mouse(event: MouseEvent) -> Option<Mouse> {
     let kind = match event.kind {
         MouseEventKind::ScrollUp => MouseKind::WheelUp,

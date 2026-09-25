@@ -21,7 +21,25 @@
 //! condition: only if it asked for mouse reports, in the spelling it asked
 //! for. Nothing of ours wants a click in the pane — the tree's own click is
 //! hit-tested out before we get here — so a click a child does not want is
-//! simply dropped, as it always was.
+//! simply dropped, as it always was, and it changes nothing of ours either.
+//!
+//! What a click is **not**, all of it deliberate and none of it tested by a
+//! machine, so a hand-tester knows what to expect:
+//!
+//! * **Left only.** `input/chord.rs` keeps `Down(Left)` and drops the right and
+//!   middle buttons, so htop's right-click menu and vim's middle-click paste do
+//!   nothing through the pane. Left is what click-to-place-cursor needs, which
+//!   is the gesture T2 was raised for; the other two can follow when something
+//!   actually wants them, and each is one arm of a `match`.
+//! * **A child that asked for 1002 or 1003 is told exactly what a 1000 child is
+//!   told.** It asked to hear the pointer move, with a button or without, and it
+//!   hears clicks only — we never ask the host terminal for motion, so there is
+//!   nothing to pass on. It is given less than it asked for, and that is worth
+//!   knowing before blaming the child.
+//! * **Double click is neither claimed nor tested.** Two clicks make two real
+//!   press/release pairs with the real time between them, which is all any
+//!   child uses to recognise one, so it is expected to work — expected, not
+//!   demonstrated, and it is the first thing anyone will try in Claude Code.
 
 use ratatui::layout::{Position, Rect};
 
@@ -95,18 +113,34 @@ fn on_pane(m: &mut Model, kind: MouseKind, at: Position, area: Rect, fx: &mut Ve
 
 /// A click for the child: press and release, at the cell the pointer was over.
 ///
-/// **Both halves go at once, and drag is not in scope.** The host terminal is
-/// asked for mode 1000 (`main.rs`), which reports presses and releases and
-/// never motion, so nothing can happen between the two: there is no drag to be
-/// in the middle of and no way to learn of one. Sending them together is also
-/// what stops a button being left down forever when the release lands over the
-/// tree instead of the pane — a release routed by position would be dropped
-/// there, and the child would still think the button was held.
+/// **Both halves go at once, and drag is not in scope.** Not because a release
+/// is unreported — the host terminal is asked for mode 1000, which does report
+/// one — but because `input/chord.rs` drops `MouseEventKind::Up` along with
+/// every drag and move, so `update` is never told a button came back up. A
+/// release is therefore ours to invent or not at all, and there is nothing to
+/// invent it from: without motion reporting nothing can happen between the two
+/// halves anyway. Sending them together is also what stops a button being left
+/// down forever — a release routed by position would be dropped the moment it
+/// landed over the tree, and the child would still think the button was held.
 ///
-/// The guess in that: that no child worth caring about does something on a
+/// **One write, not two.** Two `PaneWrite`s are two `Input` frames, and two
+/// frames can come apart: `Input` is kept only while connected, so a link drop
+/// between them would discard the release, and the queue in front of the child
+/// refuses a frame whole, so a full one could take the press and refuse the
+/// release. Either leaves the button held, which is the exact thing sending
+/// both at once exists to prevent.
+///
+/// The guess in all of it: that no child worth caring about does something on a
 /// *held* button it does not do on a click. What would disprove it is a
 /// program whose drag-select stops after one cell — Claude Code's own editor,
 /// or `vim` with `mouse=a`, dragged across a few characters.
+///
+/// **Modifiers are lost, and lost loudly rather than quietly** — xterm carries
+/// shift, alt and ctrl inside the button number, so a Ctrl+click is reported as
+/// a plain click rather than not reported at all. Ctrl+click is the open-a-link
+/// gesture in every terminal, so this is a thing a hand-tester will hit by
+/// accident. It is not a one-line fix: [`crate::input::Mouse`] has no modifier
+/// field, so it is the input layer that has to carry them. Its own ticket.
 fn click_on_pane(m: &mut Model, at: Position, area: Rect, fx: &mut Vec<Effect>) {
     if m.link.is_down() {
         return;
@@ -115,6 +149,15 @@ fn click_on_pane(m: &mut Model, at: Position, area: Rect, fx: &mut Vec<Effect>) 
     let Some(p) = m.pane.as_mut().filter(|p| p.exited.is_none()) else {
         return;
     };
+    let mode = p.screen.mouse_mode();
+    // Asked first, and nothing below it happens without it. A click into a
+    // plain shell was inert before T2 and stays inert: in particular it must
+    // not cancel scrollback, which the wheel does not do either, and which
+    // would throw away where somebody was reading because they clicked in the
+    // window they were reading.
+    if mode.report == MouseReport::Off {
+        return;
+    }
     // Scrolled back, the rows under the pointer are history: the child's live
     // screen holds something else at that row, and a click reported there puts
     // its cursor where nobody pointed. Come back to live — the same thing
@@ -123,15 +166,19 @@ fn click_on_pane(m: &mut Model, at: Position, area: Rect, fx: &mut Vec<Effect>) 
         p.to_live();
         return;
     }
-    let mode = p.screen.mouse_mode();
     // The pane's own coordinates: `area` is the inside of the border, and the
     // child's screen is exactly that size, so its top-left cell is (0, 0).
     let (col, row) = (at.x - area.x, at.y - area.y);
-    for press in [true, false] {
-        if let Some(bytes) = encode_click(press, col, row, mode) {
-            fx.push(Effect::PaneWrite(bytes));
-        }
-    }
+    let (Some(mut click), Some(release)) = (
+        encode_click(true, col, row, mode),
+        encode_click(false, col, row, mode),
+    ) else {
+        // Past what the legacy encodings can say. Half a click is worse than
+        // none, so neither half goes.
+        return;
+    };
+    click.extend_from_slice(&release);
+    fx.push(Effect::PaneWrite(click));
 }
 
 /// The wheel moves the list; a click selects the row under it, and the pane
