@@ -279,3 +279,217 @@ fn read_terminal(events: EventReader, tx: Sender<Msg>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The panic path (T14).
+    //!
+    //! M3.0 installed a hook that puts the terminal back and nothing has ever
+    //! made it fire. What is proven here is deliberately narrow, because
+    //! drawing is the safest place in this app to fall over — the view holds
+    //! `&Model` and cannot change anything (Rule 1), so a panic in a frame
+    //! leaves no half-written state behind it. What is left to prove is that
+    //! the panic gets out of the frame at all, that the process hook runs when
+    //! it does, and that what the hook writes is what actually puts a terminal
+    //! back.
+    //!
+    //! `set_panic_hook` wants a real console handle to give the hook, so the
+    //! two halves are checked separately: that the hook is installed, against
+    //! a terminal that records rather than a console, and that the thing
+    //! installed restores, by running it as the process hook over a real
+    //! panic.
+    //!
+    //! **The worse case is not here and is not this test's to fix.** A panic
+    //! on a *background* thread — the reader thread, the link task — runs the
+    //! same hook, tidies the terminal up, and then the app carries on drawing
+    //! into a terminal that has been put away. That one has a ticket of its
+    //! own. It slots in beside this: [`panicked`] takes any body, so the test
+    //! is `panicked(|| thread::spawn(|| panic!("…")).join())`, and what it
+    //! needs before it can assert anything useful is somewhere for the app to
+    //! *notice* and stop, which does not exist yet.
+
+    use std::panic::{self, AssertUnwindSafe};
+    use std::sync::{Arc, Mutex};
+
+    use ratatui::backend::TestBackend;
+    use ratatui::termina::{PlatformHandle, WindowSize};
+
+    use super::*;
+
+    /// Somewhere to write that is not a console.
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Sink {
+        fn text(&self) -> String {
+            let held = self.0.lock().expect("the sink");
+            String::from_utf8(held.clone()).expect("escape sequences are ASCII")
+        }
+    }
+
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("the sink").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Run `body` with the app's own [`restore`] installed as the process
+    /// panic hook, and hand back what the hook wrote.
+    ///
+    /// The hook is process-wide, so one test holds it at a time; a panic
+    /// anywhere else while it is held would be swallowed rather than printed.
+    fn panicked(body: impl FnOnce()) -> String {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _held = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|held| held.into_inner());
+
+        let sink = Sink::default();
+        let hook_sink = sink.clone();
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |_| restore(&mut hook_sink.clone())));
+        body();
+        panic::set_hook(previous);
+        sink.text()
+    }
+
+    #[test]
+    fn a_panic_mid_frame_puts_the_terminal_back() {
+        let mut terminal = Terminal::new(TestBackend::new(20, 5)).expect("a terminal to draw on");
+        let written = panicked(|| {
+            let fell_over = panic::catch_unwind(AssertUnwindSafe(|| {
+                // The draw closure is the app's own code running with a frame
+                // half written — the place M3.0's hook was installed for.
+                terminal.draw(|_frame| panic!("a widget fell over")).ok();
+            }));
+            assert!(fell_over.is_err(), "the frame did actually panic");
+        });
+
+        // The bytes, not a second call to `leave`: comparing the hook's output
+        // with `leave`'s own would pass just as happily if `leave` stopped
+        // switching one of these off.
+        for (sequence, what) in [
+            ("\x1b[?1049l", "the alternate screen is left"),
+            ("\x1b[?2004l", "bracketed paste is switched off"),
+            ("\x1b[?1000l", "mouse reporting is switched off"),
+            ("\x1b[?1006l", "and its encoding with it"),
+            ("\x1b[?25h", "and the cursor the frames hid comes back"),
+        ] {
+            assert!(
+                written.contains(sequence),
+                "{what}: the hook wrote {written:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_written_when_nothing_panics() {
+        // Otherwise the test above would pass against a hook that never ran,
+        // on bytes something else had left in the sink.
+        assert_eq!(panicked(|| {}), "");
+    }
+
+    /// A terminal that records what was done to it rather than doing it.
+    #[derive(Default)]
+    struct Recorder {
+        written: Vec<u8>,
+        raw: bool,
+        hook: bool,
+        /// Whether the hook was in place by the time the first byte went out.
+        armed_first: bool,
+    }
+
+    impl Write for Recorder {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.written.is_empty() {
+                self.armed_first = self.hook;
+            }
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // Only what `arm` reaches for is answered. The rest cannot be faked —
+    // `EventReader` is a handle on a real console's input — and is never
+    // called, so saying so loudly is better than inventing one.
+    impl HostTerminal for Recorder {
+        fn enter_raw_mode(&mut self) -> io::Result<()> {
+            self.raw = true;
+            Ok(())
+        }
+
+        fn enter_cooked_mode(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn get_dimensions(&self) -> io::Result<WindowSize> {
+            unimplemented!("a recorder has no size")
+        }
+
+        fn event_reader(&self) -> EventReader {
+            unimplemented!("a recorder has no input")
+        }
+
+        fn poll<F: Fn(&Event) -> bool>(&self, _: F, _: Option<Duration>) -> io::Result<bool> {
+            unimplemented!("a recorder has no input")
+        }
+
+        fn read<F: Fn(&Event) -> bool>(&self, _: F) -> io::Result<Event> {
+            unimplemented!("a recorder has no input")
+        }
+
+        fn set_panic_hook(&mut self, _: impl Fn(&mut PlatformHandle) + Send + Sync + 'static) {
+            self.hook = true;
+        }
+    }
+
+    #[test]
+    fn a_terminal_is_never_armed_without_the_hook_that_disarms_it() {
+        let mut recorder = Recorder::default();
+        arm(&mut recorder, true).expect("a recorder cannot fail");
+        assert!(recorder.raw, "raw mode is entered");
+        assert!(recorder.hook, "and a panic hook is installed");
+        assert!(
+            recorder.armed_first,
+            "before the first mode goes out, or the window between them is one \
+             where a panic strands the shell"
+        );
+    }
+
+    #[test]
+    fn what_is_switched_on_is_what_is_switched_off() {
+        let mut on = Vec::new();
+        assert_modes(&mut on, true).expect("a vector cannot fail");
+        let mut off = Vec::new();
+        leave(&mut off).expect("a vector cannot fail");
+        let on = String::from_utf8(on).expect("ASCII");
+        let off = String::from_utf8(off).expect("ASCII");
+
+        for code in ["1049", "2004", "1000", "1006"] {
+            assert!(on.contains(&format!("\x1b[?{code}h")), "{code} goes on");
+            assert!(off.contains(&format!("\x1b[?{code}l")), "{code} goes off");
+        }
+        assert!(off.contains("\x1b[?25h"), "and the cursor comes back");
+    }
+
+    #[test]
+    fn a_terminal_asked_for_no_mouse_is_not_given_one() {
+        let mut on = Vec::new();
+        assert_modes(&mut on, false).expect("a vector cannot fail");
+        let on = String::from_utf8(on).expect("ASCII");
+        assert!(on.contains("\x1b[?1049h"), "the screen still swaps");
+        assert!(
+            !on.contains("1000") && !on.contains("1006"),
+            "WORKFLOW_MOUSE=off leaves the terminal's own selection alone: {on:?}"
+        );
+    }
+}

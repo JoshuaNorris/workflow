@@ -1088,11 +1088,50 @@ Not done, with reasons:
   are unit-tested; the round trip is not, because it needs a terminal. If Windows Terminal turns
   out not to answer OSC 11 under termina's VT input, `WORKFLOW_THEME` is the answer and the code
   already falls back to it silently.
-- **Terminal-reset recovery**, from M3.10's list. A child that resets the host terminal out from
-  under us is a real case and is not handled; it wants a redraw-everything path that does not
-  exist yet.
-- **The panic path is covered by the hook from M3.0 and nothing more.** No test drives a panic
-  mid-frame.
+- ~~**Terminal-reset recovery**, from M3.10's list.~~ **The ticket was wrong and was not built**
+  *(T12, 2026-09-25)*. A child cannot reset the host terminal out from under us: the app never
+  sees a child's raw output — the emulator consumes it and the app draws its own frame. The entry
+  predates that decision and was inherited from M3.10 without being re-read against it.
+
+  **What was built instead is what the fear was actually reaching for: a way to put the host back
+  the way the app wants it.** Ctrl+L redraws everything from scratch and re-asserts the modes the
+  app depends on, and a resize re-asserts them too. That is the escape hatch for a host confused by
+  something outside this app's control, which is the real version of the case the ticket imagined.
+  Four decisions inside it:
+  - **The two callers do not send the same bytes.** The alternate screen is re-asserted by the
+    **key** and not by a **resize**. xterm's handler for it saves the cursor unguarded, so a second
+    request while already on the alternate screen overwrites the slot it restores from on the way
+    out — and the symptom is the shell's prompt landing somewhere odd *after the app has quit*,
+    about as far from the cause as a symptom gets. Once per deliberate keypress is a fair trade for
+    fixing a screen; once per event in a window drag is not.
+  - **A routine repaint that changes nothing is dropped**, and the clear happens in the same turn
+    as the draw rather than a pacer token earlier. Otherwise a drag on Windows is one blank-and-wait
+    per event, which is visible.
+  - **Ctrl+L is not eaten by an overlay.** Every overlay consumed modified chords, so the escape
+    hatch did not work from the help screen — the screen somebody opens to find out what the escape
+    hatch is. It goes past the stack now, except when the pane has the keyboard, where it belongs
+    to the child: a child is something the key is genuinely useful *to*, an overlay is only in the
+    way.
+  - **The pen is reset before the clear**, because an erase uses the current background and blank
+    cells are skipped by the diff — so a stale background would have survived the "full" repaint,
+    in exactly the situation the key exists for.
+- ~~**The panic path is covered by the hook from M3.0 and nothing more.**~~ **A panic mid-frame is
+  driven now** *(T14, 2026-09-25)*, **and what it proves is narrow, which was the argument against
+  building it.** Drawing is the safest place in this app to fall over — it cannot change any state
+  — so the test shows the hook runs and little else. It was built because Josh asked for it, and
+  the one thing that makes it worth its space is that it **fails against a broken hook**: emptying
+  the restoring body, deleting the installation, or quietly dropping one mode from the leaving
+  sequence each turn a named test red, because it asserts the literal bytes rather than comparing
+  one call to another.
+
+  The gap review found in it is instructive: the first version asserted only that *a* hook had been
+  installed, so a hook that installed and then did nothing passed everything, clippy included. The
+  hook is named as a plain function pointer now so its identity can be checked.
+
+  **The worse sibling is not fixed and is its own ticket (T21):** the hook is process-wide, so a
+  panic on a background thread puts the host terminal back while the render loop keeps drawing into
+  it. The test is shaped so that case can be added beside it, but asserting anything useful about
+  it needs somewhere for the app to notice a background panic and stop, which does not exist.
 - **No settings file.** `WORKFLOW_THEME`, `WORKFLOW_COLOR` and `WORKFLOW_ASCII` join
   `WORKFLOW_MOUSE` and `WORKFLOW_SHELL`. M3.8 said "a config override"; the overview cut a config
   file from v1, so an environment variable is the override there is.
