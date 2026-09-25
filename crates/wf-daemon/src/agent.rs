@@ -325,6 +325,14 @@ impl Daemon {
     /// Say something to a live session without attaching to it.
     ///
     /// Needs a runtime: the Enter goes in after the paste, on a timer.
+    ///
+    /// Called straight from the connection loop, which is only safe because
+    /// the paste is handed to the session's writer rather than written here
+    /// (T4). It was the other door into the same bug as `Input`: a prompt is
+    /// the one thing a person sends that is routinely megabytes long, and it
+    /// stalled every other client for as long as the child took to read it.
+    /// The Enter still lands after the text — both go down the same queue, in
+    /// the order they were handed over.
     pub fn prompt(&self, id: EntityId, text: &str) {
         let Some(session) = self.session(id) else {
             return;

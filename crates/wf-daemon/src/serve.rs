@@ -175,6 +175,9 @@ impl Connection {
                 self.detach(Some(session));
                 true
             }
+            // Handed to the session's writer, not written here: the write
+            // itself blocks for as long as the child takes to read, and this
+            // is the one thread every other client is waiting on (T4).
             Request::Input { session, data } => {
                 if let Some(found) = self.daemon.session(session) {
                     found.write(&data);

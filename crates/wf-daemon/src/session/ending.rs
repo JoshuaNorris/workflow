@@ -32,6 +32,13 @@ impl Session {
     ///
     /// Blocking, for up to the grace. Every caller is on a thread that may
     /// block, and a caller that did not wait would be back to killing outright.
+    ///
+    /// **What it does not block on is the writer.** The interrupt goes into
+    /// the urgent lane and this returns to its clock at once: a child with a
+    /// megabyte of paste queued for it, which it is not reading, would
+    /// otherwise make ending it wait for the one thing that is not happening.
+    /// If the interrupt never reaches the child, the hangup and the axe follow
+    /// on the same schedule they always did.
     pub fn stop(&self) {
         let grace = contain::grace();
         if self.exit().is_none() {
@@ -40,7 +47,7 @@ impl Session {
             // code it exited with, whoever asks about it afterwards.
             self.stopped.store(true, Ordering::SeqCst);
             let soft = contain::soft(grace);
-            self.write(&[0x03]);
+            self.writer.urgent(&[0x03]);
             if !self.gone_within(soft) {
                 if let Some(hold) = self.hold() {
                     hold.hangup();
@@ -131,7 +138,11 @@ impl Session {
     /// picture of a session whose output nobody kept.
     pub fn let_go(&self) {
         *self.screen.lock().expect("screen lock") = Screen::new(2, 1);
-        *self.writer.lock().expect("writer lock") = None;
+        // Closed rather than taken away: the thread that owns the writer may
+        // be inside a write this very moment, and taking a lock it holds is
+        // how the old shape could stall whoever was letting go. It drops the
+        // writer itself once that write comes back.
+        self.writer.close();
         *self.master.lock().expect("master lock") = None;
         // The child's handle and, on Windows, the job's. Two kernel handles is
         // not much, but "memory is flat overnight" ought to mean that what is

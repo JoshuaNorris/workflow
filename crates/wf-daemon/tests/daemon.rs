@@ -483,3 +483,106 @@ async fn a_session_that_has_ended_is_started_again_as_a_row_of_its_own() {
     .expect("and is told why");
     assert!(refused.contains("nothing is known"), "{refused}");
 }
+
+/// **A child that has stopped reading must not stop the daemon** (T4).
+///
+/// The write to a PTY is a blocking one and the daemon's runtime is a single
+/// thread, so a write made on that thread stops every connection the daemon
+/// has, not only the one that asked for it. The claim this pins is the whole
+/// of the fix: eight megabytes aimed at a child that reads none of them, and
+/// somebody else's question answered anyway.
+///
+/// It needs the daemon on a runtime of its own to say anything at all. Every
+/// other test here shares the test's runtime with it, which would hide the bug
+/// twice over — a stalled runtime cannot run the timeout that would catch it.
+#[tokio::test]
+async fn a_child_that_stopped_reading_does_not_stop_the_daemon() {
+    let (name, _stop) = start_apart("deaf-child", deaf());
+    let mut typist = Client::connect(&name).await;
+    let session = typist.subscribe().await;
+
+    // Twenty-four megabytes, because a pseudoconsole buffers the first few
+    // for a child taking none of them and the point is the write *after*
+    // that — the one that does not come back. On a task of its own, since
+    // without the fix the daemon stops reading this socket too and the sends
+    // themselves never finish.
+    let typing = tokio::spawn(async move {
+        for _ in 0..3 {
+            typist
+                .send(Request::Input {
+                    session,
+                    data: vec![b'x'; 8 * 1024 * 1024],
+                })
+                .await;
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // Now someone else asks the daemon for the tree. Five seconds is a
+    // thousand times longer than it takes when nothing is in the way.
+    let answered = timeout(Duration::from_secs(5), async {
+        let mut other = Client::connect(&name).await;
+        other.subscribe().await
+    })
+    .await;
+    typing.abort();
+    assert!(
+        answered.is_ok(),
+        "the daemon was still stalled on a write to a child that is not reading"
+    );
+}
+
+/// A session whose child never reads a byte of its input: what a program that
+/// has stopped listening looks like from the outside.
+fn deaf() -> Shell {
+    if cfg!(windows) {
+        Shell {
+            program: "powershell.exe".into(),
+            args: vec![
+                "-NoProfile".into(),
+                "-Command".into(),
+                "Start-Sleep -Seconds 60".into(),
+            ],
+        }
+    } else {
+        Shell {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "sleep 60".into()],
+        }
+    }
+}
+
+/// A daemon on a single-threaded runtime of its own, which is the shape the
+/// real one runs in (`main` is `flavor = "current_thread"`). Dropping the
+/// returned sender stops it.
+///
+/// Worth the extra thread for one test: what it makes possible is stalling the
+/// daemon's runtime without stalling the test that is watching for it.
+fn start_apart(test: &str, shell: Shell) -> (String, oneshot::Sender<()>) {
+    let name = transport::address(&format!("{test}-{}", std::process::id()));
+    let (stop, stopped) = oneshot::channel::<()>();
+    let (ready, listening) = std::sync::mpsc::channel::<()>();
+    let at = name.clone();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async move {
+            let listener = transport::bind(&at).expect("bind");
+            let daemon: Arc<Daemon> = Daemon::new();
+            let cwd = std::env::current_dir().expect("a working directory");
+            let project = daemon.add_project(&cwd).expect("a project");
+            daemon
+                .start_session(project, &shell.name(), &shell.spawn(Path::new(&cwd)))
+                .expect("spawn");
+            ready.send(()).expect("the test is waiting to hear this");
+            run(listener, daemon, async {
+                let _ = stopped.await;
+            })
+            .await;
+        });
+    });
+    listening.recv().expect("a daemon listening");
+    (name, stop)
+}

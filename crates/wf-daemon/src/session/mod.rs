@@ -6,19 +6,20 @@
 //! sent the screen, by [`serve`](crate::serve), when [`Session::watch`] says
 //! it changed.
 //!
-//! Two threads per session. The reader holds only a weak reference, so a
+//! Three threads per session. The reader holds only a weak reference, so a
 //! session can be dropped while its reader is blocked; once dropped, the reader
 //! keeps draining until the PTY closes rather than stopping, because closing a
 //! pseudoconsole can wait on output nobody is reading. The waiter owns the
 //! child, reports its exit, and — in the same breath, because on unix that is
 //! the only safe moment (see [`crate::contain`]) — ends whatever the child
-//! started and is leaving behind.
+//! started and is leaving behind. The third is [`writing`]'s, and exists so
+//! that no write to a child ever happens on the daemon's runtime thread.
 //!
 //! How a session ends, and what it gives back when it has, is [`ending`] —
 //! a child module because the file was getting long and that is where the
 //! reasoning changes.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -34,8 +35,11 @@ use wf_screen::Screen;
 use crate::contain::Hold;
 
 mod ending;
+mod writing;
 
 pub use ending::Watching;
+
+use writing::Writer;
 
 /// What to run, and where. Layer 4 builds one of these from a harness; the
 /// shell builds one of itself. Nothing here knows which it was handed, and the
@@ -65,9 +69,12 @@ pub enum SessionEvent {
 pub struct Session {
     pub id: EntityId,
     screen: Mutex<Screen>,
-    /// `None` once the session has been let go: the child is long gone, and
-    /// the terminal behind it was the expensive part.
-    writer: Mutex<Option<Box<dyn Write + Send>>>,
+    /// Bytes on their way to the child, written by a thread of the session's
+    /// own. **Never written to from the daemon's runtime thread**, which is
+    /// the whole point of it: a child that has stopped reading its input would
+    /// otherwise stop every connection, every screen and every timer the
+    /// daemon has (T4). Closed, not emptied, once the session is let go.
+    writer: Writer,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     /// `None` for the same reason, and with it go two kernel handles: the
     /// child's, and on Windows the job's.
@@ -136,7 +143,7 @@ impl Session {
         let session = Arc::new(Session {
             id,
             screen: Mutex::new(Screen::new(cols, rows)),
-            writer: Mutex::new(Some(writer)),
+            writer: Writer::draining(id, writer),
             master: Mutex::new(Some(pair.master)),
             watchers: AtomicUsize::new(0),
             alone_since: Mutex::new(Instant::now()),
@@ -185,14 +192,18 @@ impl Session {
         Ok(session)
     }
 
-    /// Bytes for the child. A failed write means it is gone, and the waiter is
-    /// already reporting that; there is nothing to add. Nor is there anything
-    /// to add for a session that has been let go: the terminal is not there to
-    /// write to and the child it belonged to left long ago.
+    /// Bytes for the child: typed, pasted, or the Enter that follows a paste.
+    ///
+    /// **Handed over, not written.** It returns as soon as the queue has taken
+    /// the bytes, because every caller of this is either the daemon's runtime
+    /// thread or a task on it, and the write itself can block for as long as
+    /// the child likes. What happens to them from there — the order they keep,
+    /// and what a full queue does — is [`writing`].
+    ///
+    /// Nothing for a session that has been let go: the terminal is not there
+    /// to write to and the child it belonged to left long ago.
     pub fn write(&self, bytes: &[u8]) {
-        if let Some(writer) = self.writer.lock().expect("writer lock").as_mut() {
-            let _ = writer.write_all(bytes).and_then(|()| writer.flush());
-        }
+        self.writer.text(bytes);
     }
 
     /// Text for the child, as a paste.
@@ -288,7 +299,11 @@ impl Session {
             (screen.take_replies(), screen.progress())
         };
         if !replies.is_empty() {
-            self.write(&replies);
+            // Ahead of whatever text is queued, and never refused: the child
+            // may be blocked on one of these — the cursor query ConPTY asks at
+            // startup is exactly that — and an answer that waits for a paste
+            // the same child is not reading is a hang rather than a delay.
+            self.writer.urgent(&replies);
         }
         self.bump();
         progress

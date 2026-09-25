@@ -849,8 +849,16 @@ Not done, with reasons:
 - **Scrollback over the wire.** Live grid only; M3.6 needs Layer 1's absolute line numbers first.
 - ~~**Process-tree containment.**~~ **Done at M1.2 (2026-09-24)**: a session's processes are held in
   a job object on Windows and a process group on unix, and ending one ends the tree.
-- **A large paste holds up the daemon's connection loop** while the PTY accepts it: `Input` writes
-  synchronously. Fine for a shell; worth moving off the loop before Claude Code gets 100KB prompts.
+- ~~**A large paste holds up the daemon's connection loop**~~ — **fixed 2026-09-24 (T4), and it was
+  worse than this said.** The blast radius is not the connection: the daemon's runtime is one
+  thread, so a write that blocks stops *every* client, every screen on its way out, the accept
+  loop, the reaper and the hook listener. It was also a seize-up rather than a delay — the writer
+  was behind a lock the session's reader thread takes too, and that reader is the only thing that
+  makes the child consume its input, so a child that stopped reading could wedge both threads
+  against each other. Each session now has a thread that **owns** its writer, with a queue in
+  front; nothing on the runtime thread touches a pseudoconsole. `Prompt` went the same way, because
+  it was the other door into the identical bug and the one a person is most likely to send a
+  megabyte through.
 - **Hand-testing in Windows Terminal, VS Code and conhost** — still owed from M3.4.
 
 **M3.6 — Scrollback, viewport, mouse.** ✔ **DONE 2026-09-22 — with the line count pulled forward
