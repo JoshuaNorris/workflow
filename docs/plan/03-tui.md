@@ -766,6 +766,27 @@ Not done, with reasons:
 - **Hand-testing the app itself in the three terminals.** The probe was run by hand in conhost;
   `cargo start` has not been. It needs a person with a clipboard.
 
+**~~Testing this crate on its own could not work~~ — fixed 2026-09-25 (T23).** Recorded here
+because it is this milestone's own test that did it. `tests/launch.rs` starts the daemon
+**binary**, which `cargo test -p wf-tui` does not build — so after any edit to a wire type it
+connected to whatever was last built, died on the fingerprint, never reached its shutdown, and left
+a daemon running. On Windows a running executable cannot be relinked, so the *next* build then
+blocked in the linker with no output at all. Twenty minutes and three processes killed by hand,
+every time, which is the sort of thing that teaches people not to run the tests.
+
+**The fix that mattered was not the cleanup.** The test keyed its instance to its own process id,
+so its address could never collide — and that is precisely why the orphan was invisible: the check
+that would have caught it could never fire. A fixed name, scoped to the checkout so two worktrees
+do not share one pipe, turns the orphan into a refusal in hundredths of a second that names the
+pipe, allows for both causes, and gives the pid read out of the daemon's own log rather than
+telling somebody to end every daemon they have. The test also builds the binary it needs and takes
+the path cargo reports, so a cross-built stale binary fails loudly instead of being used.
+
+*Still true, and the doc comment says so:* the check is address-scoped while the hazard is
+file-scoped. A daemon left by this checkout's own session holds the executable open, listens
+somewhere else entirely, and would still block the build — inside the test now rather than outside
+it.
+
 **M3.5 — Wire to Layer 2.** ✔ **DONE 2026-09-22 — with a thin daemon pulled forward** *(depends:
 M3.4; Layer 2's snapshot + subscribe + attach milestone; Layer 1's screen model)*
 The tree comes from the protocol snapshot and updates on deltas. The pane renders a real daemon
@@ -943,9 +964,33 @@ Not done, with reasons:
 - **Hand-testing in Windows Terminal, VS Code and conhost.** The run above sent SGR reports
   itself. Whether each terminal delivers the wheel as SGR under termina's VT input, and how
   conhost behaves, needs a person with a mouse. Still owed from M3.4 as well.
-- **Clicks inside the pane are not passed to the child.** Only the wheel is. Claude Code's
-  click-to-place-the-cursor will not work through the pane. That is a small change to
-  `update/mouse.rs` once it is wanted.
+- ~~**Clicks inside the pane are not passed to the child.**~~ **Done 2026-09-25 (T2).** A click
+  reaches the child, in the spelling the child asked for, only when it asked, at the pane's own
+  coordinates. It turned out to be the small change this entry promised, and three things around it
+  were not:
+  - **A release is ours to invent.** The host is asked for mode 1000, which does report releases —
+    but `input/chord.rs` drops them before `update` ever sees one, so there is no release to route.
+    Press and release therefore go out **together, as one write**, which is better than routing a
+    real one anyway: a release routed by position would be dropped whenever the button came up over
+    the tree, and the child would believe it was still held for ever. They are one write rather
+    than two because two can come apart — a link drop between them discards the second, and the
+    daemon's text queue admits whole messages or none.
+  - **A click in a scrolled-back pane comes to live instead of being reported**, the way typing
+    does, and the *next* click lands where the pointer is. Review caught this applying to every
+    pane rather than only a mouse-reporting one — so a stray click in a scrolled-back shell threw
+    away where somebody was reading, for a child the feature is supposed to exclude. The mode is
+    read first now.
+  - **What it knowingly does not carry, all of it now written down at the code:** left button only,
+    no modifiers (xterm puts them inside the button number, so Ctrl+click is reported as a plain
+    click — **wrong rather than missing**, which is why it is **T25** rather than a comment), and a
+    child that asked for 1002 or 1003 is given exactly what a 1000 child is given.
+
+  **A click does not give the pane the keyboard, and that is a decision still open.** The child's
+  painted cursor moves, so the click visibly worked — then the next key goes to the tree, and if it
+  is an arrow the tree scrolls and the pane goes off screen. The help panel carries the warning
+  ("a click alone does not send typing") until Josh decides at the keyboard whether a pane click
+  should take the lock. Making it take the lock is not free: a mis-aimed click would then steal
+  every following keystroke.
 - **Selecting text in the pane.** With the mouse captured, the terminal's own selection needs
   Shift in Windows Terminal (X6). A selection of our own, over history, is not planned.
 - ~~**The DECSTBM gap** (Seams, below).~~ **There is no gap — settled 2026-09-24 by L1 M1.6.**
