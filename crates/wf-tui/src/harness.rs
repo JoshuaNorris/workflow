@@ -83,6 +83,10 @@ pub struct HarnessAction {
 pub struct SessionView<'a> {
     pub label: &'a str,
     pub status: Option<StatusId>,
+    /// The freedoms it was launched with, spelled the way the CLI spells them
+    /// — `acceptEdits`, and whatever else that CLI has. `None` when nobody
+    /// said, which a harness answers with silence rather than a guess.
+    pub permission_mode: Option<&'a str>,
 }
 
 pub trait Harness: Sync {
@@ -287,6 +291,22 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
     },
 ];
 
+/// What each permission mode is called on a row: a word, because the row has
+/// a rank, a name and a state on it already and this is the least of the four.
+/// A mode nobody here knows is shown as the CLI spells it — still true, and
+/// better than dropping the one thing that makes a launch different.
+fn freedoms(mode: &str) -> Badge {
+    match mode {
+        "acceptEdits" => Badge::new("edits", Role::Dim),
+        // Loud on purpose: a session that was never going to ask is the one
+        // worth noticing across a list of rows that all say `edits`.
+        "bypassPermissions" => Badge::new("bypass", Role::Warn),
+        "plan" => Badge::new("plan", Role::Dim),
+        "default" => Badge::new("asks", Role::Dim),
+        other => Badge::new(other.to_string(), Role::Dim),
+    }
+}
+
 const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[
     HarnessAction {
         id: START_AGAIN,
@@ -301,6 +321,17 @@ const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[
 impl Harness for ClaudeCode {
     fn statuses(&self) -> &[StatusKind] {
         CLAUDE_CODE_STATUSES
+    }
+
+    /// The freedoms the session was launched with, and nothing else (T13).
+    ///
+    /// Every row says the same thing today, because nothing in the app can
+    /// choose a mode yet. It is here anyway for the one case where they would
+    /// *not* agree: two launch paths spelling the freedoms separately is a
+    /// real bug this project has already had, and a row that says which it
+    /// got makes the next one visible to the eye rather than only to a test.
+    fn badges(&self, session: &SessionView) -> Vec<Badge> {
+        session.permission_mode.map(freedoms).into_iter().collect()
     }
 
     fn actions(&self) -> &[HarnessAction] {

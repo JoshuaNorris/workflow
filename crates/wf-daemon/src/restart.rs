@@ -27,7 +27,7 @@
 use std::io;
 use std::sync::Arc;
 
-use wf_agent::harness::{Plan, BYPASS};
+use wf_agent::harness::Plan;
 use wf_agent::hooks::Settings;
 use wf_agent::status::Machine;
 use wf_core::proto::{Entity, EntityId};
@@ -107,6 +107,7 @@ impl Daemon {
         let dir = self.state_dir();
         let mut settings = None;
         let mut registered = None;
+        let mut freedoms = None;
         let started = self.start_session_with(parent, &name, |id| {
             let file = match &hooks {
                 Some(server) => {
@@ -121,11 +122,17 @@ impl Daemon {
                 session_id: uuid.clone(),
                 settings: file,
                 name: name.clone(),
-                permission_mode: Some(BYPASS.to_string()),
                 resume: true,
+                // **The same freedoms as a launch from nothing**, because
+                // they come with the plan rather than from here. They did not
+                // until 2026-09-25: this path asked for `bypassPermissions`,
+                // which the CLI answers with a full-screen disclaimer that
+                // nothing in this app can accept, so picking a task up again
+                // stopped dead on a modal nobody could see.
                 ..Plan::default()
             };
             let launch = harness.launch(&plan)?;
+            freedoms = harness.permission_mode_of(&launch);
             Ok(Spawn {
                 program: launch.program,
                 args: launch.args,
@@ -148,6 +155,7 @@ impl Daemon {
                 return Err(e);
             }
         };
+        self.note_freedoms(started, freedoms);
         let uuid = {
             let mut agents = self.agents.lock().expect("agents lock");
             // The old row keeps its screen but stops being the one that owns

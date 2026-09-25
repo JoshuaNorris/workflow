@@ -101,15 +101,30 @@ fn overflow(m: &Model, first: usize, visible: usize, total: usize) -> Option<Str
     }
 }
 
+/// How much of a name has to survive before a badge is worth its room.
+///
+/// Under this the row is all tags and no name, which is the wrong way round:
+/// the name is how a session is found, and a badge only qualifies it. A name
+/// shorter than this never costs a badge anything — there is nothing to lose.
+const ENOUGH_NAME: usize = 12;
+
 fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     let theme = &m.theme;
     // indent + twisty + dot + space
     let gutter = row.depth as usize * 2 + 4;
-    let badges = badges(row, m);
+    let mut badges = badges(row, m);
     // Badges are the harness's, so they keep their room and the label gives way
     // — a tag that says which model is running is useless cut in half, while a
-    // session name reads fine with its tail missing.
-    let tags: usize = badges.iter().map(|b| b.content.width() + 1).sum();
+    // session name reads fine with its tail missing. **Up to a point.** Past
+    // it the badge is the first thing to go, from the end backwards, because
+    // the row already carries a rank, a name and a state and the tag is the
+    // least of the four.
+    let floor = ENOUGH_NAME.min(row.label.width());
+    let mut tags = room_for(&badges);
+    while !badges.is_empty() && (width as usize).saturating_sub(gutter + tags) < floor {
+        badges.pop();
+        tags = room_for(&badges);
+    }
     let room = (width as usize).saturating_sub(gutter + tags);
     let label = truncate(&row.label, room, m);
     let mut spans = vec![
@@ -126,6 +141,11 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     Line::from(spans)
 }
 
+/// The columns a run of badges costs, each with the space in front of it.
+fn room_for(badges: &[Span<'static>]) -> usize {
+    badges.iter().map(|b| b.content.width() + 1).sum()
+}
+
 /// What the harness wants said about this session beyond its dot. Only a
 /// session is offered: a project is ours, and a harness has nothing to say
 /// about it.
@@ -136,6 +156,7 @@ fn badges(row: &Row, m: &Model) -> Vec<Span<'static>> {
     let session = SessionView {
         label: &row.label,
         status: row.status,
+        permission_mode: row.permission_mode.as_deref(),
     };
     m.harness
         .badges(&session)

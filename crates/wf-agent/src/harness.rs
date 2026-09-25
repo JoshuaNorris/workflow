@@ -86,13 +86,28 @@ pub const CLAUDE_CODE: Harness = Harness {
 pub const BYPASS: &str = "bypassPermissions";
 pub const ACCEPT_EDITS: &str = "acceptEdits";
 
+/// **What this app launches with, said once.** Starting a task and picking one
+/// up again are two code paths, and until 2026-09-25 they were two literals:
+/// starting asked for [`ACCEPT_EDITS`] and resuming asked for [`BYPASS`], so a
+/// resumed session met the full-screen disclaimer T3 is about and stopped
+/// there, on a modal nothing in this app can answer. Confirmed by hand.
+///
+/// So the freedoms are not a per-call-site decision any more. They live on
+/// [`Plan`]'s default, which both paths build from, and a launch that wants
+/// something else has to say so deliberately rather than by forgetting.
+pub const LAUNCH_MODE: &str = ACCEPT_EDITS;
+
 /// Flags that **skip hooks entirely**, which silently blinds the status dot.
 /// Nothing offers them today; the list exists because the day something does,
 /// the symptom is a grey row nobody can explain.
 pub const BLINDING: &[&str] = &["--bare", "--safe-mode"];
 
 /// What to launch, in the caller's terms rather than in flags.
-#[derive(Clone, Debug, Default)]
+///
+/// Its [`Default`] is not an empty one: it carries [`LAUNCH_MODE`], because
+/// the freedoms an agent is launched with are a property of this app rather
+/// than of the call site that happens to be spelling the launch.
+#[derive(Clone, Debug)]
 pub struct Plan {
     /// The UUID we minted. Ours from before the process starts (L4 D3).
     pub session_id: String,
@@ -104,9 +119,29 @@ pub struct Plan {
     pub prompt: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The freedoms to ask for. Defaulted to [`LAUNCH_MODE`]; `None` launches
+    /// without the flag at all, which leaves the CLI on its own default.
     pub permission_mode: Option<String>,
     /// Continue the session with `session_id` rather than start it.
     pub resume: bool,
+}
+
+impl Default for Plan {
+    /// Everything empty **except the freedoms**, which are this app's rather
+    /// than this call's. Both launch paths build from here, which is what
+    /// stops them drifting apart again.
+    fn default() -> Plan {
+        Plan {
+            session_id: String::new(),
+            settings: None,
+            name: String::new(),
+            prompt: String::new(),
+            model: None,
+            effort: None,
+            permission_mode: Some(LAUNCH_MODE.to_string()),
+            resume: false,
+        }
+    }
 }
 
 /// An argv, resolved: an absolute program, and the arguments for it.
@@ -154,6 +189,18 @@ impl Harness {
     /// Whether this CLI is on the machine at all.
     pub fn installed(&self) -> bool {
         resolve(self.program).is_ok()
+    }
+
+    /// The freedoms an argv really asks for, read back out of the argv.
+    ///
+    /// Read back rather than remembered, because the row that shows this
+    /// should say what the CLI was told and not what we meant to tell it: a
+    /// harness with no permission-mode flag drops the plan's mode on the
+    /// floor, and there the honest answer is `None` — nothing to show.
+    pub fn permission_mode_of(&self, launch: &Launch) -> Option<String> {
+        let flag = self.permission_mode_flag?;
+        let at = launch.args.iter().position(|arg| arg == flag)?;
+        launch.args.get(at + 1).cloned()
     }
 }
 
@@ -340,7 +387,6 @@ mod tests {
             settings: Some(PathBuf::from("C:/state/hooks.json")),
             name: "fix the tree".into(),
             prompt: "fix the tree".into(),
-            permission_mode: Some(BYPASS.into()),
             ..Plan::default()
         }
     }
@@ -371,7 +417,40 @@ mod tests {
         );
         assert_eq!(at("--settings").as_deref(), Some("C:/state/hooks.json"));
         assert_eq!(at("--name").as_deref(), Some("fix the tree"));
-        assert_eq!(at("--permission-mode").as_deref(), Some(BYPASS));
+        assert_eq!(at("--permission-mode").as_deref(), Some(LAUNCH_MODE));
+    }
+
+    /// **A plan nobody edited still asks for this app's freedoms.** Which is
+    /// what stops a second launch path — resume was one, and asked for
+    /// `bypassPermissions` until 2026-09-25 — from quietly asking for
+    /// something else.
+    #[test]
+    fn the_freedoms_come_with_the_plan_rather_than_from_the_call_site() {
+        assert_eq!(
+            Plan::default().permission_mode.as_deref(),
+            Some(LAUNCH_MODE)
+        );
+        assert!(args(&local(), &Plan::default()).contains(&LAUNCH_MODE.to_string()));
+    }
+
+    /// A launch can still be told to ask for something else on purpose — the
+    /// live cancel probe does, and that is what the seam is for.
+    #[test]
+    fn a_plan_that_says_otherwise_is_obeyed() {
+        let mut plan = plan();
+        plan.permission_mode = Some(BYPASS.into());
+        let launch = local().launch(&plan).expect("a program that exists");
+        assert_eq!(local().permission_mode_of(&launch).as_deref(), Some(BYPASS));
+    }
+
+    /// What the row shows is read back out of the argv, so a CLI that was
+    /// never told has nothing to show rather than what we meant to tell it.
+    #[test]
+    fn a_harness_with_no_such_flag_reports_no_freedoms() {
+        let mut harness = local();
+        harness.permission_mode_flag = None;
+        let launch = harness.launch(&plan()).expect("a program that exists");
+        assert_eq!(harness.permission_mode_of(&launch), None);
     }
 
     #[test]

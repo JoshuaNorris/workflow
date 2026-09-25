@@ -49,12 +49,14 @@ fn world() -> Vec<Entity> {
             parent: OURS,
             name: "fix the tree".into(),
             status: "running".into(),
+            permission_mode: Some("acceptEdits".into()),
         }),
         Entity::Session(Session {
             id: IN_THE_PROJECT,
             parent: PROJECT,
             name: "read the plan".into(),
             status: "fresh".into(),
+            permission_mode: None,
         }),
     ]
 }
@@ -243,6 +245,7 @@ fn the_session_this_client_started_is_the_one_it_ends_up_on() {
         parent: OURS,
         name: "the new one".into(),
         status: "fresh".into(),
+        permission_mode: None,
     }))));
     app.draw();
     assert_eq!(app.selected_label(), "the new one", "{}", app.dump());
@@ -309,4 +312,52 @@ fn a_request_that_could_not_be_carried_out_says_so() {
 
     app.feed(&[Key::Esc]);
     assert!(!app.quit_requested(), "and dismissing it is not quitting");
+}
+
+/// **A row says what freedoms its session got** (T13).
+///
+/// `fix the tree` was launched with `acceptEdits`; `read the plan` carries no
+/// mode at all, which is what a session launched by something with no such
+/// flag looks like. A mode nobody recorded is silence, not a placeholder.
+#[test]
+fn a_row_says_what_its_session_was_launched_with() {
+    let app = app();
+    assert!(
+        app.line_containing("fix the tree").contains("edits"),
+        "the agent's row should say what it may do:
+{}",
+        app.dump()
+    );
+    assert!(
+        !app.line_containing("read the plan").contains("edits"),
+        "and a session nobody told should say nothing:
+{}",
+        app.dump()
+    );
+}
+
+/// **The badge is the first thing to go when the row runs out of room.**
+///
+/// The row already carries a rank, a name and a state; the tag is the least of
+/// the four, and a name cut short to make space for it is the wrong trade. At
+/// this width the name still fits whole and the badge is gone.
+#[test]
+fn a_narrow_row_keeps_the_name_and_drops_the_badge() {
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 56, 24);
+    app.send(Msg::Daemon(Event::Snapshot { entities: world() }));
+    app.draw();
+    let row = app.line_containing("fix the tree");
+    assert!(
+        !row.contains("edits"),
+        "the badge should give way first:
+{}",
+        app.dump()
+    );
+    assert!(
+        row.contains("fix the tree"),
+        "and the name should survive whole:
+{}",
+        app.dump()
+    );
 }

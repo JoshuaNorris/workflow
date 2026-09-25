@@ -102,7 +102,8 @@ impl World {
             } else {
                 resolve(harness, &s.status)
             };
-            b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
+            let row = b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
+            b.launched_with(row, s.permission_mode.as_deref());
         }
     }
 }
@@ -148,6 +149,7 @@ mod tests {
             parent: EntityId(parent),
             name: name.into(),
             status: status.into(),
+            permission_mode: None,
         })
     }
 

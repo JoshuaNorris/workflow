@@ -49,6 +49,18 @@ fn quiet_shell() -> Harness {
     }
 }
 
+/// The same shell, under a harness that **does** carry a permission-mode flag.
+///
+/// The flag is the whole point: with it, what a launch asked for is in the
+/// argv and on the row, and the two launch paths can be compared.
+fn flagged_shell() -> Harness {
+    Harness {
+        permission_mode_flag: Some("--permission-mode"),
+        resume_flag: Some("--resume"),
+        ..quiet_shell()
+    }
+}
+
 struct Started {
     name: String,
     /// This daemon's own, so tests running side by side cannot read each
@@ -955,4 +967,50 @@ async fn a_session_that_stops_saying_anything_stops_claiming_to_work() {
     // And it is a guess, so anything the agent says takes it back.
     report(&at, "PreToolUse", r#"{"tool_name":"Read"}"#).await;
     client.until_status(at.session, status::RUNNING).await;
+}
+
+/// What a row says it was launched with, read the way a client reads it.
+fn freedoms(daemon: &Arc<Daemon>, session: EntityId) -> Option<String> {
+    let (entities, _) = daemon.subscribe();
+    entities.iter().find_map(|e| match e {
+        Entity::Session(row) if row.id == session => row.permission_mode.clone(),
+        _ => None,
+    })
+}
+
+/// Wait until `session` has ended, however it ended.
+async fn until_gone(daemon: &Arc<Daemon>, session: EntityId) {
+    timeout(PATIENCE, async {
+        while daemon.session(session).is_some_and(|s| s.exit().is_none()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the child exits");
+}
+
+/// **Picking a task up again asks for exactly what starting it asks for.**
+///
+/// Until 2026-09-25 it did not: starting asked for `acceptEdits` and resuming
+/// asked for `bypassPermissions`, which the CLI answers with a full-screen
+/// disclaimer that nothing in this app can accept — so a resumed session
+/// stopped dead on a modal nobody could see. The two launch paths are two
+/// functions and will stay two functions; this is what says they still agree.
+#[tokio::test]
+async fn picking_a_session_up_again_asks_for_the_same_freedoms() {
+    let at = start_in("agent-freedoms", &std::env::temp_dir(), flagged_shell()).await;
+    let started = freedoms(&at.daemon, at.session).expect("a launch that said so");
+    assert_eq!(started, wf_agent::harness::LAUNCH_MODE);
+
+    at.daemon.prompt(at.session, "exit");
+    until_gone(&at.daemon, at.session).await;
+
+    let next = at.daemon.start_again(at.session).expect("picked up again");
+    let resumed = freedoms(&at.daemon, next).expect("a launch that said so");
+    assert_eq!(
+        started, resumed,
+        "starting a task and picking one up again must ask for the same \
+         freedoms; two functions spell that launch, and this is what notices \
+         when they drift"
+    );
 }

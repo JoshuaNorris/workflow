@@ -44,6 +44,7 @@ fn session(id: EntityId, name: &str, status: &str) -> Entity {
         parent: PROJECT,
         name: name.into(),
         status: status.into(),
+        permission_mode: None,
     })
 }
 

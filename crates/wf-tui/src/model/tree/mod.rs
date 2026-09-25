@@ -348,6 +348,7 @@ impl Tree {
             kind: node.kind,
             label: node.label.clone(),
             status,
+            permission_mode: node.permission_mode.clone(),
             rolled_up,
             has_children: !node.children.is_empty(),
             collapsed,

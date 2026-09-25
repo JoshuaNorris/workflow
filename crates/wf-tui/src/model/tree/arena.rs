@@ -31,6 +31,10 @@ pub struct Node {
     /// Only a session carries a status of its own. Everything above it shows a
     /// rolled-up one.
     pub status: Option<StatusId>,
+    /// The freedoms a session was launched with, as the daemon read them back
+    /// out of its argv (T13). `None` for everything that is not a supervised
+    /// session, and for one whose CLI was never told.
+    pub permission_mode: Option<String>,
     pub children: Vec<NodeId>,
 }
 
@@ -45,6 +49,8 @@ pub struct Row {
     /// Own status for a session, rolled up for a parent; `None` only for a
     /// parent with nothing under it.
     pub status: Option<StatusId>,
+    /// As on the node: only a session has one, and only when it was said.
+    pub permission_mode: Option<String>,
     /// True when `status` came from a descendant rather than this node.
     pub rolled_up: bool,
     pub has_children: bool,
@@ -115,12 +121,20 @@ impl TreeBuilder {
             kind,
             label: label.to_string(),
             status,
+            permission_mode: None,
             children: Vec::new(),
         });
         if let Some(parent) = parent {
             self.nodes[parent.0 as usize].children.push(id);
         }
         id
+    }
+
+    /// What a session was launched with, for the node just declared. Separate
+    /// from [`TreeBuilder::keyed`] because every caller but the one building
+    /// from the wire has nothing to say here.
+    pub fn launched_with(&mut self, node: NodeId, mode: Option<&str>) {
+        self.nodes[node.0 as usize].permission_mode = mode.map(str::to_string);
     }
 
     pub fn build(self) -> Tree {

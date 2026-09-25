@@ -39,6 +39,7 @@ fn world() -> Vec<Entity> {
             parent: WORKTREE,
             name: "fix the tree".into(),
             status: "running".into(),
+            permission_mode: None,
         }),
     ]
 }

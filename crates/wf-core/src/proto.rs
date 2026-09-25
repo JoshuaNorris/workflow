@@ -47,6 +47,12 @@ pub struct Session {
     /// Opaque to the daemon and to the wire: an id from Layer 4's status
     /// table, which the client resolves.
     pub status: String,
+    /// The freedoms this session was launched with, as the CLI was told them
+    /// — read back out of its own argv, so it is what happened rather than
+    /// what was intended. `None` for a session launched without any such flag,
+    /// which is every session that is not an agent; a client shows nothing
+    /// rather than guessing at a default it cannot know.
+    pub permission_mode: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

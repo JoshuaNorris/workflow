@@ -130,6 +130,7 @@ impl Model {
         Some(SessionView {
             label: &node.label,
             status: node.status,
+            permission_mode: node.permission_mode.as_deref(),
         })
     }
 

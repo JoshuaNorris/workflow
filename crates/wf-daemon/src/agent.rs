@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wf_agent::harness::{Harness, Plan, ACCEPT_EDITS, CLAUDE_CODE};
+use wf_agent::harness::{Harness, Plan, CLAUDE_CODE};
 use wf_agent::hooks::{HookEvent, Settings};
 use wf_agent::status::Machine;
 use wf_agent::{rand, trust, worktree};
@@ -155,6 +155,7 @@ impl Daemon {
         let dir = self.state_dir();
         let mut settings = None;
         let mut registered = None;
+        let mut freedoms = None;
 
         let plan_uuid = uuid.clone();
         let started = self.start_session_with(parent, &name, |id| {
@@ -174,20 +175,17 @@ impl Daemon {
                 settings: file,
                 name: name.clone(),
                 prompt: prompt.clone(),
-                // **Not bypass** (Josh, 2026-09-24, reversing his answer of
-                // 2026-09-23). Free to edit files in the checkout it was given
-                // for that purpose; asked about everything else. The status
-                // machine handles either, so this is a value, not a fork.
-                //
-                // It also takes one of T3's two dialogs off the launch path:
-                // the bypass disclaimer is shown once per account and blocks
-                // everything behind it, and nothing in the app could answer
-                // it. What is left there is the per-directory trust question,
-                // which this does not touch.
-                permission_mode: Some(ACCEPT_EDITS.to_string()),
+                // The freedoms are not spelled here. They come with
+                // `Plan::default()` — **not bypass** (Josh, 2026-09-24,
+                // reversing his answer of 2026-09-23): free to edit files in
+                // the checkout it was given for that purpose, asked about
+                // everything else. Said in one place because saying it in two
+                // is how resume came to launch with `bypassPermissions` and
+                // stop dead on a disclaimer nothing here can answer.
                 ..Plan::default()
             };
             let launch = harness.launch(&plan)?;
+            freedoms = harness.permission_mode_of(&launch);
             Ok(Spawn {
                 program: launch.program,
                 args: launch.args,
@@ -209,6 +207,7 @@ impl Daemon {
                 return Err(e);
             }
         };
+        self.note_freedoms(id, freedoms);
         self.agents.lock().expect("agents lock").insert(
             id,
             Agent {

@@ -234,6 +234,9 @@ impl Daemon {
                 parent,
                 name,
                 status: ALIVE.to_string(),
+                // Not known yet: the argv this is about does not exist until
+                // `make` has run. Filled in by `note_freedoms` afterwards.
+                permission_mode: None,
             })
         });
         let what = match make(id) {
@@ -337,6 +340,28 @@ impl Daemon {
             let _ = self.deltas.send(Event::Upserted(row));
         }
         self.persist();
+    }
+
+    /// Record what freedoms a session was launched with (T13).
+    ///
+    /// Set once, just after the launch, because the row exists before the argv
+    /// does and this is read back out of the argv — what the CLI was actually
+    /// told, rather than what we meant to tell it. A launch that said nothing
+    /// about permissions leaves the row saying nothing about them.
+    pub(crate) fn note_freedoms(&self, id: EntityId, mode: Option<String>) {
+        if mode.is_none() {
+            return;
+        }
+        let mut world = self.world.lock().expect("world lock");
+        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
+            return;
+        };
+        if row.permission_mode == mode {
+            return;
+        }
+        row.permission_mode = mode;
+        let row = Entity::Session(row.clone());
+        let _ = self.deltas.send(Event::Upserted(row));
     }
 
     fn exited(&self, id: EntityId, code: Option<i32>) {
