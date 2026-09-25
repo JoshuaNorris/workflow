@@ -145,8 +145,9 @@ fn a_recording_split_anywhere_draws_the_same_screen() {
 /// between "nobody knows" and "nobody said".
 #[test]
 fn every_recording_says_how_it_was_made() {
-    // Anything a reader would have to guess at otherwise, and nothing that
-    // could be worked out from the file itself.
+    // Everything a reader would otherwise have to guess at — plus `size`,
+    // which is the one line that can be checked rather than believed, because
+    // the file name says it too.
     const REQUIRED: &[&str] = &[
         "program", "version", "machine", "recorded", "size", "recorder", "ran",
     ];

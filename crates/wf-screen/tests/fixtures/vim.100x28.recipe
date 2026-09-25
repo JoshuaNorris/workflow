@@ -5,19 +5,24 @@
 program = vim
 version = VIM 9.1 (2024 Jan 02), Ubuntu package 2:9.1.0016-1ubuntu7.20. Not in the log; this is what the machine has today (2026-09-25), one day after the recording.
 machine = Ubuntu 24.04.4 LTS under WSL2 (kernel 6.6.87.2), on codingjosh
-recorded = 2026-09-24, re-recorded the same day through the Rust recorder (b3aa823)
+recorded = 2026-09-24, re-recorded the same day through the Rust recorder (b3aa823, which touched this fixture and `top` and no others)
 size = 100x28
 recorder = cargo run -p wf-daemon --example record
 ran = vim /tmp/conform.txt
 ran_for = unknown
 cwd = unknown
 
-# In this order, from the log. The delays are unknown.
+# In this order, from the log. Every delay is unknown.
 send = :set number\r
 send = G
 send = ihello from a fixture\e
 send = :set list\r
 
-note = The file it opened was 60 lines and 471 bytes — vim says so in the log's first line — and every line of it reads `line N`. So it was `seq 1 60 | sed 's/^/line /' > /tmp/conform.txt`, or something that produced exactly that. The file itself is gone: WSL clears /tmp between boots, and it was not there when this was written down (2026-09-25).
-note = vim was still running when the recording ended. The recorder takes the log before the kill, which is why the fixture is an editor rather than vim's "Caught deadly signal HUP" over the top of one — that bug is what b3aa823 fixed.
-note = Deterministic, unlike the other Linux two: the same file, the same keys and the same vim draw the same screen.
+# A line that reproduces the content today. **The timings in it are chosen,
+# not recorded**, and so is the `--for`: what matters is that each key lands
+# after vim has finished drawing the last one.
+command = cargo run -p wf-daemon --example record -- --out crates/wf-screen/tests/fixtures/vim.100x28.log --cols 100 --rows 28 --for 6000 --send '800::set number\r' --send '1600:G' --send '2400:ihello from a fixture\e' --send '3200::set list\r' -- vim /tmp/conform.txt
+
+note = The file it opened was 60 lines and 471 bytes — vim says so in the log's first line — and every line of it reads `line N`, which is exactly 471 bytes. So it was `seq 1 60 | sed 's/^/line /' > /tmp/conform.txt`, or something that produced the same file. The file itself is gone: WSL clears /tmp between boots, and it was not there when this was written down (2026-09-25).
+note = vim was still running when the recording ended. The recorder takes the log before the kill, which is why the fixture is an editor rather than vim's "Caught deadly signal HUP" over the top of one — that bug is what b3aa823 fixed, and re-recording this fixture is how it was found.
+note = Deterministic, unlike the other two Linux fixtures: the same file, the same keys and the same vim draw the same screen.

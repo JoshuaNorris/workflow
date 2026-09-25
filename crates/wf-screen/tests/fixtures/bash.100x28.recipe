@@ -5,21 +5,27 @@
 program = bash
 version = GNU bash 5.2.21(1)-release (x86_64-pc-linux-gnu), Ubuntu package 5.2.21-2ubuntu4. The log's own `bash-5.2$` prompt says 5.2; the patch level is this machine's today (2026-09-25), one day after the recording.
 machine = Ubuntu 24.04.4 LTS under WSL2 (kernel 6.6.87.2), on codingjosh
-recorded = 2026-09-24, re-recorded the same day through the Rust recorder (b3aa823)
+recorded = 2026-09-24
 size = 100x28
-recorder = cargo run -p wf-daemon --example record
+recorder = scripts/record.py, **which is no longer in the tree**. See the note below: this is the one fixture that was not made by the recorder the repo still has.
 ran = bash --norc --noprofile -i
-ran_for = at least long enough for four commands; the exact `--for` is unknown
+ran_for = unknown
 cwd = unknown
 
-# In this order, from the log. Only the first is written down anywhere (the
-# README of 295e26b, at 800ms); the rest are recovered from the log and their
-# delays are unknown.
+# In this order, from the log. Every delay is unknown; see the note about the
+# README's 800ms, which is not evidence about this recording.
 send = ls --color=always /etc | head -24\r
 send = /tmp/colours.sh\r
 send = seq 1 40 | paste -sd" " -\r
 send = exit\r
 
-note = `/tmp/colours.sh` is gone — WSL clears /tmp between boots, and it was not there when this was written down (2026-09-25). What it printed is in the log, so the script can be rebuilt from it; README.md carries that reconstruction. It is a reconstruction and not the original.
+# A line that reproduces the content today, through the recorder the repo has.
+# **The timings in it are chosen, not recorded** — any gap long enough for the
+# previous command to finish drawing does the same job.
+command = cargo run -p wf-daemon --example record -- --out crates/wf-screen/tests/fixtures/bash.100x28.log --cols 100 --rows 28 --for 8000 --send '800:ls --color=always /etc | head -24\r' --send '2000:/tmp/colours.sh\r' --send '3200:seq 1 40 | paste -sd" " -\r' --send '4400:exit\r' -- bash --norc --noprofile -i
+
+note = **Recorded with `scripts/record.py`, and never re-recorded.** git is clear about it: the blob is byte-identical to the one added in 295e26b, and b3aa823 — the commit that deleted the Python recorder and re-recorded the Linux fixtures — touched `top` and `vim` and not this one. So the tool that made this fixture is gone from the tree, and the difference that tool had matters when reading the log: it did not answer the child's questions. bash asks none, so nothing here is missing an answer, but a re-recording through the Rust recorder is not the same instrument.
+note = The commands are recovered from the log, which echoes each one at the prompt. The current README shows a `record` invocation for bash with `--for 8000` and an 800ms first send; that block was written in b3aa823 as an *instruction for re-recording*, not a record of this fixture, so it is not evidence and is not repeated here as one.
+note = `/tmp/colours.sh` is gone — WSL clears /tmp between boots, and it was not there when this was written down (2026-09-25). What it printed is in the log, so the script can be rebuilt from it; README.md carries that reconstruction, checked byte for byte against the log. It is a reconstruction and not the original.
 note = The `/etc` listing is this machine's `/etc`. A re-recording anywhere else draws a different screen, and that is most of the fixture's first page.
-note = The child left on its own, on `exit`, so the recorder drained it rather than killing it.
+note = The child left on its own, on `exit`, so the recording ends where bash ended and none of the teardown is ours.

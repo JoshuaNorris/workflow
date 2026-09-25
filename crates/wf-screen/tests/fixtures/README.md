@@ -34,13 +34,18 @@ refuses a recording that has no recipe, so a new fixture arrives with its
 provenance or it does not arrive.
 
 They were written on 2026-09-25, a day after the recordings, and most of what
-is in them was **recovered** — from the first README (295e26b), from the
-recorder's own documentation, and mostly from the logs themselves, which carry
-the version banners, the prompts, the commands as they were echoed, and in
-`top`'s case the clock that gives away its refresh interval. Where a thing is
-genuinely not recoverable — the delays between keystrokes, the `--for` a
-recording ran with, the directory two of them ran in — the recipe says
-`unknown` rather than a plausible-looking number.
+is in them was **recovered** — from the recorder's own usage block, from what
+git says about which commit touched which fixture, and mostly from the logs
+themselves, which carry the version banners, the prompts, the commands as they
+were echoed, and in `top`'s case the clock that gives away its refresh
+interval. Where a thing is genuinely not recoverable — most of the delays
+between keystrokes, three of the five `--for`s, the directory three of them ran
+in — the recipe says `unknown` rather than a plausible-looking number.
+
+Each recipe also carries one `command` line that can be pasted and run. Where
+its timings are chosen rather than recorded, the recipe says so on the line
+above: the `send` lines are the record, the `command` line is a way to
+reproduce the content.
 
 **The versions matter more than the recipes do.** A fixture is a picture of one
 version of one program. When `vim` 9.2 or Claude Code 2.2 draws its screen
@@ -61,15 +66,22 @@ logs**, not the originals:
 
     seq 1 60 | sed 's/^/line /' > /tmp/conform.txt
 
-`/tmp/colours.sh`, which `bash` ran. Every escape below is in the log; the
-shape of the script around them is not:
+`/tmp/colours.sh`, which `bash` ran. Every escape and every byte of text below
+is checked against the log; the shape of the script around them is not:
 
     #!/bin/sh
     printf '\033[31mred\033[0m \033[1;32mbold green\033[0m \033[4munderline\033[0m \033[7mreverse\033[0m\n'
     printf '\033[38;5;208m256-colour orange\033[0m \033[38;2;120;200;255mtruecolour\033[0m\n'
     printf '\033[3mitalic\033[0m \033[9mstrikethrough\033[0m \033[2mdim\033[0m\n'
-    printf 'wide: 日本語 and combining: é\n'
+    printf 'wide: 日本語 and combining: e\314\201\n'
     printf 'tab\tseparated\tcolumns\n'
+
+**That last accent is `e` followed by U+0301** — the two octal escapes are its
+UTF-8 bytes, `cc 81`, and `/bin/sh` writes them as they stand (checked). A
+combining mark is the whole reason that line is in the fixture at all: a
+precomposed `é` is one code point that needs none of the behaviour being
+tested, so a reconstruction that quietly swapped one for the other would
+reproduce the screen and lose the case.
 
 ## What is not here
 
@@ -84,19 +96,37 @@ shape of the script around them is not:
 
 ## How the recordings were made
 
-One recorder, `crates/wf-daemon/examples/record.rs`, on both platforms. It is
-the daemon's own path: the same PTY crate, with a `Screen` answering the child
-while it runs, so what it captures is what a session would have seen. Without
-the answering, a Windows child never gets past its startup cursor query and the
+`crates/wf-daemon/examples/record.rs` made four of the five. It is the daemon's
+own path: the same PTY crate, with a `Screen` answering the child while it
+runs, so what it captures is what a session would have seen. Without the
+answering, a Windows child never gets past its startup cursor query and the
 fixture is empty; on unix nothing blocks, but the child still behaves
-differently when its questions go unanswered, which is why the Linux fixtures
-were re-recorded through this one in full.
+differently when its questions go unanswered, which is why `vim` and `top` were
+re-recorded through it.
+
+**`bash.100x28` is the fifth, and it was made by a tool that is gone.** There
+was a second recorder, `scripts/record.py`, for the Ubuntu before it had a Rust
+toolchain; `b3aa823` installed one, re-recorded `vim` and `top`, and deleted
+the Python. It did not re-record `bash` — the blob is byte-identical to the one
+added in `295e26b` — so that fixture is the only one here whose recorder is not
+in the tree, and the only one recorded by something that never answered the
+child. (bash asks nothing, so nothing in that log is waiting for an answer.) An
+earlier version of this file said the Linux fixtures were all re-recorded. They
+were not.
+
+Each fixture's `.recipe` carries the command for that fixture. A recording is
+made like this:
 
     cargo run -p wf-daemon --example record -- \
         --out crates/wf-screen/tests/fixtures/bash.100x28.log \
         --cols 100 --rows 28 --for 8000 \
         --send '800:ls --color=always /etc | head -24\r' \
         -- bash --norc --noprofile -i
+
+That block is an example of the shape, **not a record of how `bash.100x28` was
+made** — it was written in `b3aa823`, after that fixture, for a re-recording
+that never happened, which is why its `--for` and its 800ms appear in the recipe
+as `unknown` rather than as evidence.
 
 **The log ends where the watching ends.** A child we stop is sent a hangup, and
 a full-screen program answers one by leaving the alternate screen and saying so;
@@ -119,20 +149,22 @@ changes every week is a golden nobody reads. The two that *are* deterministic
 So: re-record deliberately, one fixture at a time, when there is a question to
 answer — a new version of a CLI, a suspicious diff, a new emulator.
 
-1. Read the fixture's `.recipe`. It has the program, the size, and what was
-   typed.
+1. Read the fixture's `.recipe`. It has the program, the size, what was typed,
+   and any scratch file the recording needs — `bash` and `vim` each want one
+   back in `/tmp` first.
 2. Check the version you are about to record against the `version` line. If it
    has moved, that is the interesting part, and it belongs in the commit
    message.
-3. Run the recorder with that `ran` line and those `send` lines, writing to the
-   same `.log` path. Delays are the recorder's `--send MS:TEXT`; where the
-   recipe says the timing is unknown, anything long enough for the previous
-   command to settle will do.
+3. Paste the recipe's `command` line and run it. It writes to the same `.log`
+   path. Where the recipe says a delay is unknown, that line has one chosen for
+   it — anything long enough for the previous command to finish drawing does
+   the same job.
 4. `WORKFLOW_BLESS=1 cargo test -p wf-screen --test conform` to rewrite the
    golden, and **read the diff**. A golden nobody read is a golden that records
    a bug.
-5. Update the `.recipe`: the new version, the new date, and anything the new
-   recording does differently.
+5. Update the `.recipe`: the new version, the new date, the delays you actually
+   used — they stop being unknown the moment somebody records them — and
+   anything the new recording does differently.
 
 ## The scroll-region rule is not a fixture
 

@@ -9,16 +9,20 @@ recorded = 2026-09-24
 size = 120x30
 recorder = cargo run -p wf-daemon --example record
 ran = powershell.exe -NoProfile
-ran_for = unknown
+ran_for = 6000ms
 cwd = C:\Users\Josh\Desktop\Workflow
 
-# In this order, from the log. The delays between them are not recorded
-# anywhere; any gap long enough for the previous command to finish drawing
-# gives the same content.
-send = Get-ChildItem\r
-send = Write-Host -ForegroundColor Green hello; Write-Host -ForegroundColor Red world\r
-send = exit\r
+# In this order, from the log. The first delay is from the recorder's own
+# usage block; the other two are unknown.
+send = 800:Get-ChildItem\r
+send = unknown:Write-Host -ForegroundColor Green hello; Write-Host -ForegroundColor Red world\r
+send = unknown:exit\r
 
-note = Recovered from the log itself and from the command in the first version of README.md (295e26b). The keystrokes appear in the log one character at a time because PSReadLine redraws the whole command line per keystroke, not because they were sent that way.
-note = The child left on its own, on `exit`, so the recorder drained it rather than killing it and none of the teardown is ours.
+# A line that reproduces the content today. The two delays marked unknown above
+# are chosen here, not recorded.
+command = cargo run -p wf-daemon --example record -- --out crates/wf-screen/tests/fixtures/powershell.120x30.log --cols 120 --rows 30 --for 6000 --send '800:Get-ChildItem\r' --send '2500:Write-Host -ForegroundColor Green hello; Write-Host -ForegroundColor Red world\r' --send '4000:exit\r' -- powershell.exe -NoProfile
+
+note = `--for 6000`, `--cols 120 --rows 30`, `powershell.exe -NoProfile` and the 800ms `Get-ChildItem` are the usage block in `crates/wf-daemon/examples/record.rs`, written in the same commit that added this fixture (295e26b) and agreeing with it on program and size. It is a documentation example rather than a log of the run, and it shows only the first of the three sends — so it is good evidence and not a transcript.
+note = The other two commands are recovered from the log, which echoes them at the prompt. They appear one character at a time because PSReadLine redraws the whole command line per keystroke, not because they were sent that way.
+note = The child left on its own, on `exit`, so the recording ends where PowerShell ended and none of the teardown is ours.
 note = Re-recording it in a different directory changes the `Get-ChildItem` listing, which is most of the fixture. To compare like with like, run it in this repository's root.

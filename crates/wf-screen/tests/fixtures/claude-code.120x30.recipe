@@ -12,12 +12,16 @@ ran = claude
 ran_for = unknown
 cwd = C:\Users\Josh\Desktop\Workflow
 
-# Two whole turns. The delays are not recorded; the second prompt went in after
-# the first turn had finished, which is what the fixture shows.
+# Two whole turns. The delays are unknown; what the log shows is that the
+# second prompt went in after the first turn had finished.
 send = reply with only the word pong and nothing else\r
 send = count slowly from 1 to 40, one number per line\r
 
-note = Recovered from the log itself; the version, the model, the effort, the working directory and the prompts are all drawn on the screen it recorded.
+# A line that reproduces the shape of it today. **The timings and the `--for`
+# are chosen, not recorded**, and the CLI's answers will differ anyway.
+command = cargo run -p wf-daemon --example record -- --out crates/wf-screen/tests/fixtures/claude-code.120x30.log --cols 120 --rows 30 --for 60000 --send '3000:reply with only the word pong and nothing else\r' --send '25000:count slowly from 1 to 40, one number per line\r' -- claude
+
+note = Recovered from the log itself; the version, the model, the effort, the working directory and both prompts are all drawn on the screen it recorded.
 note = It was launched from inside another Claude Code session, so the pane carries that CLI's own warning about an inherited `CLAUDE_CODE_CHILD_SESSION` marker and transcript saving being off. That line is part of the golden. A re-recording from a plain terminal will not have it.
 note = This is the recording that answered T11 — no `OSC 9;4` anywhere in it — and it was taken before the recorder learned to stop recording before it kills, so it carries a few bytes of the CLI's own shutdown at the end. Kept as it is, because it is the evidence.
 note = Every re-recording of this differs: the spinner words, the timings, the token counts and the tips are all new each time. Re-record it to answer a question about a new version of the CLI, not to keep it fresh.

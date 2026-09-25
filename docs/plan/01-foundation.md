@@ -569,8 +569,35 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
 
   *Not done:* **htop** is not on the Ubuntu, so `top` covers that ground instead. There is no
   Linux recording of Claude Code, because the `claude` on that machine's `PATH` is the Windows one
-  reached through `/mnt/c`. And nothing runs the recorders on a schedule — a fixture ages the day
-  the CLI's UI changes, and nothing will say so (**T19**).
+  reached through `/mnt/c`.
+
+  **~~And nothing runs the recorders on a schedule~~ — and still does not, on purpose** *(T19,
+  2026-09-25)*. Three of the five fixtures produce a different result every time they are made, so
+  a schedule would have traded a stale golden for a churning one. What was actually missing was
+  smaller and more useful: **every recording now says what it is a picture of.** A sidecar per
+  fixture with the program and its version, the machine, the date, the exact command, the sends in
+  order, and one pasteable command line that reproduces it. Re-recording is a written procedure a
+  person follows, and that is the whole of the automation.
+
+  **The check is the part that makes it stick:** a recording without a sidecar fails the suite, by
+  name, with the message saying what to write. That is a standing rule this milestone did not ask
+  for and it binds whoever adds a sixth fixture — kept deliberately, because a set of recipes is
+  worthless the moment one fixture arrives without one. The sidecar also carries the terminal size,
+  which is the one field that can be *checked* rather than believed: it is in the file name too,
+  and the two must agree.
+
+  **What the recovery turned up about this entry's own claims.** Nearly everything was recoverable
+  from the logs themselves — PowerShell's banner, `bash-5.2$`, Claude Code printing its own
+  version, vim's keystrokes echoed in the ruler, top's one-second clock giving up its `-d 1`, and a
+  471-byte file that is `seq 1 60` to the byte. Two things were not, and they are the correction:
+  the claim above that "the Linux fixtures are now the same animal as the Windows ones" is **true
+  of four of the five and not of `bash`**, whose log is byte-identical to the day it was first
+  recorded, by a Python recorder that was deleted from the tree in the same commit that re-recorded
+  the other two. So bash is the one fixture whose recorder no longer exists, and its sidecar says
+  so. And two scratch files the recordings depended on are gone from `/tmp`; they are rebuilt in
+  the README from the log bytes and labelled as reconstructions — one of which was initially
+  rebuilt with a precomposed accent where the log has a combining one, which would have quietly
+  dropped the very case that line exists to cover.
 
 *(M1.7 was here; it is **R2** in the restore series below.)*
 
