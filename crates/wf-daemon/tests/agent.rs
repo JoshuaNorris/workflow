@@ -160,6 +160,18 @@ struct Client {
     out: tokio::io::WriteHalf<ClientStream>,
     events: tokio::sync::mpsc::Receiver<Event>,
     grid: Grid,
+    /// Whether this client ever asked for a screen.
+    ///
+    /// Recorded so that a failure does not print a blank pane as though it
+    /// were evidence. Most tests here never attach — they watch rows, not
+    /// screens — and the pane a panic used to print for those was the 1×1 grid
+    /// `connect` starts with, which looks exactly like a child that drew
+    /// nothing. One `ubuntu-latest` failure was read that way for an hour.
+    attached: bool,
+    /// How many screens have actually arrived. Asking is not being answered:
+    /// until the first frame lands the grid is still that 1×1 blank, whether
+    /// or not anyone attached.
+    frames: usize,
 }
 
 impl Client {
@@ -188,6 +200,8 @@ impl Client {
             out,
             events,
             grid: Grid::blank(1, 1),
+            attached: false,
+            frames: 0,
         };
         assert!(matches!(client.next().await, Event::Welcome { .. }));
         client.send(Request::Subscribe).await;
@@ -199,12 +213,32 @@ impl Client {
     }
 
     async fn attach(&mut self, session: EntityId) {
+        self.attached = true;
         self.send(Request::Attach {
             session,
             cols: 120,
             rows: 12,
         })
         .await;
+    }
+
+    /// The pane as a failure should report it: the screen if one ever arrived,
+    /// and otherwise the reason there is none.
+    ///
+    /// **Asking for a screen is not being sent one**, which is the narrower
+    /// half of the same trap: a test that attaches and then fails before the
+    /// first frame lands would print the 1×1 starting grid and call it a pane.
+    /// So the frames are counted, not the request.
+    fn pane_or_why_not(&self) -> String {
+        match (self.attached, self.frames) {
+            (_, 1..) => self.text(),
+            (true, 0) => "(attached, but no frame has arrived, so there is no pane — \
+                          nothing here says whether the child drew anything)"
+                .to_string(),
+            (false, 0) => "(this client never attached, so there is no pane — nothing \
+                           here says whether the child drew anything)"
+                .to_string(),
+        }
     }
 
     fn text(&self) -> String {
@@ -246,6 +280,7 @@ impl Client {
         let event = self.events.recv().await?;
         if let Event::Screen(frame) = &event {
             self.grid.apply(frame);
+            self.frames += 1;
         }
         Some(event)
     }
@@ -313,6 +348,24 @@ impl Client {
     }
 
     async fn until_status_within(&mut self, session: EntityId, want: &str, patience: Duration) {
+        if let Err(seen) = self.reaching(session, want, patience).await {
+            panic!(
+                "never said {want:?}; it said {seen:?}. The pane held:
+{}",
+                self.pane_or_why_not()
+            )
+        }
+    }
+
+    /// The same wait, with the failure handed back instead of panicked on: the
+    /// statuses the row did say. For a test that has more to add about *why*
+    /// than the row and the pane can say between them.
+    async fn reaching(
+        &mut self,
+        session: EntityId,
+        want: &str,
+        patience: Duration,
+    ) -> Result<(), Vec<String>> {
         let mut seen = Vec::new();
         timeout(patience, async {
             loop {
@@ -340,13 +393,7 @@ impl Client {
             }
         })
         .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "never said {want:?}; it said {seen:?}. The pane held:
-{}",
-                self.text()
-            )
-        });
+        .map_err(|_| seen)
     }
 }
 
@@ -778,14 +825,35 @@ fn busy_shell() -> Harness {
             &[
                 "-NoProfile",
                 "-Command",
-                "Write-Host -NoNewline ([char]27 + ']9;4;1;0' + [char]7); Start-Sleep -Seconds 10",
+                "Write-Host -NoNewline ([char]27 + ']9;4;1;0' + [char]7); Write-Host 'busy'; \
+                 Start-Sleep -Seconds 10",
             ]
         } else {
-            &["-c", "printf '\x1b]9;4;1;0\x07'; sleep 10"]
+            &[
+                "-c",
+                "printf '\x1b]9;4;1;0\x07'; printf 'busy\\n'; sleep 10",
+            ]
         },
         ..quiet_shell()
     }
 }
+
+/// The word the busy shell prints after its escape, and why it prints one.
+///
+/// An `OSC 9;4` draws nothing, so a session that received it looks exactly
+/// like one that received nothing at all. With a visible word behind it the
+/// two come apart: a blank pane means no byte of the child's output ever
+/// reached the emulator, and `busy` on the pane means the child's output did
+/// reach it.
+///
+/// **It holds by ordering, not by arriving together.** The shell writes the
+/// escape and the word as two writes, and the reader may well see them as two
+/// chunks; what makes the word evidence is that it was written *after* the
+/// escape, through the same pipe, into the same parser. The parser is
+/// stateful and `Screen::progress` latches what it finds, so an escape split
+/// across chunks is scanned exactly as one that is not. The word on the pane
+/// means the escape went in ahead of it.
+const BUSY: &str = "busy";
 
 #[tokio::test]
 async fn the_progress_signal_reaches_the_row() {
@@ -794,11 +862,68 @@ async fn the_progress_signal_reaches_the_row() {
     // the emulator, into a typed event, onto the row. No hook is involved —
     // this harness does not have one — so the row moving at all is the signal
     // arriving.
+    //
+    // **What a failure has to say, because one said none of it.** The row and
+    // the client's pane between them cannot tell a child that never ran from
+    // one that ran and was not heard — and on 2026-09-25 a `ubuntu-latest`
+    // failure said `["fresh", "terminated"]` over an empty pane, which is what
+    // both look like. So the diagnosis is assembled here from the daemon's own
+    // side of the session: the pane it actually holds, what the child exited
+    // with, and how long since it last said anything.
+    //
+    // **And what the machine says against what the row says**, because the
+    // four ways this can fail past the emulator read identically from out
+    // here: the scanner not latching, the event never raised, `progress`
+    // finding no agent, and the machine refusing what it was told. `None`
+    // separates the third from the rest outright; a machine that says
+    // `running` over a row that never did separates the fourth. What is left
+    // is the first two, and the daemon's log now names which (see
+    // `Daemon::progress`).
     let at = start_in("agent-progress", &std::env::temp_dir(), busy_shell()).await;
     let mut client = Client::connect(&at.name).await;
-    client
-        .until_status_within(at.session, status::RUNNING, Duration::from_secs(30))
-        .await;
+    let Err(seen) = client
+        .reaching(at.session, status::RUNNING, Duration::from_secs(30))
+        .await
+    else {
+        return;
+    };
+    let session = at.daemon.session(at.session);
+    let told = match &session {
+        Some(live) => {
+            let pane = pane(live);
+            let said = if pane.trim().is_empty() {
+                format!(
+                    "nothing at all — the pane is blank, so no byte of its output \
+                     reached the emulator (it would say {BUSY:?} if any had)"
+                )
+            } else {
+                format!("this, so its output did reach the emulator:\n{pane}")
+            };
+            format!(
+                "the child exited with {:?} and last spoke {:?} ago; it said {said}",
+                live.exit(),
+                live.silent_for(),
+            )
+        }
+        None => "the daemon has no session by that id at all".to_string(),
+    };
+    let machine = match at.daemon.supervised_status(at.session) {
+        None => "nothing supervises that row, so a progress signal had nowhere to go".to_string(),
+        Some(status) if Some(status) == seen.last().map(String::as_str) => {
+            format!("its machine also says {status:?}, so it was never told anything else")
+        }
+        Some(status) => format!(
+            "its machine says {status:?} while the row says {:?}, so the machine moved \
+             and the change did not arrive",
+            seen.last().map(String::as_str)
+        ),
+    };
+    panic!(
+        "never said {:?}; it said {seen:?}.
+{told}
+And {machine}.",
+        status::RUNNING
+    );
 }
 
 /// **Nothing reports a cancelled turn.** (T18, from T11. Run 2026-09-24.)
