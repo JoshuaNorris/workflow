@@ -53,6 +53,15 @@ pub struct Daemon {
     deltas: broadcast::Sender<Event>,
     /// The supervised sessions, by the same id their row has — which is also
     /// the id in their hook URL, so nothing has to be correlated.
+    ///
+    /// Two rules, both written up on [`Daemon::tick`], which is the code that
+    /// obeys them and reads as over-careful until you know why.
+    ///
+    /// **Never held across a look into [`Daemon::sessions`]**, directly or
+    /// through [`Daemon::session`]: the one nesting in this tree runs the
+    /// other way and a reverse would deadlock with no timeout (T23). And **an
+    /// agent may exist before its session does**, so anything walking this map
+    /// must tolerate a `None` from `session`.
     pub(crate) agents: Mutex<HashMap<EntityId, Agent>>,
     /// Set once, by whoever bound the port. Without it an agent still launches;
     /// it just has no way to say what it is doing.
@@ -247,6 +256,14 @@ impl Daemon {
             }
         };
         let daemon: Weak<Daemon> = Arc::downgrade(self);
+        // **`make` has run; from the next line the child can already be
+        // talking**, because a session starts its child and its reader thread
+        // together — so only what `make` put in place will hear it. Two things
+        // rest on that: `Daemon::start_agent_with` registers the agent inside
+        // `make`, and the test that guards it (`agent::launch`, "known before
+        // its child can say anything") pins the old window shut by holding the
+        // sessions map, which is taken *below* the spawn. Take it above and
+        // that test still passes while guarding nothing.
         let spawned = Session::spawn(id, &what, OPENING_SIZE, move |event| {
             let Some(daemon) = daemon.upgrade() else {
                 return;
@@ -370,8 +387,19 @@ impl Daemon {
         // attaching to read the last screen, the timer coming round — is
         // refused once it knows, and every one of those would otherwise repaint
         // a dead session as working, finished or read.
+        //
+        // A machine that is not here to be told is therefore worth a line: the
+        // reader is still draining behind the waiter, and a progress byte out
+        // of that buffer, handed to a machine that never heard this, repaints
+        // a dead row as running.
         if let Some(agent) = self.agents.lock().expect("agents lock").get_mut(&id) {
             agent.machine.exited();
+        } else {
+            crate::log(format_args!(
+                "session {} exited with no status machine to tell. Ordinary for a plain \
+                 shell; for an agent it means nothing refuses what its output says next",
+                id.0
+            ));
         }
         // The row stays — its last screen is worth reading — and so does what
         // we know about it, because the conversation can still be picked up

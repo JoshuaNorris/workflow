@@ -108,6 +108,7 @@ impl Daemon {
         let mut settings = None;
         let mut registered = None;
         let mut freedoms = None;
+        let mut minted = None;
         let started = self.start_session_with(parent, &name, |id| {
             let file = match &hooks {
                 Some(server) => {
@@ -133,6 +134,21 @@ impl Daemon {
             };
             let launch = harness.launch(&plan)?;
             freedoms = harness.permission_mode_of(&launch);
+            // **Before the session, and so before the child** — the same rule
+            // as a first launch, for the same reason: the reader thread goes
+            // up with the session, and whatever the child says in its first
+            // instants reaches a daemon that does not yet know this row is an
+            // agent at all. [`Daemon::start_agent_with`] says what gets lost.
+            self.agents.lock().expect("agents lock").insert(
+                id,
+                Agent {
+                    machine: Machine::new(),
+                    settings: settings.clone(),
+                    uuid: uuid.clone(),
+                    harness,
+                },
+            );
+            minted = Some(id);
             Ok(Spawn {
                 program: launch.program,
                 args: launch.args,
@@ -142,10 +158,13 @@ impl Daemon {
         });
         // The same unwind the first launch does: a token nobody can report on
         // and a file with that token in it should not outlive a launch that
-        // never happened.
+        // never happened — and nor should the registration above.
         let started = match started {
             Ok(started) => started,
             Err(e) => {
+                if let Some(id) = minted {
+                    self.agents.lock().expect("agents lock").remove(&id);
+                }
                 if let (Some(server), Some(agent)) = (&hooks, registered) {
                     server.forget(agent);
                 }
@@ -156,21 +175,11 @@ impl Daemon {
             }
         };
         self.note_freedoms(started, freedoms);
-        let uuid = {
-            let mut agents = self.agents.lock().expect("agents lock");
-            // The old row keeps its screen but stops being the one that owns
-            // the conversation, so nothing can resume it twice.
-            agents.remove(&session).map(|a| a.uuid).unwrap_or(uuid)
-        };
-        self.agents.lock().expect("agents lock").insert(
-            started,
-            Agent {
-                machine: Machine::new(),
-                settings,
-                uuid,
-                harness,
-            },
-        );
+        // The old row keeps its screen but stops being the one that owns the
+        // conversation, so nothing can resume it twice. The uuid it owned is
+        // already on the new row: it was read at the top of this function,
+        // which is where a resume finds out what to resume.
+        self.agents.lock().expect("agents lock").remove(&session);
         Ok(started)
     }
 }

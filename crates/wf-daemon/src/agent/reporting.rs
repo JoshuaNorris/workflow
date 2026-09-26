@@ -38,6 +38,24 @@ impl Daemon {
         self.agents.lock().expect("agents lock").contains_key(&id)
     }
 
+    /// What this session's status machine says right now, and `None` for a
+    /// session nothing supervises.
+    ///
+    /// The row says the same thing a moment later, so this is not for deciding
+    /// anything — it is for **telling apart the ways a row can fail to move**,
+    /// which from outside all look identical. `None` means the signal had
+    /// nowhere to go; a status that differs from the row means the machine
+    /// moved and the change did not arrive; the same status as the row means
+    /// the machine was never told. Three answers where there was one, and the
+    /// day that cost is written up on [`Daemon::progress`].
+    pub fn supervised_status(&self, id: EntityId) -> Option<&'static str> {
+        self.agents
+            .lock()
+            .expect("agents lock")
+            .get(&id)
+            .map(|agent| agent.machine.status())
+    }
+
     /// A report from an agent.
     pub fn on_hook(&self, id: EntityId, event: HookEvent) {
         let now = Instant::now();
@@ -57,11 +75,27 @@ impl Daemon {
     }
 
     /// The child said whether it is busy. Only a supervised session cares.
+    ///
+    /// **A signal with no agent to give it to is said out loud rather than
+    /// dropped.** For a plain shell that is the ordinary answer and the line
+    /// is a curiosity; for a row that *is* an agent it is a bug, and it was
+    /// one — registration used to happen after the session, so the first thing
+    /// a fast child said arrived before the map knew the row, and a signal
+    /// that is sent once was gone (see [`Daemon::start_agent_with`]). The
+    /// silence is what made that cost a day: there is no channel and no queue
+    /// behind this, so a line here is the only trace such a loss can leave.
     pub(crate) fn progress(&self, id: EntityId, busy: bool) {
         let now = Instant::now();
         let next = {
             let mut agents = self.agents.lock().expect("agents lock");
             let Some(agent) = agents.get_mut(&id) else {
+                crate::log(format_args!(
+                    "session {} says it is {}, and nothing here knows it as an agent, so no \
+                     row moves. Ordinary for a plain shell; for an agent it means this was \
+                     reached before it was registered, and a progress signal is sent once",
+                    id.0,
+                    if busy { "busy" } else { "idle" },
+                ));
                 return;
             };
             agent
@@ -98,8 +132,25 @@ impl Daemon {
     /// needs a clock and a screen, and the machine has neither by design. What
     /// crosses the seam is still a typed fact: this one went quiet.
     ///
-    /// The silences are read before the agents are locked for writing, so a
-    /// session's own lock is never taken while the map is held.
+    /// **The long way round, on purpose, and here is the why.** The ids are
+    /// copied out, the silences are read with nothing locked, and only then is
+    /// the map taken for writing. Written the short way — one pass, asking
+    /// `session` inside the loop — it would hold `agents` across a look into
+    /// `sessions`, and that nesting is forbidden: the one nesting that exists
+    /// in this tree runs the other way round, because a launch registers an
+    /// agent while the sessions map is held (see
+    /// [`Daemon::start_agent_with`], and the test that pins that window shut
+    /// by holding the same map). Both orders at once is a deadlock on a
+    /// `std::sync::Mutex`, which has no timeout — so `cargo test` would stop
+    /// dead with no output and nothing to read, which is T23's whole
+    /// complaint. Nothing else in the crate nests these two, and nothing else
+    /// may.
+    ///
+    /// The same pass also has to tolerate **an agent that has no session
+    /// yet**: registration now happens while the session is still being built,
+    /// so a few instructions exist in which this map knows an id and
+    /// [`Daemon::session`] does not. Asking for the session and skipping what
+    /// has none is what makes that a non-event.
     pub fn tick(&self) {
         let now = Instant::now();
         let silence = self.silence();

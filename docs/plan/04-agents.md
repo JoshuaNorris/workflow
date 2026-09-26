@@ -393,6 +393,44 @@ form cannot index an empty field list; a burst of errors replaces one panel rath
 the OSC scanner no longer loses a sequence after a doubled escape; and the confirmation for putting
 a worktree away says that uncommitted work goes with it, which it always did.
 
+**~~A row was an agent only after its child had started talking~~ — fixed 2026-09-25.** Not off
+anybody's list: the Ubuntu runner failed a test that had passed an hour earlier, right after two
+commits that touched the path it exercises, and the first job was to find out whether we had just
+pushed a regression. We had not. The race was older than both, and was reproduced on the commit
+before them.
+
+**What it was.** Starting a session spawns the child *and* its reader thread together, and the
+agent was registered in the daemon's map only after that returned — two map inserts later. In
+between, the child is running and being read, and anything it says is looked up, not found, and
+**dropped without a word**. A child whose only progress signal comes out in its first instants
+leaves its row saying `fresh` for ever.
+
+**Why nobody saw it for a month.** On Windows the test child is PowerShell, which takes most of a
+second to say anything; on Linux it is `sh` and `printf`, which answer in microseconds. Nothing
+about the runner changed — it lost a race it had been winning. The natural rate is unmeasurable
+from a desk, which is why this is the second thing in two days that only a pushed branch could find.
+
+**The consequence worth recording is not the one the fix was found by.** A dropped progress signal
+costs a stale row, and no shipped agent sends one today (T11). The same hole on the *exit* path
+costs more: a child that died inside the window never told its machine, so a fresh machine was
+installed over a row already marked terminated — and because the reader is still draining behind
+the waiter, a buffered progress byte arriving afterwards would take that machine to working and
+**repaint a dead session as running**. The guard that refuses exactly this is the one the missing
+registration bypassed. Review found that; the fix was written thinking the cost was a leaked hook
+token, which turned out not to be true at all.
+
+**Two things came out of it that outlast it.** The agent is registered before anything is spawned,
+so there is no window rather than a smaller one — pinned by a test that holds a lock to freeze the
+launch at the old gap rather than racing for it, and that fails deterministically on both
+platforms without the fix. And the silent drop is no longer silent: an unknown id now says so, in
+words that also cover the case where it is not a bug at all.
+
+**The failure message that cost the evening.** It printed an empty pane as evidence — for a test
+that never attaches to a pane, so it was showing a blank starting grid, as twelve other tests in
+that file had also been doing. That is fixed at the shared helper rather than at the one test, and
+the same failure now reports the child's exit code, whether its output reached the emulator, what
+the machine says against what the row says, and the daemon's own line naming the cause.
+
 **Not done, with reasons:**
 
 - **The live end-to-end test is `#[ignore]`d.** It needs the CLI installed and logged in, it talks

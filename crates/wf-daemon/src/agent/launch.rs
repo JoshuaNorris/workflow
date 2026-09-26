@@ -3,6 +3,12 @@
 //! **An agent's id is its row's id**, which is why this is the one place that
 //! mints a row before it knows what to launch: the hook URL carries that
 //! number, so a report coming back needs no correlation and no guessing.
+//!
+//! The other rule here is an ordering, and it is the whole of
+//! [`Daemon::start_agent_with`]'s awkward shape: everything the daemon must
+//! know about an agent is in place **before** its session exists, because a
+//! session starts its child and its reader thread together and the child can
+//! be talking by the next line.
 
 use std::io;
 use std::path::PathBuf;
@@ -116,8 +122,10 @@ impl Daemon {
         let mut settings = None;
         let mut registered = None;
         let mut freedoms = None;
+        let mut minted = None;
 
         let plan_uuid = uuid.clone();
+        let agent_uuid = uuid;
         let started = self.start_session_with(parent, &name, |id| {
             // The URL carries this row's id, which is why the row had to exist
             // before the argv could.
@@ -146,6 +154,43 @@ impl Daemon {
             };
             let launch = harness.launch(&plan)?;
             freedoms = harness.permission_mode_of(&launch);
+            // **Known as an agent before the child that reports to it
+            // exists.** This runs inside `make`, which `start_session_with`
+            // calls *before* it spawns the session — and a session spawns the
+            // child and its reader thread together, so the first byte of
+            // output can be scanned, typed and handed to [`Daemon::progress`]
+            // before `start_session_with` has returned. Registered afterwards,
+            // as this was, that first event finds no agent in the map and is
+            // refused: a child whose opening bytes are its only progress
+            // signal leaves its row saying `fresh` for the rest of its life.
+            //
+            // **And a child that *died* in the window defeated "tell the
+            // machine first"** — the rule [`Daemon::exited`] is built on. That
+            // call would find no machine to tell, and then the registration
+            // below put a `Fresh` one on a row already marked terminated. The
+            // reader and the waiter are separate threads, so output buffered
+            // behind the exit can still raise `Progress(true)` after it; the
+            // `State::Gone` that would have refused it was never recorded, so
+            // it moves the machine to `Working` and **repaints a dead row as
+            // running**. That is the worst of this, and the least visible.
+            //
+            // Microseconds wide, and it still cost a `ubuntu-latest` run,
+            // where the child is `sh` rather than a shell that takes most of a
+            // second to start. Registered here there is no window at all.
+            //
+            // After `launch`, because everything above can fail with `?` and
+            // an agent registered for a launch that never happened would
+            // outlive its own row.
+            self.agents.lock().expect("agents lock").insert(
+                id,
+                Agent {
+                    machine: Machine::new(),
+                    settings: settings.clone(),
+                    uuid: agent_uuid,
+                    harness: *harness,
+                },
+            );
+            minted = Some(id);
             Ok(Spawn {
                 program: launch.program,
                 args: launch.args,
@@ -157,7 +202,12 @@ impl Daemon {
         let id = match started {
             Ok(id) => id,
             Err(e) => {
-                // The row is already gone; what was set up for it goes too.
+                // The row is already gone; what was set up for it goes too —
+                // including the registration above, for the one failure that
+                // can happen after it: the session itself refusing to spawn.
+                if let Some(id) = minted {
+                    self.agents.lock().expect("agents lock").remove(&id);
+                }
                 if let (Some(server), Some(agent)) = (&hooks, registered) {
                     server.forget(agent);
                 }
@@ -168,15 +218,6 @@ impl Daemon {
             }
         };
         self.note_freedoms(id, freedoms);
-        self.agents.lock().expect("agents lock").insert(
-            id,
-            Agent {
-                machine: Machine::new(),
-                settings,
-                uuid,
-                harness: *harness,
-            },
-        );
         Ok(id)
     }
 }
@@ -206,7 +247,122 @@ pub fn name_for(prompt: &str, branch: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_for, NAME_CHARS};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use wf_agent::harness::Harness;
+    use wf_core::status;
+
+    use crate::daemon::Daemon;
+
+    use super::name_for;
+    use super::NAME_CHARS;
+
+    /// A harness that says it is busy the instant it starts and then does
+    /// nothing at all — the whole of what the delivery path needs to carry.
+    fn eager_shell() -> Harness {
+        Harness {
+            id: "test",
+            label: "a shell that speaks at once",
+            program: if cfg!(windows) { "powershell" } else { "sh" },
+            session_id_flag: None,
+            settings_flag: None,
+            name_flag: None,
+            model_flag: None,
+            effort_flag: None,
+            permission_mode_flag: None,
+            resume_flag: None,
+            positional_prompt: false,
+            asks_about_new_directories: false,
+            extra_args: if cfg!(windows) {
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "Write-Host -NoNewline ([char]27 + ']9;4;1;0' + [char]7); Start-Sleep -Seconds 30",
+                ]
+            } else {
+                &["-c", "printf '\x1b]9;4;1;0\x07'; sleep 30"]
+            },
+        }
+    }
+
+    /// **The first thing a child says is not lost to the launch that started
+    /// it.** (The `ubuntu-latest` failure of 2026-09-25.)
+    ///
+    /// A session's reader thread goes up with the session, so a child that
+    /// speaks at once can be scanned and reported before the call that
+    /// launched it has returned. Registered after that call, the agent is not
+    /// in the map when the report arrives and it is dropped without a word —
+    /// and a progress signal a child sends once is then never sent again.
+    ///
+    /// The window is pinned here rather than raced for: the sessions map is
+    /// held, and `start_session_with` takes it **after** the session, the
+    /// child and the reader are all up. So the launch stops at exactly the
+    /// moment the old order had its gap, with the child already talking, and
+    /// whether the row moves decides the test. Loose, it is microseconds wide
+    /// and passes by luck forty times out of forty — which is how it reached
+    /// `main`.
+    #[test]
+    fn an_agent_is_known_before_its_child_can_say_anything() {
+        let patience = Duration::from_secs(30);
+        let daemon = Daemon::new();
+        daemon.with_state_dir(std::env::temp_dir().join(format!(
+            "workflow-eager-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        )));
+        let project = daemon
+            .add_project(&std::env::temp_dir())
+            .expect("a project");
+
+        let held = daemon.sessions.lock().expect("sessions lock");
+        let launching = Arc::clone(&daemon);
+        let launcher = std::thread::spawn(move || {
+            launching.start_agent_with(&eager_shell(), project, None, "speak at once".into())
+        });
+
+        // What the row says while the launch is pinned. Nothing else can move
+        // it: no hook is registered, no client is attached, and the only word
+        // out of this child is the one it sent before we got here.
+        let until = Instant::now() + patience;
+        let mut said = None;
+        while Instant::now() < until && said.as_deref() != Some(status::RUNNING) {
+            // **What the machine says, not merely whether it said the one
+            // word.** A child that dies instead of speaking — a shell that
+            // exits, an `extra_args` that is wrong on this platform — reaches
+            // `Gone` and never says `running` either, and a message that
+            // blamed the registration for that would be the same kind of
+            // false diagnosis this test was written because of.
+            said = daemon
+                .agents
+                .lock()
+                .expect("agents lock")
+                .values()
+                .map(|agent| agent.machine.status().to_string())
+                .next();
+            if said.as_deref() != Some(status::RUNNING) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        drop(held);
+
+        let started = launcher.join().expect("the launching thread");
+        daemon.shutdown();
+        started.expect("the agent launches");
+        match said.as_deref() {
+            Some(status::RUNNING) => {}
+            None => panic!(
+                "no agent was registered at all while the launch was pinned, so the \
+                 child's progress signal had nowhere to go"
+            ),
+            Some(other) => panic!(
+                "the agent was registered but its machine says {other:?} rather than \
+                 {:?}: either the progress signal never reached it, or the child died \
+                 instead of speaking",
+                status::RUNNING
+            ),
+        }
+    }
 
     #[test]
     fn a_session_is_named_after_what_it_was_asked_to_do() {
