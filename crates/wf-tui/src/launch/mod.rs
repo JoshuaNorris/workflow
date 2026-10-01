@@ -113,7 +113,11 @@ const CAP: u64 = 1024 * 1024;
 /// one line that explains what just happened — is still there to read.
 fn log_at(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
+        // Ours alone, not merely present (T38). This is usually the first
+        // thing on the machine to make the instance directory at all — the
+        // app starts the daemon — so if it made it with the umask, as it did
+        // until now, everything the daemon writes after it lands in the open.
+        wf_core::dirs::private_dir(dir)?;
     }
     roll_over(path);
     std::fs::OpenOptions::new()
@@ -256,6 +260,28 @@ mod tests {
         assert!(text.contains("already running on wf"), "{text:?}");
         assert!(text.contains("stopped"), "{text:?}");
         assert!(!text.contains('\0'), "and no gap where one wiped the other");
+    }
+
+    /// T38. Starting a daemon is usually what makes the instance directory in
+    /// the first place, so the mode this sets is the mode everything the
+    /// daemon writes afterwards inherits the protection of.
+    #[cfg(unix)]
+    #[test]
+    fn the_log_lands_in_a_directory_no_other_account_can_enter() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = somewhere("private");
+        // As an earlier run of this app would have left it.
+        std::fs::create_dir_all(&dir).expect("the directory");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
+            .expect("the mode the umask used to give it");
+        drop(log_at(&dir.join("daemon.log")).expect("this daemon's log"));
+        let mode = std::fs::metadata(&dir)
+            .expect("the directory")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700, "{}", dir.display());
     }
 
     #[test]

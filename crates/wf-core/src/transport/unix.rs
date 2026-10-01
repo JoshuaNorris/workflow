@@ -1,7 +1,11 @@
 //! A unix domain socket inside a directory only this user can enter.
 //!
 //! The directory's mode is the boundary, as it is in nebula: `0700`, owned by
-//! us, checked rather than assumed when it already exists.
+//! us, checked rather than assumed when it already exists. That rule used to
+//! live in this file, and so did its only application — which is how the data
+//! directory came to be `0755` with an agent's bearer token sitting in it
+//! (T38). It is [`crate::dirs::private_dir`] now, where the rest of our tree
+//! can reach it. The ordering below is still this file's own.
 //!
 //! The lock is a `flock`ed file beside the socket (L2 D4's unix half), not
 //! the socket itself. A pathname socket outlives a daemon that died, so the
@@ -14,11 +18,12 @@
 
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use tokio::net::{UnixListener, UnixStream};
+
+use crate::dirs::{private_dir, uid};
 
 use super::{already_running, clean};
 
@@ -103,27 +108,4 @@ fn take_lock(path: &Path) -> io::Result<File> {
     } else {
         Err(e)
     }
-}
-
-fn private_dir(dir: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let meta = fs::metadata(dir)?;
-    if meta.uid() != uid() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{} belongs to another user", dir.display()),
-        ));
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
-}
-
-fn uid() -> u32 {
-    // SAFETY: geteuid cannot fail and touches no memory of ours.
-    unsafe { libc::geteuid() }
 }
