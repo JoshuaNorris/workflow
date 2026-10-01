@@ -160,6 +160,28 @@ pub struct Mouse {
     pub kind: MouseKind,
     pub col: u16,
     pub row: u16,
+    /// What was held with it (T25). **Nothing of ours reads this** — no
+    /// gesture in the app means something different with Ctrl down — and it is
+    /// carried for one reason: a child that asked for mouse reports is
+    /// entitled to a true one, and xterm says the modifiers inside the button
+    /// number. Without the field there was nothing to say them *from*, so a
+    /// Ctrl+click was reported to the child as an ordinary click: wrong rather
+    /// than missing, and Ctrl+click is the open-a-link gesture in every
+    /// terminal.
+    pub mods: Mods,
+}
+
+impl Mouse {
+    /// One with nothing held, which is every one the app itself does anything
+    /// about.
+    pub const fn plain(kind: MouseKind, col: u16, row: u16) -> Mouse {
+        Mouse {
+            kind,
+            col,
+            row,
+            mods: Mods::NONE,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

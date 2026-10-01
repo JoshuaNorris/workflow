@@ -17,6 +17,12 @@
 //! start claude" is exactly the kind of line that is worth finding afterwards.
 //! One started by hand still writes to the terminal it is in, which is why that
 //! is still the better place to be while working on the daemon itself.
+//!
+//! **None of it happens on the thread that draws** (T26). Everything here is
+//! ordinary blocking work — the file system, and the operating system's
+//! process table — and the app's runtime is a current-thread one, so done in
+//! the link task it would be done on the thread holding the frame. See
+//! [`start`].
 
 use std::fs::File;
 use std::io;
@@ -126,7 +132,30 @@ fn previous(path: &Path) -> PathBuf {
 }
 
 /// Start one, detached, in this directory. Returns its process id.
-pub fn start() -> io::Result<u32> {
+///
+/// **Awaited, and the work is done elsewhere** (T26). Finding the program,
+/// opening or rotating the log and `CreateProcess` are tens to a few hundred
+/// milliseconds of disk and process-table work, and worse with a scanner
+/// watching every one of those opens. The app's runtime is a current-thread
+/// one and this is called from the link task, so done inline it was done on
+/// the thread that draws — once at startup and again on every retry, the app
+/// sitting still for each. Nothing was ever *lost* over it: the terminal is
+/// read on a thread of its own and the keys drain afterwards. It was a hitch,
+/// and [`tokio::task::spawn_blocking`] is the whole of the fix.
+///
+/// A panic inside is a panic on a blocking thread, which the hook notices like
+/// any other (`crash`); the error made here is only so that this function has
+/// something to return while the app is on its way out.
+pub async fn start() -> io::Result<u32> {
+    tokio::task::spawn_blocking(start_on_this_thread)
+        .await
+        .unwrap_or_else(|e| Err(io::Error::other(format!("could not start a daemon: {e}"))))
+}
+
+/// The blocking half of [`start`], and the only part that is not plumbing.
+/// Separate so it is obvious at the call that nothing here is asynchronous: it
+/// is a pile of ordinary system calls, run somewhere they can afford to be.
+fn start_on_this_thread() -> io::Result<u32> {
     let program = program()?;
     let out = log_at(&wf_core::dirs::log_file())?;
     let errors = out.try_clone()?;

@@ -8,7 +8,7 @@ mod harness;
 
 use harness::{pane, App};
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{sample, Key, KeyChord, Model, MouseKind, WHEEL_LINES};
+use wf_tui::{sample, Key, KeyChord, Model, Mods, MouseKind, WHEEL_LINES};
 
 fn with_pane(width: u16, height: u16) -> App {
     let model = Model::new(sample::tree(), Theme::DARK, Caps::ASCII).with_pane(pane("pwsh"));
@@ -237,6 +237,67 @@ fn a_click_reaches_a_child_that_asked_for_the_mouse() {
         "and in one write: two frames can come apart, and the half that goes \
          missing leaves the child believing the button is still down"
     );
+}
+
+/// T25, end to end: the gesture a person makes to open a link in a terminal,
+/// arriving at the child as the gesture they made. Before this it arrived as
+/// an ordinary click — the only part of the pane's click that was *wrong*
+/// rather than absent, and the one somebody hits without meaning to.
+#[test]
+fn a_ctrl_click_reaches_the_child_as_a_ctrl_click() {
+    let mut app = wants_the_mouse();
+    app.click_pane_held(Mods::CTRL, 7, 3);
+    assert_eq!(
+        app.written(),
+        b"\x1b[<16;8;4M\x1b[<16;8;4m",
+        "the control bit is in the button number, on both halves"
+    );
+    assert_eq!(app.writes(), 1, "and still one write");
+}
+
+#[test]
+fn shift_and_alt_reach_the_child_too_and_they_combine() {
+    let mut app = wants_the_mouse();
+    app.click_pane_held(Mods::SHIFT, 0, 0);
+    assert_eq!(app.written(), b"\x1b[<4;1;1M\x1b[<4;1;1m");
+
+    let mut app = wants_the_mouse();
+    app.click_pane_held(Mods::ALT, 0, 0);
+    assert_eq!(app.written(), b"\x1b[<8;1;1M\x1b[<8;1;1m");
+
+    let mut app = wants_the_mouse();
+    let all = Mods {
+        ctrl: true,
+        alt: true,
+        shift: true,
+    };
+    app.click_pane_held(all, 0, 0);
+    assert_eq!(app.written(), b"\x1b[<28;1;1M\x1b[<28;1;1m");
+}
+
+/// The decision recorded in `term/mouse.rs`: the wheel says what was held too,
+/// wherever it is a mouse report at all.
+#[test]
+fn a_shift_wheel_is_reported_as_a_shift_wheel() {
+    let mut app = wants_the_mouse();
+    let inner = app.report.pane_viewport.unwrap();
+    app.mouse_held(Mods::SHIFT, MouseKind::WheelUp, inner.x + 4, inner.y + 2);
+    assert_eq!(
+        app.written(),
+        b"\x1b[<68;5;3M".repeat(WHEEL_LINES as usize),
+        "64 for the wheel and 4 for shift, three lines a notch"
+    );
+}
+
+/// And the other side of that decision: once the wheel stops being a report,
+/// what was held means nothing and is not invented into a key.
+#[test]
+fn a_shift_wheel_over_a_plain_shell_still_just_scrolls_our_history() {
+    let mut app = shell_with_history();
+    let inner = app.report.pane_viewport.unwrap();
+    app.mouse_held(Mods::SHIFT, MouseKind::WheelUp, inner.x + 4, inner.y + 2);
+    assert_eq!(app.written(), b"", "nothing was sent to the shell");
+    assert!(app.shows(&format!("^ {} lines back", WHEEL_LINES)));
 }
 
 #[test]

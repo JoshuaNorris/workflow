@@ -8,11 +8,13 @@ mod harness;
 
 use harness::App;
 
-use ratatui::termina::event::{KeyCode, KeyEvent, KeyEventKind, Modifiers};
+use ratatui::termina::event::{
+    KeyCode, KeyEvent, KeyEventKind, Modifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 
-use wf_tui::input::chord::from_event;
+use wf_tui::input::chord::{from_event, from_mouse};
 use wf_tui::input::route::HATCH;
-use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods, Repaint};
+use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods, Mouse, MouseKind, Repaint};
 
 fn press(code: KeyCode, mods: Modifiers) -> Option<KeyChord> {
     from_event(KeyEvent::new(code, mods))
@@ -85,6 +87,37 @@ fn tab_and_enter_are_not_ctrl_letters() {
     assert_eq!(
         press(KeyCode::Char('\r'), Modifiers::NONE),
         Some(KeyChord::plain(Key::Enter))
+    );
+}
+
+/// The mouse goes through the same boundary, and T25 is the field it grew:
+/// what was held has to survive the translation or there is nothing for the
+/// spelling to say. Note the deliberate asymmetry with a letter above — a
+/// Shift+`v` drops its shift bit because the character carries the case, and a
+/// Shift+click keeps it because a Shift+click is a different report.
+#[test]
+fn a_mouse_event_keeps_what_was_held() {
+    let at = |mods| {
+        from_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row: 4,
+            modifiers: mods,
+        })
+    };
+    assert_eq!(
+        at(Modifiers::NONE),
+        Some(Mouse::plain(MouseKind::Click, 3, 4))
+    );
+    assert_eq!(at(Modifiers::CONTROL).map(|m| m.mods), Some(Mods::CTRL));
+    assert_eq!(at(Modifiers::SHIFT).map(|m| m.mods), Some(Mods::SHIFT));
+    assert_eq!(
+        at(Modifiers::CONTROL | Modifiers::ALT).map(|m| m.mods),
+        Some(Mods {
+            ctrl: true,
+            alt: true,
+            shift: false
+        })
     );
 }
 

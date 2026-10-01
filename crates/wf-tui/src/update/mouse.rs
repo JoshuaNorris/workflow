@@ -31,6 +31,9 @@
 //!   nothing through the pane. Left is what click-to-place-cursor needs, which
 //!   is the gesture T2 was raised for; the other two can follow when something
 //!   actually wants them, and each is one arm of a `match`.
+//! * **Shift, alt and ctrl are carried** (T25), in the button number, which is
+//!   where xterm puts them. They were not, until the input layer grew a field
+//!   to hold them, and a Ctrl+click reached the child as an ordinary click.
 //! * **A child that asked for 1002 or 1003 is told exactly what a 1000 child is
 //!   told.** It asked to hear the pointer move, with a button or without, and it
 //!   hears clicks only — we never ask the host terminal for motion, so there is
@@ -43,7 +46,7 @@
 
 use ratatui::layout::{Position, Rect};
 
-use crate::input::{Key, Mouse, MouseKind};
+use crate::input::{Key, Mods, Mouse, MouseKind};
 use crate::model::Model;
 use crate::msg::Effect;
 use crate::term::screen::MouseReport;
@@ -71,17 +74,19 @@ pub fn mouse(m: &mut Model, event: Mouse, fx: &mut Vec<Effect>) {
         return;
     }
     if let Some(area) = m.layout.pane_viewport.filter(|r| r.contains(at)) {
-        on_pane(m, event.kind, at, area, fx);
+        on_pane(m, event, at, area, fx);
     } else if let Some(area) = m.layout.tree_viewport.filter(|r| r.contains(at)) {
+        // No modifiers here, and none wanted: the tree's own gestures mean the
+        // same thing with Ctrl down, and nothing is being reported to anybody.
         on_tree(m, event.kind, at, area, fx);
     }
 }
 
-fn on_pane(m: &mut Model, kind: MouseKind, at: Position, area: Rect, fx: &mut Vec<Effect>) {
-    let up = match kind {
+fn on_pane(m: &mut Model, event: Mouse, at: Position, area: Rect, fx: &mut Vec<Effect>) {
+    let up = match event.kind {
         MouseKind::WheelUp => true,
         MouseKind::WheelDown => false,
-        MouseKind::Click => return click_on_pane(m, at, area, fx),
+        MouseKind::Click => return click_on_pane(m, event.mods, at, area, fx),
     };
     let online = !m.link.is_down();
     let Some(p) = &mut m.pane else { return };
@@ -93,13 +98,17 @@ fn on_pane(m: &mut Model, kind: MouseKind, at: Position, area: Rect, fx: &mut Ve
     if live && mode.report != MouseReport::Off {
         p.to_live();
         let (col, row) = (at.x - area.x, at.y - area.y);
-        if let Some(bytes) = encode_wheel(up, col, row, mode) {
+        if let Some(bytes) = encode_wheel(up, col, row, event.mods, mode) {
             for _ in 0..WHEEL_LINES {
                 fx.push(Effect::PaneWrite(bytes.clone()));
             }
         }
         return;
     }
+    // From here down nothing is a mouse report any more, so what was held is
+    // dropped on purpose (T25): a Shift+wheel is not a reason to send the
+    // child Shift+Down, and our own history scrolls the same however the wheel
+    // was turned.
     if live && p.screen.alt_screen() {
         let arrow = if up { Key::Up } else { Key::Down };
         if let Some(bytes) = encode_key(arrow.into(), p.screen.input_modes()) {
@@ -135,13 +144,13 @@ fn on_pane(m: &mut Model, kind: MouseKind, at: Position, area: Rect, fx: &mut Ve
 /// program whose drag-select stops after one cell — Claude Code's own editor,
 /// or `vim` with `mouse=a`, dragged across a few characters.
 ///
-/// **Modifiers are lost, and lost loudly rather than quietly** — xterm carries
-/// shift, alt and ctrl inside the button number, so a Ctrl+click is reported as
-/// a plain click rather than not reported at all. Ctrl+click is the open-a-link
-/// gesture in every terminal, so this is a thing a hand-tester will hit by
-/// accident. It is not a one-line fix: [`crate::input::Mouse`] has no modifier
-/// field, so it is the input layer that has to carry them. Its own ticket.
-fn click_on_pane(m: &mut Model, at: Position, area: Rect, fx: &mut Vec<Effect>) {
+/// **What was held is carried** (T25), into the button number of both halves.
+/// It used not to be, and that was the one thing here that was *wrong* rather
+/// than merely absent: a Ctrl+click — the open-a-link gesture in every
+/// terminal, so hit by accident rather than sought out — reached the child as
+/// an ordinary click, and the child did the ordinary thing. Nothing of ours
+/// reads `mods`; it exists so the report can be true.
+fn click_on_pane(m: &mut Model, mods: Mods, at: Position, area: Rect, fx: &mut Vec<Effect>) {
     if m.link.is_down() {
         return;
     }
@@ -170,8 +179,8 @@ fn click_on_pane(m: &mut Model, at: Position, area: Rect, fx: &mut Vec<Effect>) 
     // child's screen is exactly that size, so its top-left cell is (0, 0).
     let (col, row) = (at.x - area.x, at.y - area.y);
     let (Some(mut click), Some(release)) = (
-        encode_click(true, col, row, mode),
-        encode_click(false, col, row, mode),
+        encode_click(true, col, row, mods, mode),
+        encode_click(false, col, row, mods, mode),
     ) else {
         // Past what the legacy encodings can say. Half a click is worse than
         // none, so neither half goes.

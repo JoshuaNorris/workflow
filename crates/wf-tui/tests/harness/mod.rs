@@ -18,7 +18,7 @@ use wf_screen::Screen;
 use wf_tui::model::Pane;
 use wf_tui::term::RemoteScreen;
 use wf_tui::theme::{Caps, Theme};
-use wf_tui::{sample, view, Effect, KeyChord, LayoutReport, Model, Mouse, MouseKind, Msg};
+use wf_tui::{sample, view, Effect, KeyChord, LayoutReport, Model, Mods, Mouse, MouseKind, Msg};
 
 /// The session a hand-made pane shows.
 pub const SESSION: EntityId = EntityId(1);
@@ -162,9 +162,20 @@ impl App {
         self
     }
 
-    /// One mouse event at screen coordinates, and a redraw.
+    /// One mouse event at screen coordinates, with nothing held, and a redraw.
     pub fn mouse(&mut self, kind: MouseKind, col: u16, row: u16) -> &mut Self {
-        self.send(Msg::Mouse(Mouse { kind, col, row }));
+        self.mouse_held(Mods::NONE, kind, col, row)
+    }
+
+    /// The same with something held down (T25) — which only a child that asked
+    /// for mouse reports can tell apart from the one above.
+    pub fn mouse_held(&mut self, mods: Mods, kind: MouseKind, col: u16, row: u16) -> &mut Self {
+        self.send(Msg::Mouse(Mouse {
+            kind,
+            col,
+            row,
+            mods,
+        }));
         self.draw();
         self
     }
@@ -188,8 +199,13 @@ impl App {
     /// the child is told about, so a test can write the cell it means and the
     /// expected report side by side.
     pub fn click_pane(&mut self, col: u16, row: u16) -> &mut Self {
+        self.click_pane_held(Mods::NONE, col, row)
+    }
+
+    /// The same, with modifiers held.
+    pub fn click_pane_held(&mut self, mods: Mods, col: u16, row: u16) -> &mut Self {
         let inner = self.report.pane_viewport.expect("the pane was drawn");
-        self.mouse(MouseKind::Click, inner.x + col, inner.y + row)
+        self.mouse_held(mods, MouseKind::Click, inner.x + col, inner.y + row)
     }
 
     /// How many separate writes went to the child. One write is one frame on

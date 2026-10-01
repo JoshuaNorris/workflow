@@ -25,6 +25,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use wf_core::codec;
@@ -305,8 +307,35 @@ async fn the_app_starts_a_daemon_for_itself_and_can_stop_it_again() {
 
     std::env::set_var("WORKFLOW_DAEMON", build_daemon());
 
-    let pid = wf_tui::launch::start().expect("a daemon starts");
+    // **The runtime here is a current-thread one, as the app's is**, so this
+    // task and the counter below share the one thread exactly the way the link
+    // task and the frame do (T26). Let the counter get going first, then read
+    // it either side of the start: if the finding, the log and the
+    // `CreateProcess` happened here rather than on the blocking pool, nothing
+    // else on this thread could have run at all and the count would stand
+    // still.
+    let drawing = Arc::new(AtomicUsize::new(0));
+    let counting = Arc::clone(&drawing);
+    let ticker = tokio::spawn(async move {
+        loop {
+            counting.fetch_add(1, Ordering::Relaxed);
+            tokio::task::yield_now().await;
+        }
+    });
+    tokio::task::yield_now().await;
+    let before = drawing.load(Ordering::Relaxed);
+
+    let pid = wf_tui::launch::start().await.expect("a daemon starts");
+    // The guard before the assertion, not after it: a daemon is running by
+    // now, and anything that panics with nothing holding it leaves one — which
+    // is the failure T23 is about, and it would be this test that caused it.
     let mut started = Started { pid: Some(pid) };
+    let during = drawing.load(Ordering::Relaxed);
+    ticker.abort();
+    assert!(
+        during > before,
+        "the thread that draws kept its turn while a daemon was being started"
+    );
     assert_ne!(pid, std::process::id());
 
     // It is a separate process taking a socket, so this is a wait, not a call.

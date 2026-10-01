@@ -56,8 +56,30 @@ const MOUSE_MODES: [DecPrivateModeCode; 2] = [
     DecPrivateModeCode::SGRMouse,
 ];
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> io::Result<()> {
+/// What a thread in the runtime's blocking pool is called, which is what a
+/// panic on one prints and what the app says on the way out (T26).
+///
+/// Worth naming, and worth naming *this*, because there is exactly one thing
+/// in this app that ever goes on that pool: starting the background process,
+/// which `launch::start` puts there so the thread holding the frame does not
+/// have to wait for a `CreateProcess`. An unnamed one reads as
+/// `tokio-runtime-worker`, which names the library rather than the job.
+/// Anything else sent to the pool later wants this reconsidered.
+const BLOCKING_POOL: &str = "starting the background process";
+
+/// Built by hand rather than with the attribute, for one reason: the attribute
+/// has no way to name the blocking pool, and [`BLOCKING_POOL`] is the name a
+/// panic there is reported under. Everything else is what
+/// `#[tokio::main(flavor = "current_thread")]` would have done.
+fn main() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .thread_name(BLOCKING_POOL)
+        .build()?
+        .block_on(app())
+}
+
+async fn app() -> io::Result<()> {
     let mouse = std::env::var("WORKFLOW_MOUSE").map_or(true, |v| {
         !matches!(
             v.to_ascii_lowercase().as_str(),
@@ -162,10 +184,12 @@ const REPORTING: Duration = Duration::from_secs(2);
 /// missing from it is which of the app's threads went, and — the thing nothing
 /// else says — that the app is gone rather than sitting there wedged.
 ///
-/// A panic in the link or in the launcher reads as `main`, because the runtime
-/// is a current-thread one and those are tasks rather than threads of their own.
+/// A panic in the link reads as `main`, because the runtime is a
+/// current-thread one and the link is a task rather than a thread of its own.
 /// That is the truth about where it happened, and the panic message above says
-/// the same.
+/// the same. **The launcher is no longer one of those** (T26): it runs on the
+/// blocking pool now, so it reads as [`BLOCKING_POOL`] — which is why that
+/// pool is named after the one job on it.
 ///
 /// **The one case that never gets this line is a panic in the frame itself.**
 /// That one unwinds out of `main` and past everything here, so all there is to
