@@ -17,6 +17,12 @@
 //! shown nothing for a minute says it has gone quiet. A guess, where this is a
 //! report.
 //!
+//! **That absence is a fact about one build**, and it is recorded as one in
+//! `crates/wf-agent/src/known/findings.rs` along with everything else this
+//! app believes about the CLI, and what a person sees if any of it has
+//! changed (T22). Named by path rather than linked, because Layer 1 does not
+//! depend on Layer 4 and must not start.
+//!
 //! The scanner stays regardless. It is correct, it costs a byte comparison per
 //! byte, and the moment any harness does emit progress it works — which is more
 //! than can be said for the alternatives, all of which need something to watch.

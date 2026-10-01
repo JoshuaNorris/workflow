@@ -35,6 +35,11 @@
 //! answered and would pin a row red for the rest of the turn. Anything that
 //! wants a person is therefore ignored for [`LATE_NOTICE`] after we leave
 //! `Waiting`.
+//!
+//! **Every rule here rests on a fact about one build of the CLI** — that
+//! `Stop` carries no live list, that `SubagentStop` does, that nothing at all
+//! fires when a turn is cancelled. [`crate::known`] says which build each was
+//! read off and what this machine does wrong if it has changed (T22).
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};

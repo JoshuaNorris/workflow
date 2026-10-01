@@ -23,6 +23,10 @@
 //!
 //! `SessionStart` is not asked for. HTTP hooks are not supported for it
 //! (verified), and minting our own session id (L4 D3) means we never needed it.
+//!
+//! **Which build all of this was read off, and what goes quiet if it has
+//! changed, is in [`crate::known`]** — one table rather than a comment per
+//! fact (T22). The vocabulary below is the largest entry in it.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -260,6 +264,12 @@ const DOES_NOT_ASK: &[&str] = &[
 /// in phrases rather than in bare words, so that a type we have never seen has
 /// to look like a question rather than merely mention one. A notification we
 /// still cannot place is ignored, which is the safe direction.
+///
+/// **And it is said out loud** (T22). A type neither list holds is the CLI
+/// having moved past the build the lists were read off, and it is the one
+/// version drift this app can catch at the moment it bites rather than by
+/// comparing numbers. [`crate::known::surprised_by`] puts it in the daemon's
+/// log once per distinct value; the fallback then decides as it always did.
 fn wants_a_person(payload: &Payload) -> bool {
     let kind = payload
         .notification_type
@@ -271,6 +281,9 @@ fn wants_a_person(payload: &Payload) -> bool {
     }
     if DOES_NOT_ASK.contains(&kind.as_str()) {
         return false;
+    }
+    if !kind.is_empty() {
+        crate::known::surprised_by("notification_type", &kind);
     }
     let said = if kind.is_empty() {
         payload.message.clone().unwrap_or_default()
