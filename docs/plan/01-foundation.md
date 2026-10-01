@@ -552,6 +552,78 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   L2's M2.1, which owns auto-spawn and the single-instance question from the other side; whichever
   is built first should be the one that keeps it.*
 
+  ✔ **CLOSED 2026-09-30 — watched on Linux, and it found a hole.** M2.1 built all of this
+  months ago; what was owed was the one line nobody had seen, and it is the kind of line only a
+  Linux box can give you. **Everything the milestone asks for is now a watched thing rather than
+  an asserted one.**
+
+  **How the terminal was made to close for real**, because a shell exiting tidily proves nothing.
+  A Python parent calls `pty.fork()`, which gives the child a new session with the pty slave as
+  its **controlling terminal** — confirmed from inside the child: `tty=/dev/pts/0 pid=2096
+  pgid=2096 sid=2096`. The parent then closes the master fd, which is mechanically what a terminal
+  emulator does when its window closes: the kernel hangs the tty up, sends `SIGHUP` to the
+  foreground group and the session leader, and revokes the controlling terminal for the whole
+  session. `wf-tui` was `exec`'d so the app itself was the session leader.
+
+  **The negative control is what makes it evidence.** Two `wf-daemon` processes were started in
+  that session from the same binary with the same redirections, differing only in the
+  `process_group(0)` that `launch.rs` passes. On the hangup — the session leader reaped with
+  `signal = 1` — the plain one died with everything else and **the detached one did not**. Run
+  twice, ten minutes apart, identical both times.
+
+  **What the survivor was, read off it after the terminal was gone:** no controlling terminal
+  (`tty_nr` 0), reparented to init, fds pointing only at `/dev/null`, the log, the lock, the
+  listener and its own `ptmx`. A throwaway client linked against the repo's own `wf-core`
+  handshook with it and got a `Snapshot` back with both entities — not "a socket file exists", a
+  served snapshot. The `bash` it had started before the close was still running underneath it. So
+  "session still alive" is true in both senses of the word.
+
+  **The second half of the sentence, both ways.** A second `wf-daemon` by hand: exit 1, *already
+  running on …*, the first untouched — and it is the `flock` that answers, the socket is never
+  probed. Then the story that actually matters: with the survivor still up, `wf-tui` started in a
+  **brand-new pty** connected to it (`ss -xp` shows the `ESTAB` into the live pid), spawned no
+  rival, and drew the tree and the live shell. A session started in one terminal, surviving that
+  terminal closing, picked up in another.
+
+  **Stale-lock recovery, watched twice** — once by accident, on the negative control's leftover
+  socket, and once on purpose with a `kill -9`. Both: `ConnectionRefused`, which is one of the two
+  kinds `wf-tui` reads as "not running", then a fresh daemon that takes the lock, removes the file
+  and binds a new socket. **The ordering in `transport/unix.rs` is why this is safe** — the lock
+  is taken *before* the socket file is removed, so a loser can never delete a live daemon's socket.
+
+  **Platform dirs agree with the crate we replaced.** `$XDG_RUNTIME_DIR/workflow/<instance>.sock`
+  and `.lock` (WSL's trailing slash handled), falling back to a uid-checked `drwx------`
+  `/tmp/workflow-<uid>/`; data in `~/.local/share/workflow/<instance>/`, honouring `XDG_DATA_HOME`.
+  That is where `directories` would have put it, so `wf-core/src/dirs.rs`'s twenty hand-written
+  lines are right on this platform.
+
+  **The hole, and it is the reason this was worth doing — T38.** `transport/unix.rs` opens by
+  saying the directory's mode is the boundary: `0700`, owned by us, checked rather than assumed.
+  **That is true of the socket directory and only of the socket directory.** The data directory is
+  `create_dir_all` with the ambient umask, so on a stock Ubuntu it and everything in it is `0755`
+  / `0644` — including `agents/hooks-<id>.json`, which carries the agent's bearer token thirteen
+  times over, and which `hooks/mod.rs` describes as *the* thing standing between another process
+  and a session's status. On Linux any local user can read it out and post as that agent. Beside
+  it, also world-readable: `state.json` and `daemon.log`. **This is Linux-only** — on Windows the
+  tree is under `%LOCALAPPDATA%`, which carries a user-only inherited ACL — which is exactly why
+  no amount of testing on the Windows desk could ever have found it.
+
+  **Two watched differences, neither a defect.** The detach is `setpgid`, not the `setsid` this
+  entry's wording says; it was watched sufficient, and the only residue is that the daemon keeps
+  the dead session's sid, whose one reachable consequence is the orphaned-process-group rule if it
+  were ever `SIGSTOP`ped — which it cannot be from a terminal it is not in the foreground of. And
+  `Drop for Listener` removes the socket but not the lock beside it, so one empty file per instance
+  accumulates in a tmpfs that clears at logout.
+
+  *Still not covered:* **no agent has ever been launched on Linux at all** — trust, the worktree
+  cut, the hook round trip and `--settings` merging have only run on Windows and on a runner, and
+  the T38 reading above is of a file this machine has never produced from a live launch. No real
+  terminal emulator has been closed on this app on Linux; the hangup here was a pty master closed
+  by hand. Logging out, as opposed to closing a terminal, is a different question — systemd-logind's
+  `KillUserProcesses` and a WSL distro shutdown will both take the daemon — and is untested. The
+  1 MB log rotation has only ever run as a unit test there. And the T6 two-apps-in-one-instant
+  collision was not exercised live, only the sequential case.
+
 - **M1.6 — Conformance harness.** ✔ **DONE 2026-09-24**
   Recorded byte-log fixtures from real agent CLIs on *both* platforms (Claude Code, codex, plus
   `vim`/`htop` on unix and PowerShell on Windows), with golden screen renders. Must include the
