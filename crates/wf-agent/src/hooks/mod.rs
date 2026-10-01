@@ -314,10 +314,21 @@ impl Settings {
     ///
     /// A file rather than an inline JSON string: a large blob on a Windows
     /// command line is a quoting hazard for no benefit.
+    ///
+    /// **It is also the one file in our tree that is a credential** — the
+    /// token below is written into it thirteen times — so it gets both halves
+    /// of the boundary (T38): a directory nobody else may enter, and a mode of
+    /// its own, because a mode is all that is left once something holds the
+    /// path. Until 2026-09-30 it had neither on Linux and was `0644` in a
+    /// `0755` directory, which is to say readable by every account on the
+    /// machine.
     pub fn write(dir: &Path, agent: u64, url: &str, token: &str) -> io::Result<PathBuf> {
-        std::fs::create_dir_all(dir)?;
+        use std::io::Write;
+
+        wf_core::dirs::private_dir(dir)?;
         let path = dir.join(format!("hooks-{agent}.json"));
-        std::fs::write(&path, Self::json(url, token))?;
+        let mut file = wf_core::dirs::private_file(&path)?;
+        file.write_all(Self::json(url, token).as_bytes())?;
         Ok(path)
     }
 
@@ -534,5 +545,31 @@ mod tests {
         // It has to be JSON a machine will take, not just a string we like.
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
         assert!(parsed["hooks"]["Stop"].is_array());
+    }
+
+    /// T38, at the file it is actually about. Windows has no mode to read and
+    /// the ACL it inherits has already said this.
+    #[cfg(unix)]
+    #[test]
+    fn the_token_is_written_where_no_other_account_can_read_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("wf-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = Settings::write(&dir, 7, "http://127.0.0.1:1/hooks/7", "tok")
+            .expect("the settings file");
+        let mode = |p: &Path| {
+            std::fs::metadata(p)
+                .expect("it is there")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode(&dir), 0o700, "the directory is the boundary");
+        assert_eq!(mode(&path), 0o600, "and the token has one of its own");
+        assert!(std::fs::read_to_string(&path)
+            .expect("the file")
+            .contains("Bearer tok"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

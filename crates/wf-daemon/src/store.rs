@@ -142,7 +142,11 @@ impl Json {
     /// outlive the attempt.
     fn write(&self, saved: &Saved) -> io::Result<()> {
         if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
+            // Ours alone (T38): the document below is every project path on
+            // this machine and every checkout we claim to have cut, and a
+            // daemon started by hand is the one path that reaches this
+            // without the app having made the directory first.
+            wf_core::dirs::private_dir(dir)?;
         }
         let text = serde_json::to_string_pretty(saved).map_err(io::Error::other)?;
         let tmp = self.path.with_extension("json.new");
@@ -433,6 +437,25 @@ mod tests {
         let kept: Saved = serde_json::from_str(&text).expect("a readable previous document");
         assert_eq!(kept, some());
         assert_eq!(store.load(), next, "and the new one is the one in use");
+    }
+
+    /// T38. The document is every project path on this machine and every
+    /// checkout we claim to have cut; on Linux it and the directory holding
+    /// it were readable by every other account until 2026-09-30.
+    #[cfg(unix)]
+    #[test]
+    fn the_saved_tree_lands_in_a_directory_no_other_account_can_enter() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = dir("private");
+        // The mode an earlier run of this app left behind, which is the case
+        // that matters: a directory already there keeps what it was made with.
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let store = Json::at(home.join("state.json"));
+        store.save(&some());
+        let mode = std::fs::metadata(&home).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{}", home.display());
     }
 
     #[test]

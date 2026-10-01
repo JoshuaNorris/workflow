@@ -292,8 +292,11 @@ fn trusted(document: &serde_json::Value, key: &str) -> bool {
 }
 
 /// A copy of the file as it was, named so a person can tell which is which.
+///
+/// The directory is ours (T38) — it is under this daemon's own state — and
+/// what lands in it is a copy of somebody's CLI config, which is theirs.
 fn keep_a_copy(dir: &Path, text: &str) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    wf_core::dirs::private_dir(dir)?;
     let when = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_secs())
