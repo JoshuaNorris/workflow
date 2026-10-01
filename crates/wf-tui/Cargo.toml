@@ -21,6 +21,13 @@ tokio = { workspace = true, features = ["net", "io-util"] }
 unicode-width.workspace = true
 wf-core.workspace = true
 
+# Starting the daemon with a handle list (T29): `std::process::Command` gives a
+# child every inheritable handle we hold, and the attribute that narrows that is
+# not something it can say. The same crate and version the daemon's job objects
+# use, so there is one Win32 binding in the tree rather than two.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 [dev-dependencies]
 # `run` is driven end to end in tests/app.rs; that needs a runtime to drive it.
 tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
