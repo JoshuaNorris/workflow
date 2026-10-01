@@ -615,6 +615,51 @@ Build Tools is a genuine M1.0 prerequisite. If Josh would rather run everything 
   `Drop for Listener` removes the socket but not the lock beside it, so one empty file per instance
   accumulates in a tmpfs that clears at logout.
 
+  ✔ **T38 FIXED 2026-09-30, and watched on the same box that found it.** `wf_core::dirs::private_dir`
+  owns it now — and it is **the socket directory's own helper, lifted out of `transport/unix.rs`
+  into `dirs` where the rest of the tree can reach it**, so there is one implementation of "a
+  directory of ours" rather than a second pattern. The four writers that each made their own part
+  of the tree route through it: `launch/mod.rs::log_at` (usually first on the machine, because the
+  app starts the daemon), `store.rs::Json::write` (the path a hand-started daemon takes),
+  `hooks::Settings::write`, and `trust::keep_a_copy`.
+
+  **A directory already too open is narrowed; one owned by somebody else is refused** — the socket
+  directory's two answers, for its reasons. Narrowing is not optional: `create_dir_all` never
+  touches the mode of a directory that is already there, and every run before this one made it
+  `0755`, so a fix that only created correctly would have done nothing on this machine or any
+  other that had run the app. It walks back up to the root of our own tree and **no further** —
+  `~/.local/share` is not ours to narrow, and there is a test saying so.
+
+  **The token file gets a mode of its own; nothing else does.** `agents/hooks-<id>.json` is a
+  credential rather than information and is handed to a child *by path*, so anything that comes to
+  hold that path should find a file only this account can open. `0600` at creation, and set again
+  while the file is still empty — because `mode` on an open applies only to a file that open
+  *creates*, and the files already on disk are precisely the `0644` ones this is about. `state.json`
+  and `daemon.log` get nothing: traversal needs `x` on the directory whatever the file says, so the
+  `0700` is what actually stops another account, and a second mechanism to keep in step buys
+  nothing.
+
+  **Watched, on the Ubuntu, with the real `wf-daemon` binary** — the defect's exact starting
+  position reproduced under the stock `umask 0022`, then the daemon run against it:
+
+  ```
+  before:  drwxr-xr-x  ~/.local/share/workflow  and  .../workflow/t38
+  after:   drwx------  both
+           drwxr-xr-x  ~/.local/share            <- untouched, as intended
+           drwx------  /run/user/1001/workflow   <- socket dir, no regression
+  ```
+
+  *Left `0644` on purpose, inside a now-`0700` directory:* `state.json` and its two siblings,
+  `daemon.log` and its `.old`, and any `hooks-<id>.json` an earlier run left for an id nothing
+  reuses — whose token is dead the moment the daemon that minted it exits. Files are not swept
+  because the directory is the boundary, and walking our tree chmodding files we did not
+  necessarily write is more risk than it removes. `WORKFLOW_HOOK_LOG` is deliberately **not**
+  routed through `private_dir`: its path comes from a developer's environment and may be anywhere,
+  so privatising its parent would try to `chmod 0700` `/tmp` and then refuse to start.
+
+  *Still unwatched:* refusing a directory owned by another user needs a second account; it is the
+  socket directory's shipped code path, unmodified.
+
   *Still not covered:* **no agent has ever been launched on Linux at all** — trust, the worktree
   cut, the hook round trip and `--settings` merging have only run on Windows and on a runner, and
   the T38 reading above is of a file this machine has never produced from a live launch. No real
