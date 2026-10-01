@@ -105,6 +105,13 @@ fn normalise_char(c: char, mods: Mods) -> KeyChord {
 /// **The release is dropped here, and that is why `update` invents one.** It is
 /// reported — the host terminal is asked for mode 1000, which says both — but
 /// it stops at this line, so a press is the only half `update` ever sees.
+///
+/// **The modifiers come through as they arrived** (T25), and unlike a letter's
+/// shift bit (above) none of them is dropped. The reason the two differ: a
+/// character already carries its own case, so the shift bit beside it is
+/// redundant and would split one binding in two — whereas a Shift+click is a
+/// different report from a click, and the only reader of these is a child that
+/// asked to be told what the mouse did.
 pub fn from_mouse(event: MouseEvent) -> Option<Mouse> {
     let kind = match event.kind {
         MouseEventKind::ScrollUp => MouseKind::WheelUp,
@@ -116,5 +123,10 @@ pub fn from_mouse(event: MouseEvent) -> Option<Mouse> {
         kind,
         col: event.column,
         row: event.row,
+        mods: Mods {
+            ctrl: event.modifiers.contains(Modifiers::CONTROL),
+            alt: event.modifiers.contains(Modifiers::ALT),
+            shift: event.modifiers.contains(Modifiers::SHIFT),
+        },
     })
 }
