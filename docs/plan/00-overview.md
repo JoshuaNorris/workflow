@@ -348,6 +348,15 @@ really does end with it there. See M1.2 in [01-foundation.md](01-foundation.md) 
 the milestones that remain, and the loose ends gathered out of every finished entry's "not done"
 list so they can be named and batched.
 
+**And that list now has an end on it** *(2026-09-30)*. Josh's call: **build out everything still
+open, then start using the app daily and let the bugs come from use.** Nothing is triaged away —
+the four remaining "found on the way" rows are taken rather than weighed, the hand-testing
+afternoon moves to last because it is the acceptance pass, and the restore series (R1, R2, T24)
+stays parked with its trigger intact because nothing on the way to the finish line brings a
+restartable daemon any closer. The order, the sizes and what "finished" means are in
+[05-tickets.md](05-tickets.md) under **The finish line**; what happens to this plan afterwards is
+under **After the list**. These documents become a log at that point, not a queue.
+
 ### M0 — the CI matrix ✔ **DONE 2026-09-23**
 
 *(the plan said half a day with nothing blocking it; the workflow file was an hour, and the rest

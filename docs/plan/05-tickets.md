@@ -9,6 +9,67 @@ entry is the authority on what it is; the line here is the pointer.
 
 When one lands, strike it here and write it up against its home entry, the way the milestones are.
 
+*(2026-09-30)* And it is now a list with an end on it — see **The finish line** below. Every
+open row gets built, in a stated order, and then the app goes into use and this file changes
+its job.
+
+## The finish line — build the list out, then start using it
+
+*(2026-09-30.)* **Decision: everything still open here gets built before the app goes into daily
+use.** Not triaged one morning at a time — built. Then the app gets used in earnest, and from
+that day bugs come out of use rather than out of this file.
+
+The reasoning is about where a problem is cheapest to meet. What is left is small — five rows of
+code, one observation, and an afternoon at the keyboard — and carrying it into daily use means
+running a tool while holding a private register of things known to be wrong. That register does
+not survive contact with a busy week: a known bug becomes a surprise six weeks later, and the
+record of why it was acceptable is gone. Finishing the list is cheaper than remembering it.
+
+Three things that changes:
+
+- **"Found on the way" stops being a maybe.** T22, T25, T26, T27 and T28 were written as five
+  separate questions deserving five separate answers. They are now five jobs in a queue. The
+  arguments recorded against each still stand as the reason it is small, not as a reason to skip
+  it.
+- **The sitting is the last thing rather than one thing among many.** T1, T17 and what is left of
+  T20 are the first honest use of the finished app, so they come *after* the code. Checking a
+  click by hand before T25 lands means checking it twice.
+- **Parked is not the same as unfinished.** The restore series (R1, R2) and the dumper's two holes
+  (T24) wait on the day the daemon has to be restartable in place. That day has not arrived,
+  nothing below brings it closer, and building them now would be building against a guess about
+  what a restart will need. They are deferred with a stated condition, which is a finished state
+  for a plan to leave something in.
+
+### The order, and why it is this one
+
+| | Work | Size | Why here |
+|---|---|---|---|
+| 1 | **T26** — start the daemon off the render loop | an hour | `spawn_blocking` is the whole fix, it is the first thing anybody feels at startup, and it touches nothing else. Cheapest thing on the list. |
+| 2 | **T28** — move `Daemon::exited` out of `daemon.rs` | an hour | Fifteen lines of headroom left, and the rule fires on whoever is mid-sentence. Do it while nothing is being added, not while something is. Widening `deltas` to `pub(crate)` is the decision inside it. |
+| 3 | **T27** — shut the daemons down in `agent.rs`, and split the file | half a day | Fifteen daemons and their children in one process with no shutdown. Everything after this point adds test runs on top of it, and it is the one row that gets *worse* the longer the list takes. |
+| 4 | **T25** — carry modifiers through to the child's click | half a day | The only open row that reports something wrong rather than missing, and `input::Mouse` has to grow a modifier field before the spelling can say anything. Must land before the sitting, because the sitting is where a Ctrl+click would be tried. |
+| 5 | **T22** — pin the CLI findings to a version the code can see | half a day | More a decision than a change: where the version goes, what happens when it does not match, and how loud that is. Worth doing before the sitting so the sitting is run against a build the record names. |
+| 6 | **M1.5** — watch a detached daemon outlive its terminal on Linux | an hour | The last line Layer 1 owes. One observation on the WSL2 Ubuntu, not a build. Folded in here because it is at a desk and needs no agent. |
+| 7 | **The sitting — T1, T17, what is left of T20** | an afternoon | Described in full under *A task, start to finish* below. Free half first, then the parts that spend tokens. |
+
+Rows 1–3 are cheap, self-contained, and get worse with waiting. Rows 4 and 5 change what the app
+does or what the repo knows, so they want the clear head. Row 6 is a thing to watch rather than a
+thing to build. Row 7 is the acceptance pass for all six, which is why it is last: anything it
+turns up is part of finishing, not the first bug report.
+
+### What "finished" means
+
+The plan is finished the day all three are true:
+
+1. **Milestones still open** holds nothing that is not parked — M1.5 struck, R1/R2 left as they are.
+2. **Loose ends** holds no open row — T22, T25, T26, T27, T28 struck, and T1, T17, T20 struck by
+   the sitting having happened. T24 stays, pinned to R2's door.
+3. The sitting has been done once, end to end, and what it found is either fixed or written down
+   as a row here with a reason it was not.
+
+Each of rows 1–7 is still its own piece of work and still enters at Gate 1. Deciding to build all
+of them is not the same as deciding what any one of them is.
+
 ## What a desk cannot tell you
 
 *(2026-09-25.)* Worth reading before trusting a green run. In one evening, **pushing found four
@@ -43,12 +104,12 @@ There is a Linux machine for the harder questions: WSL2 Ubuntu 24.04 on `codingj
 | ~~M1.1~~ | ~~Spawn under a PTY, both platforms~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-24.** Both verifications, read off a real child under a real pseudoconsole: a resize reaches it, growing and shrinking, and its cursor query is answered by something a test fails without. `ptycat` was never built and never will be — the substance is the daemon's session. |
 | ~~M1.2~~ | ~~Windows PTY hardening~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-24.** A job object per session on Windows and the process group on unix, the graceful→forceful escalation, no exit code for a session we ended, and a test that watches a grandchild die. The ConPTY pair is fetched by a script rather than shipped, for want of an install layout. |
 | ~~M1.3~~ | ~~The screen dumper~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-25, and it lands with no caller** — only R2 needs it and R2 is parked. Worth it anyway because the round trip tests the *emulator*, which does have callers, and it caught a tab case nothing else had. Review found two silent losses that are `Grid`'s rather than the dumper's — pending wrap and the wrapped-line flag — so a dump is not yet enough for a restore that survives a resize, and the module says so. |
-| M1.5 | Detached host + single-instance lock | [01-foundation.md](01-foundation.md) | Delivered by M2.1 in all but one line: nobody has watched a detached daemon survive its terminal closing on Linux. |
+| M1.5 | Detached host + single-instance lock | [01-foundation.md](01-foundation.md) | Delivered by M2.1 in all but one line: nobody has watched a detached daemon survive its terminal closing on Linux. **Row 6 of the finish line** — an observation on the WSL2 Ubuntu, not a build. |
 | ~~M1.6~~ | ~~Conformance harness~~ | [01-foundation.md](01-foundation.md) | **Done 2026-09-24.** Five recordings with golden renders — PowerShell and Claude Code on Windows, `vim`/`top`/`bash` on the Ubuntu — each also replayed a byte at a time. The scroll-region case is asserted rather than recorded, and it settled the disagreement: alacritty gets it right, both halves. |
 | ~~M2.5~~ | ~~Session registry, remainder~~ | [02-daemon.md](02-daemon.md) | **Done 2026-09-24.** Starting a session again — an agent resumes, anything else re-runs — behind one spawn gate, as a row of its own. Rebinding was declined with its reason. |
 | ~~M2.6~~ | ~~Lifecycle hardening, remainder~~ | [02-daemon.md](02-daemon.md) | **Done 2026-09-24.** Finished sessions nobody has read give their terminals back; live ones never do. The graceful kill landed with M1.2. The client checks who answered (T5). D6's measurement is moot — hooks post over HTTP and spawn nothing. |
 | ~~M2.7~~ | ~~Agent seam~~ | [02-daemon.md](02-daemon.md) | **Recorded 2026-09-24.** Delivered by Layer 4 and now written up against its entry, including the two places it came out differently: the harness is data rather than a trait object, and `wf _report` was never built because hooks post over HTTP. |
-| R1, R2 | The restore series | [01-foundation.md](01-foundation.md) | Parked on purpose. Comes back the day the daemon has to be restartable in place. **Read T24 first:** the dumper R2 depends on is built and has two known holes that are `Grid`'s rather than its own. |
+| R1, R2 | The restore series | [01-foundation.md](01-foundation.md) | Parked on purpose, and **confirmed parked 2026-09-30** when everything else was taken: nothing on the finish line brings a restartable daemon closer, so building these now would be building against a guess. Comes back the day the daemon has to be restartable in place. **Read T24 first:** the dumper R2 depends on is built and has two known holes that are `Grid`'s rather than its own. |
 
 ## Loose ends
 
@@ -126,6 +187,12 @@ Groupings that share a reason, so one Gate 1 can cover several:
     than one that died, and no column can tell you that.
 
   Do the free half first, so anything broken turns up before the three that spend tokens.
+
+  **2026-09-30: this is row 7, and it is the last thing before the app goes into use.** It moved
+  behind the code rather than beside it for one reason — it is the acceptance pass, so running it
+  against a tree that still owes T25 means checking a click, changing how clicks are reported, and
+  checking it again. Whatever it turns up is part of finishing the plan; what turns up after it is
+  the first bug report.
 - ~~**Hands — T2.**~~ **Done 2026-09-25.** The last of the old Hands batch that was code rather than a person at a keyboard. What remains under that heading is the sitting itself — T1, T17 and what is left of T20 — which is an afternoon, not a ticket.
 - ~~**Store — T9, T10.**~~ **Done 2026-09-25.** Two changes to what a row remembers, and the larger of them was a decision rather than a fix: T9's ticket named the wrong answer, and building it would have armed the app to delete a folder it never made. The batch also turned up the staleness check watching a directory that is not there under two of the three shapes a project can take — see M2.4 — which had never worked and was not what anyone set out to fix.
 - ~~**Later — T13, T14, T16, T19.**~~ **Done 2026-09-25**, together with M1.3 and T12, as the two batches that emptied the deferred list. They were deferred for reasons that mostly still hold and two of them describe problems that do not exist as written; Josh chose to build them anyway, and the argument against each is recorded against its entry rather than dropped. What came out of them that nobody asked for: the resume path had been asking for a mode no unattended agent can enter, the escape window on Windows now reports what gets through it, and the fixtures say what they are pictures of.
@@ -133,11 +200,51 @@ Groupings that share a reason, so one Gate 1 can cover several:
 - **Found on the way — ~~T21~~, T22, ~~T23~~, T25, T26, T27, T28.** *(Raised 2026-09-25; T21 and
   T23 done the same day.)* None came off a milestone's "not done" list. Every one was turned
   up by work on something else — three of them by *reviewing* work on something else — which is
-  why they are here rather than against an entry, and they share nothing but that. So this is a
-  batch only in the sense that somebody has to decide, one at a time, whether each is worth a
-  morning. The two that were taken were the cheapest and the most dangerous: a test trap that
-  cost twenty minutes every time it fired, and a crash on a background thread that put the
-  terminal back and then kept drawing into it.
+  why they are here rather than against an entry, and they share nothing but that. The two taken
+  on the day were the cheapest and the most dangerous: a test trap that cost twenty minutes every
+  time it fired, and a crash on a background thread that put the terminal back and then kept
+  drawing into it.
+
+  **2026-09-30: the remaining four are all taken, and they are rows 1–5 of the finish line.** This
+  was written as a batch only in the sense that somebody had to decide, one at a time, whether each
+  was worth a morning. That decision has been made once for all of them. The argument recorded
+  against each still stands — it is why each is an hour or a half-day rather than why any is
+  skipped.
 - **Closeouts — ~~M1.1~~, M1.5.** Paragraphs, not code, plus one Linux observation. (M2.7 was one
   of these and was written up with M2.6. M1.1 turned out not to be a paragraph — the two
-  verifications it was owed needed a probe and two tests, and they are done.)
+  verifications it was owed needed a probe and two tests, and they are done.) **M1.5's observation
+  is row 6 of the finish line**, grouped there with the other desk work rather than left as a
+  heading of its own.
+
+## After the list — bugs come from use, not from the plan
+
+*(2026-09-30.)* The day the finish line is crossed, **this file stops being a queue.** The app goes
+into daily use, and what is wrong with it is found by using it rather than by reading a plan.
+That is a change of source, and it is worth writing down because the two kinds of row look alike
+and are not alike.
+
+**Everything above was predicted.** Each row was written by somebody who had just built the thing
+next to it and could see what it did not cover. That is a good way to find a certain kind of
+problem — a lock held too long, a file approaching a limit, a test that will flake on a loaded
+runner — and a poor way to find the other kind. Nothing above is a row about the app being
+*annoying to use*, because nobody has used it.
+
+**Everything below the line will be observed**, which makes it better evidence and worse
+described. A bug met in use arrives as "it did the wrong thing just now" rather than as a
+paragraph with a cause. So:
+
+- **Numbering continues at T29.** A bug found in use gets a row in *Loose ends* like any other,
+  but its **Home** is the use that found it — the session, roughly when, what was on screen —
+  rather than a milestone entry. Where the cause turns out to live is the answer, not the filing.
+- **Write it down before diagnosing it.** The value of the row at the moment it is raised is the
+  observation, and the observation is the part that decays. A guess at the cause recorded as if it
+  were the cause is worse than no row: T9 and T12 both named the wrong answer in their own
+  tickets, and both were caught only because somebody re-read them before building.
+- **A row raised in use does not get a Gate 1 of its own if it is a one-liner.** Batch them the way
+  the batches above work — by shared reason, not by arrival order — and gate the batch.
+- **"It passed locally" is still worth nothing** on anything touching the daemon's threading, the
+  reaper, or a spawned child. See *What a desk cannot tell you* above; using the app daily on one
+  Windows machine does not make that machine a better witness, it only makes it a busier one.
+
+The plan documents are a log from here on. They are the right place to read *why* something is the
+way it is, and the wrong place to look for what to do next.
