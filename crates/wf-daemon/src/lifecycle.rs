@@ -26,6 +26,15 @@ impl Daemon {
     /// they were launched with — a daemon stopping should leave nothing of ours
     /// behind, and the exit callbacks that would have tidied up do not reliably
     /// run before the process is gone.
+    ///
+    /// **And the terminals, explicitly, rather than by refcount** (T27).
+    /// Dropping the last reference to a session closes its pseudoconsole, but
+    /// an attached client holds a reference of its own — so a session stopped
+    /// with somebody still watching keeps the pseudoconsole, and on Windows a
+    /// pseudoconsole is a console host *process*, which then outlives the
+    /// daemon that made it. Measured in `tests/harness`: console hosts still
+    /// running after the test process had exited. Letting go on this thread is
+    /// the only way to promise it happened before we are gone.
     pub fn shutdown(&self) {
         let ours: Vec<EntityId> = self
             .sessions
@@ -45,6 +54,12 @@ impl Daemon {
             .map(|(_, session)| session)
             .collect();
         stop_together(&sessions);
+        // After the stop, never before: letting go takes the terminal away,
+        // and the interrupt that asks a child to end politely has to be able
+        // to reach it.
+        for session in &sessions {
+            session.let_go();
+        }
     }
 
     /// End these sessions, and stop listening for anything they might still

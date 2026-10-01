@@ -1,9 +1,10 @@
 //! Hearing from a supervised session, and what that moves.
 //!
-//! Four ways in and one thing they all touch: a hook posted by the CLI, the
-//! progress signal scanned out of the screen, a client reading a row, and the
-//! timer for the two facts that are defined by nothing happening. Each asks
-//! the status machine a typed question and broadcasts the answer if it moved.
+//! Five ways in and one thing they all touch: a hook posted by the CLI, the
+//! progress signal scanned out of the screen, a client reading a row, the
+//! child exiting, and the timer for the two facts that are defined by nothing
+//! happening. Each asks the status machine a typed question and broadcasts the
+//! answer if it moved.
 //!
 //! **The machine has no clock and no screen**, by design, so anything that
 //! needs one is decided here and crosses the seam as a fact rather than as a
@@ -12,9 +13,9 @@
 use std::time::{Duration, Instant};
 
 use wf_agent::hooks::HookEvent;
-use wf_core::proto::EntityId;
+use wf_core::proto::{EntityId, Event};
 
-use crate::daemon::Daemon;
+use crate::daemon::{Daemon, EXITED};
 
 /// How long a session's screen may show nothing before the row stops claiming
 /// it is working (T18).
@@ -106,6 +107,42 @@ impl Daemon {
         if let Some(status) = next {
             self.set_status(id, status);
         }
+    }
+
+    /// The child is gone. The other half of what a session says about itself,
+    /// and the only one that is final.
+    ///
+    /// **It lives here rather than beside the row it changes** because it is
+    /// the same question as [`Daemon::progress`] — the two are the two arms of
+    /// one `match` on what a session reported — and because the first thing it
+    /// does is move a status machine, which is this file's whole subject.
+    pub(crate) fn exited(&self, id: EntityId, code: Option<i32>) {
+        // **Tell the machine first.** Everything else that can move a row —
+        // a hook still in the queue, a progress byte still in the pipe, someone
+        // attaching to read the last screen, the timer coming round — is
+        // refused once it knows, and every one of those would otherwise repaint
+        // a dead session as working, finished or read.
+        //
+        // A machine that is not here to be told is therefore worth a line: the
+        // reader is still draining behind the waiter, and a progress byte out
+        // of that buffer, handed to a machine that never heard this, repaints
+        // a dead row as running.
+        if let Some(agent) = self.agents.lock().expect("agents lock").get_mut(&id) {
+            agent.machine.exited();
+        } else {
+            crate::log(format_args!(
+                "session {} exited with no status machine to tell. Ordinary for a plain \
+                 shell; for an agent it means nothing refuses what its output says next",
+                id.0
+            ));
+        }
+        // The row stays — its last screen is worth reading — and so does what
+        // we know about it, because the conversation can still be picked up
+        // again. What goes is the hook channel: the file it was launched with,
+        // and the token that would have let anything report on it.
+        self.retire_agent(id);
+        self.set_status(id, EXITED);
+        self.announce(Event::Exited { session: id, code });
     }
 
     /// Someone is looking at this session, so "finished" stops being news.
