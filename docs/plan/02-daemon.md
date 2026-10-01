@@ -971,6 +971,40 @@ Only the daemon's own descendants: counting every console host on the machine co
 you are reading this in, and reports twenty-three of them on a machine holding none of ours. The
 sitting is still owed.
 
+**~~`daemon.rs` was fifteen lines from the limit~~ — split 2026-09-30 (T28).** Not a milestone,
+but a Layer 2 file and the place to record what the cut was. The 500-non-test-line rule is good —
+it forced the three-way split of `agent.rs` on 2026-09-25 — and its one bad habit is firing at the
+moment somebody is adding a comment to explain something subtle. So the headroom was made while
+nothing was being added.
+
+`daemon.rs` is `daemon/mod.rs` + `daemon/world.rs`, **cut where the question changes rather than
+where the line count was**: `mod.rs` is the daemon itself — what it holds, the locks that say in
+which order it may be touched, the knobs a test turns, starting a session under it — and
+`world.rs` is the rows and the stream of changes to them, making one, changing one, taking one
+away, writing out the half that survives the process. Those are the two halves the old module
+header already named in its first paragraph; it just had them in one file. 485 → 316 + 204, with
+`agent/reporting.rs` going 186 → 223.
+
+**The ticket named the wrong price, and that is the part worth keeping.** It proposed widening
+`deltas` to `pub(crate)` so that `exited`, once moved to `agent/reporting.rs`, could still send.
+That was declined. `deltas` is a broadcast sender, so `pub(crate)` hands the whole crate
+`subscribe()` as well as `send()` — and the invariant this module is built on is that a subscriber
+takes its snapshot and joins the broadcast **under the world lock**, which is the only reason a
+client can neither miss a change nor see one twice. Nothing enforces that but the field being
+private. There is a `pub(crate) fn announce(&self, event: Event)` instead: a door for the one verb
+that is safe, with the reason written on it and on the field.
+
+Two smaller things learned:
+
+- **A submodule sees its parent's private fields**, so `daemon.rs` → `daemon/` needed no
+  visibility change at all. Only the move *out* of the module cost anything.
+- **Moving `exited` does not make headroom** — it is 29 lines, and 485 → 456 is the thing the
+  ticket was complaining about with a different number. The move is still right, for coherence:
+  `exited` and `progress` are two arms of one match on what a session reported, and they were
+  living in different files. That argument is on the function now.
+
+---
+
 **M2.7 — Agent seam.** ✔ **DONE 2026-09-23, by Layer 4; recorded 2026-09-24**
 *(small; depends on M2.5, **hands off to Layer 4**)*
 `SpawnSpec` supplied by a `Harness` trait, `wf _report` one-shot ingress, opaque

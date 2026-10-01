@@ -669,6 +669,69 @@ sitting leaves a file rather than an impression.
   watched going straight to its prompt. What is still unwatched is the *app* doing it — the live
   tests drive the daemon, not the tree — which is T17's sitting.
 
+**~~The agent tests ran fifteen daemons and shut none of them down~~ — fixed 2026-09-30 (T27),
+and the ticket was wrong about why it mattered.** `tests/agent.rs` is gone. In its place a shared
+`tests/harness/mod.rs` and four files split on the crate's own seam: `agent_reporting.rs` (hearing
+from a session — hooks moving a row, the progress byte off a real child's screen, a client reading
+a row, the silence timer, a report with the wrong token), `agent_tending.rs` (what is done to a
+live one), `agent_restart.rs` (starting one again), and `agent_live.rs` (the two that launch the
+real CLI and spend tokens, both `#[ignore]`). Split by question, not by size — 91 lines in one
+file and 238 in another — so the test that fails names the question that broke.
+
+**The real bug was not the missing `shutdown()`, it was that asking was never going to be enough.**
+Dropping the `oneshot` sender is what `wf_daemon::run` waits on, and `run` is a spawned task — a
+`#[tokio::test]` stops polling its tasks the instant the body returns, so the `shutdown()` at the
+end of `run` was never reached, not once, in any test in the file. Each test now holds a guard
+whose `Drop` asks **and then does the same work synchronously, on that thread**, on every path out
+including a panic. T23's launch test is the shape, minus its disarm: there is nothing conditional
+here, the daemon is always ours and always needs ending.
+
+**One source change came out of it.** `Daemon::shutdown` calls `session.let_go()` on each session
+after stopping it, rather than leaving the pseudoconsole to whichever reference drops last. An
+attached client holds a reference of its own, so a session stopped with somebody watching kept its
+terminal — and on Windows a pseudoconsole is a console host *process*. It is also a straighter
+reading of what `shutdown`'s own doc comment already promised.
+
+**Three places the ticket was wrong, which is the part worth keeping:**
+
+- **The load it describes was never there.** "Fifteen daemons and none shut down" is literally true
+  about `shutdown()`, but the consequence does not follow: `Drop for Session` already killed the
+  child and its hold when the last reference went, and that went with each test's guard. Peak extra
+  console hosts during a run, sampled every 80ms: **7–10 before, 7–11 after** — bounded by the
+  test-thread count, not the test count, both before and after.
+- **"One `sleep` from the slowest thing in CI" was not true either.** The file ran in 2.1–2.4s
+  here, against `wf-daemon/tests/projects.rs` at 6.2s and `wf-tui/tests/link.rs` at 5.4s. It was
+  fourth or fifth.
+- **What outlived the process was transient rather than leaked.** 0–8 orphaned console hosts at a
+  1.5s settle, **zero** at 6s — Windows reaps them. The first round of measurement read the 1.5s
+  number as a leak and it is not one. (Two traps for anybody measuring this: the daemon's own
+  escapee check starts a `powershell.exe` with a WMI query behind it, so naive process counting
+  picks those up; and a control run with no tests at all produced more ambient `sh.exe` than the
+  tests did.)
+
+**The leak that is real is on disk, and the ticket does not mention it.** Every test minted
+`%TEMP%\workflow-test-{name}-{pid}\` and never removed it, and the pid changes every run. One run
+left 18 directories; **this machine had 4,256** when the work started. One run now leaves none.
+The rest of the suite still does it, which is **T31**. And
+`a_task_gets_a_checkout_of_its_own_and_gives_it_back` ended with a `remove_dir_all` that on Windows
+could never succeed, because the daemon's first session was still sitting in that repository as its
+working directory — failing silently every run since it was written.
+
+**The wall time got worse and it belongs on the record rather than buried: 2.1s → 4.3s.** Almost
+none of that is the shutdown; it is that cargo runs test *binaries* one after another, so three
+files cannot overlap the way fifteen tests in one file did. `WORKFLOW_GRACE_MS=400` in the harness
+is what kept it from being 7.5s — the stand-in child is `cmd`/`sh` at a prompt, which ignores the
+interrupt, so every teardown otherwise walks the full escalation; the live tests deliberately do
+not get it, because Claude Code *does* answer an interrupt and deserves the real grace. If 2.2
+seconds is judged too much, the cheap reversal is folding `agent_restart.rs` into
+`agent_tending.rs`.
+
+*Not done:* **none of this is evidence until it is pushed** — "What a desk cannot tell you" is
+about this exact file, and twelve green rounds on an idle Windows desk say nothing about a loaded
+runner. Linux has seen none of it, and the shortened grace changes the escalation's timing there
+too. `Daemon::end_sessions` still has the shape `shutdown` had, which is **T33**. And the 4,256
+leftover directories are still on the machine.
+
 ---
 
 ## Seams

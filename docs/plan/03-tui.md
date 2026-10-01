@@ -787,6 +787,44 @@ file-scoped. A daemon left by this checkout's own session holds the executable o
 somewhere else entirely, and would still block the build — inside the test now rather than outside
 it.
 
+**~~Starting the daemon stopped the app drawing~~ — fixed 2026-09-30 (T26).** Recorded here
+because it is this milestone's launcher. When the app finds nothing answering it starts a
+background process for itself, and finding the program on disk, rotating the log, opening it and
+asking Windows for a process are all ordinary waiting-on-the-disk work — worse with a scanner
+inspecting every one of those opens. All of it happened on the one thread that also draws, so the
+app sat still for it: once at startup, and again every few seconds for as long as the daemon
+refused to stay up. **Nothing was ever lost over it** — the terminal is read on a thread of its
+own and the keys drain afterwards — which is why this was a hitch rather than a bug, and why it
+waited.
+
+`spawn_blocking` was the whole of the fix, as the ticket said, and the rest of the link task was
+checked rather than assumed: the only other synchronous call on it is `transport::connect`, which
+on Windows is a named-pipe open plus three token lookups — sub-millisecond — and on unix is
+genuinely async. **That is written down here so the next person to read the link task does not
+have to rediscover that it was considered.**
+
+Two things came with it that the ticket did not name:
+
+- **The runtime is built by hand now, not by `#[tokio::main]`.** Not for its own sake: the
+  attribute cannot name the blocking pool, and a panic on a blocking thread prints the thread's
+  name. Unnamed, a panic in the launcher would have read `tokio-runtime-worker` — the library
+  instead of the job. It is named `starting the background process`, after the only thing this app
+  ever puts on that pool, and there is a comment saying that the name wants reconsidering the day
+  anything else goes there.
+- **A doc comment became false and was corrected.** `fell_over` in `main.rs` explained that a
+  panic in the link *or in the launcher* reads as `main`, because the runtime is current-thread
+  and both are tasks. The launcher is no longer one.
+
+The test rides on `tests/launch.rs`, the only place the cost is real because it starts an actual
+daemon: a counter runs on the same current-thread runtime and has to move while the start is in
+flight. **It was watched failing with the fix backed out**, so it is not vacuous. Writing it cost
+ten minutes to T23's trap wearing a new coat — the assertion sat *before* the guard that holds the
+daemon, so the failing run left one running. The guard is taken the instant there is a pid now.
+What that orphan then did is **T29**, and it is the more interesting half of this ticket.
+
+*Not done:* `cargo start` has not been run by a person since the startup path changed. The suite
+is green and no test drives `wf-tui`'s `main`.
+
 **M3.5 — Wire to Layer 2.** ✔ **DONE 2026-09-22 — with a thin daemon pulled forward** *(depends:
 M3.4; Layer 2's snapshot + subscribe + attach milestone; Layer 1's screen model)*
 The tree comes from the protocol snapshot and updates on deltas. The pane renders a real daemon
@@ -981,9 +1019,8 @@ Not done, with reasons:
     away where somebody was reading, for a child the feature is supposed to exclude. The mode is
     read first now.
   - **What it knowingly does not carry, all of it now written down at the code:** left button only,
-    no modifiers (xterm puts them inside the button number, so Ctrl+click is reported as a plain
-    click — **wrong rather than missing**, which is why it is **T25** rather than a comment), and a
-    child that asked for 1002 or 1003 is given exactly what a 1000 child is given.
+    ~~no modifiers~~ (**carried since 2026-09-30, T25, below**), and a child that asked for 1002 or
+    1003 is given exactly what a 1000 child is given.
 
   **A click does not give the pane the keyboard, and that is a decision still open.** The child's
   painted cursor moves, so the click visibly worked — then the next key goes to the tree, and if it
@@ -991,6 +1028,47 @@ Not done, with reasons:
   ("a click alone does not send typing") until Josh decides at the keyboard whether a pane click
   should take the lock. Making it take the lock is not free: a mis-aimed click would then steal
   every following keystroke.
+- ~~**A modified click reaches the child as a plain one.**~~ **Done 2026-09-30 (T25).** Hold Ctrl
+  and click inside a pane and the program in there was told about an ordinary click. It is the
+  open-a-link gesture in every terminal, so it was hit by accident rather than on purpose, and the
+  child did the ordinary thing instead of the thing that was asked for. Shift and Alt went the same
+  way. All three reach the child as what they were now, and so does Shift+wheel.
+
+  `input::Mouse` grew a `mods` field, `input/chord.rs` fills it from what the host reported, and
+  `term/mouse.rs` adds xterm's bits into the button number. **Nothing of ours reads `mods`** — no
+  gesture in the app means something different with Ctrl held — it is carried only so the report
+  can be true.
+
+  - **There is now a deliberate asymmetry between a key and a click**, written down at both ends.
+    A Shift+`v` drops its shift bit at the boundary, because the character already carries the case
+    and the bit would split one binding in two. A Shift+click keeps it, because a Shift+click
+    genuinely is a different report and its only reader is a child that asked to hear what the
+    mouse did. **And the two numberings are not the same** — a key uses xterm's
+    `1 + shift + 2·alt + 4·ctrl` parameter, a mouse uses 4/8/16 in a different order. Conflating
+    them is the obvious way to get this wrong and the code says so.
+  - **The wheel carries them too, and it was the closest call in the batch.** Nothing asked for it,
+    and Shift+wheel is the one combination a host terminal is likeliest to keep for its own
+    scrollback and never pass on — so the feature may be invisible in practice. It went in because
+    a spelling that tells the truth about the click and lies about the wheel is harder to explain
+    than either rule on its own. The limit: only the *reported* wheel. The wheel we turn into arrow
+    keys on the alternate screen, and the wheel that scrolls our own history, both ignore what was
+    held, because neither is a mouse report and a modified arrow would be an invention. Both halves
+    have a test.
+  - **The legacy release carries them as well.** Its button number is 3, and 3 plus the bits with
+    something held. A child matching a bare 3 would miss the release of a click it had just been
+    told about and believe the button was still down — the exact failure T2's one-write press and
+    release exists to prevent.
+  - **Right and middle stay dropped**, and the line holds for a reason worth keeping: carrying
+    modifiers *finishes a report the app already makes*, where right and middle are a report it
+    does not make at all. Each needs a `MouseKind`, an arm in `chord.rs`, and — the part that is a
+    question rather than a change — an answer to what a right-click over the *tree* should do. That
+    is **T30**.
+
+  *Not hand-tested, and this is the half that matters.* Whether we spell it right is asserted;
+  whether each host terminal **delivers** a Ctrl+click or a Shift+wheel to us at all, rather than
+  keeping it, is not. Shift+wheel is the one to expect swallowed, and Shift is also what Windows
+  Terminal uses to give back its own selection (X6). Folds into the sitting this entry and M3.4
+  already owe.
 - **Selecting text in the pane.** With the mouse captured, the terminal's own selection needs
   Shift in Windows Terminal (X6). A selection of our own, over history, is not planned.
 - ~~**The DECSTBM gap** (Seams, below).~~ **There is no gap — settled 2026-09-24 by L1 M1.6.**
