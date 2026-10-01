@@ -1,13 +1,23 @@
 //! The world: the entities a client sees, the sessions behind them, and the
 //! stream of changes to both.
 //!
-//! Every change is made and broadcast under the one lock, and a subscriber
-//! takes its snapshot and joins the broadcast under that same lock — so a
-//! client can neither miss a change nor see one twice.
+//! Two files, and the cut is where the question changes. **Here** is the
+//! daemon itself: what it holds, the locks that say in which order it may be
+//! touched, the knobs a test turns, and starting a session under it.
+//! [`world`] is the rows and the stream of changes to them — making one,
+//! changing one, taking one away, and writing out the half that outlives the
+//! process.
+//!
+//! The invariant that binds the two: every change is made and broadcast under
+//! the one lock, and a subscriber takes its snapshot and joins the broadcast
+//! under that same lock — so a client can neither miss a change nor see one
+//! twice. [`world`] is where that is kept and why `deltas` stays private.
 //!
 //! The half of it that outlives the process — projects and the checkouts under
 //! them — goes to a [`Store`](crate::store::Store) as it changes. Sessions do
 //! not: they die with the daemon that started them.
+
+mod world;
 
 use std::collections::HashMap;
 use std::io;
@@ -23,7 +33,9 @@ use wf_core::status;
 
 use crate::agent::Agent;
 use crate::session::{Session, SessionEvent, Spawn};
-use crate::store::{Nowhere, Saved, Store};
+use crate::store::{Nowhere, Store};
+
+use world::World;
 
 /// Where per-session files go unless a daemon is told otherwise: beside the
 /// saved tree, under this instance's own directory. Ours alone, and never a
@@ -50,6 +62,12 @@ pub const OPENING_SIZE: (u16, u16) = (80, 24);
 pub struct Daemon {
     world: Mutex<World>,
     pub(crate) sessions: Mutex<HashMap<EntityId, Arc<Session>>>,
+    /// Who is told when a row changes.
+    ///
+    /// **Private on purpose, with [`Daemon::announce`] in front of it.** A
+    /// `pub(crate)` field would hand every module `subscribe`, and a subscriber
+    /// that joined without the world lock is the one thing the invariant above
+    /// forbids. See [`world`].
     deltas: broadcast::Sender<Event>,
     /// The supervised sessions, by the same id their row has — which is also
     /// the id in their hook URL, so nothing has to be correlated.
@@ -101,12 +119,6 @@ pub struct Daemon {
     /// watches it. A stored permit rather than a wake-up, so an ask that
     /// arrives before anyone is listening is still heard.
     stopping: tokio::sync::Notify,
-}
-
-#[derive(Default)]
-struct World {
-    entities: Vec<Entity>,
-    next_id: u64,
 }
 
 impl Daemon {
@@ -294,12 +306,6 @@ impl Daemon {
         }
     }
 
-    /// Everything as it stands, and every change from this moment on.
-    pub fn subscribe(&self) -> (Vec<Entity>, broadcast::Receiver<Event>) {
-        let world = self.world.lock().expect("world lock");
-        (world.entities.clone(), self.deltas.subscribe())
-    }
-
     pub fn session(&self, id: EntityId) -> Option<Arc<Session>> {
         self.sessions
             .lock()
@@ -307,179 +313,4 @@ impl Daemon {
             .get(&id)
             .cloned()
     }
-
-    /// Everything the world holds, for whoever needs to look something up.
-    pub(crate) fn with_world<T>(&self, look: impl FnOnce(&[Entity]) -> T) -> T {
-        let world = self.world.lock().expect("world lock");
-        look(&world.entities)
-    }
-
-    /// Say a session is in a new state. Broadcast only when it really changed,
-    /// so a client is woken by news rather than by repetition.
-    pub(crate) fn set_status(&self, id: EntityId, status: &str) {
-        let mut world = self.world.lock().expect("world lock");
-        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
-            return;
-        };
-        if row.status == status {
-            return;
-        }
-        row.status = status.to_string();
-        let row = Entity::Session(row.clone());
-        let _ = self.deltas.send(Event::Upserted(row));
-    }
-
-    /// Say what a checkout is called now, because a branch was renamed under
-    /// it (L2 M2.4). Written down, so a rename seen once does not have to be
-    /// seen again after a restart.
-    ///
-    /// **A name we are not sure of never replaces one we have.** Git reports a
-    /// checkout that is on no branch as a bare commit id, which is what every
-    /// rebase and every history rewrite passes through; a row that turned into
-    /// eight hex digits and back again each time an agent tidied its history
-    /// would be worse than a row that lags. So `sure` false is a no-op, and the
-    /// row goes on showing the last real name there was.
-    pub(crate) fn rename_worktree(&self, id: EntityId, name: &str, sure: bool) {
-        if !sure || name.trim().is_empty() {
-            return;
-        }
-        {
-            let mut world = self.world.lock().expect("world lock");
-            let Some(Entity::Worktree(row)) = world.entities.iter_mut().find(|e| e.id() == id)
-            else {
-                return;
-            };
-            if row.name == name {
-                return;
-            }
-            row.name = name.to_string();
-            let row = Entity::Worktree(row.clone());
-            let _ = self.deltas.send(Event::Upserted(row));
-        }
-        self.persist();
-    }
-
-    /// Record what freedoms a session was launched with (T13).
-    ///
-    /// Set once, just after the launch, because the row exists before the argv
-    /// does and this is read back out of the argv — what the CLI was actually
-    /// told, rather than what we meant to tell it. A launch that said nothing
-    /// about permissions leaves the row saying nothing about them.
-    pub(crate) fn note_freedoms(&self, id: EntityId, mode: Option<String>) {
-        if mode.is_none() {
-            return;
-        }
-        let mut world = self.world.lock().expect("world lock");
-        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
-            return;
-        };
-        if row.permission_mode == mode {
-            return;
-        }
-        row.permission_mode = mode;
-        let row = Entity::Session(row.clone());
-        let _ = self.deltas.send(Event::Upserted(row));
-    }
-
-    fn exited(&self, id: EntityId, code: Option<i32>) {
-        // **Tell the machine first.** Everything else that can move a row —
-        // a hook still in the queue, a progress byte still in the pipe, someone
-        // attaching to read the last screen, the timer coming round — is
-        // refused once it knows, and every one of those would otherwise repaint
-        // a dead session as working, finished or read.
-        //
-        // A machine that is not here to be told is therefore worth a line: the
-        // reader is still draining behind the waiter, and a progress byte out
-        // of that buffer, handed to a machine that never heard this, repaints
-        // a dead row as running.
-        if let Some(agent) = self.agents.lock().expect("agents lock").get_mut(&id) {
-            agent.machine.exited();
-        } else {
-            crate::log(format_args!(
-                "session {} exited with no status machine to tell. Ordinary for a plain \
-                 shell; for an agent it means nothing refuses what its output says next",
-                id.0
-            ));
-        }
-        // The row stays — its last screen is worth reading — and so does what
-        // we know about it, because the conversation can still be picked up
-        // again. What goes is the hook channel: the file it was launched with,
-        // and the token that would have let anything report on it.
-        self.retire_agent(id);
-        self.set_status(id, EXITED);
-        let _ = self.deltas.send(Event::Exited { session: id, code });
-    }
-
-    pub(crate) fn insert_entity(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
-        self.insert(make)
-    }
-
-    /// A worktree row for one that already exists on disk. Adoption, and the
-    /// only way a row is made that we are not allowed to remove later.
-    pub fn insert_worktree(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
-        self.insert(make)
-    }
-
-    pub(crate) fn remove_entity(&self, id: EntityId) {
-        self.remove(id);
-    }
-
-    /// Anything new, persisted half or not.
-    ///
-    /// A session is not written down — its process is not coming back — but the
-    /// id it took is, because a client holds ids on its folds and its selection
-    /// and a restarted daemon that handed the same one out again would move
-    /// someone's cursor onto a row they never chose.
-    pub(crate) fn insert(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
-        let id = {
-            let mut world = self.world.lock().expect("world lock");
-            world.next_id += 1;
-            let entity = make(EntityId(world.next_id));
-            let id = entity.id();
-            world.entities.push(entity.clone());
-            let _ = self.deltas.send(Event::Upserted(entity));
-            id
-        };
-        self.persist();
-        id
-    }
-
-    pub(crate) fn remove(&self, id: EntityId) {
-        self.recipes.lock().expect("recipes lock").remove(&id);
-        let keep = {
-            let mut world = self.world.lock().expect("world lock");
-            let keep = world
-                .entities
-                .iter()
-                .find(|e| e.id() == id)
-                .is_some_and(outlives_us);
-            world.entities.retain(|e| e.id() != id);
-            let _ = self.deltas.send(Event::Removed(id));
-            keep
-        };
-        if keep {
-            self.persist();
-        }
-    }
-
-    /// Write the world's persisted half out.
-    ///
-    /// The snapshot is taken **after** the saving lock is held, never before:
-    /// two changes at once then write in the order they took their snapshots,
-    /// and the file cannot end up describing the older of the two.
-    pub(crate) fn persist(&self) {
-        let _ordered = self.saving.lock().expect("saving lock");
-        let saved = {
-            let world = self.world.lock().expect("world lock");
-            Saved::of(world.next_id, &world.entities)
-        };
-        self.store.save(&saved);
-    }
-}
-
-/// Whether this is one of the things the next daemon should find. Projects and
-/// the checkouts under them are; sessions are not, because their processes go
-/// when the daemon does.
-fn outlives_us(entity: &Entity) -> bool {
-    matches!(entity, Entity::Project(_) | Entity::Worktree(_))
 }
