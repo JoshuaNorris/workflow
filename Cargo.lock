@@ -1989,6 +1989,7 @@ dependencies = [
  "wf-core",
  "wf-daemon",
  "wf-screen",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

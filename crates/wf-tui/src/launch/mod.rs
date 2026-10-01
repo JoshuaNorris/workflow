@@ -12,6 +12,20 @@
 //! but nobody has yet watched a daemon survive its terminal closing on Linux —
 //! this machine is Windows.
 //!
+//! **And holding nothing else of ours.** Detaching is not only about the
+//! console. `CreateProcess` hands a child every handle the parent happens to
+//! have marked inheritable at that instant, and `std::process::Command` asks
+//! for exactly that with no way to narrow it — so a daemon started from a
+//! terminal could be left holding that terminal's pipe, which is the other half
+//! of what "detached" is supposed to mean. Not a story: during T26 a leaked
+//! daemon held a test runner's output pipe and hung the whole command for ten
+//! minutes, because nobody could see the pipe closed while it was open
+//! somewhere. So on Windows `windows.rs` builds the process itself and names
+//! the only handles the daemon is given (T29). On unix there is nothing to
+//! build: every descriptor the standard library opens is close-on-exec
+//! already, which is why `unix.rs` is a dozen lines of the standard library
+//! and a note saying why.
+//!
 //! **Its output goes to a file**, added to rather than replaced. A daemon
 //! nobody can see is a daemon whose complaints nobody can read, and "could not
 //! start claude" is exactly the kind of line that is worth finding afterwards.
@@ -27,7 +41,6 @@
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// The least time between two attempts to start one.
@@ -155,17 +168,15 @@ pub async fn start() -> io::Result<u32> {
 /// The blocking half of [`start`], and the only part that is not plumbing.
 /// Separate so it is obvious at the call that nothing here is asynchronous: it
 /// is a pile of ordinary system calls, run somewhere they can afford to be.
+///
+/// **The process id and nothing else** (T29): the handle to it is let go of as
+/// soon as it exists, here as it was when this went through `Command`, so a
+/// caller holding this number has to allow for the day it belongs to somebody
+/// else.
 fn start_on_this_thread() -> io::Result<u32> {
     let program = program()?;
     let out = log_at(&wf_core::dirs::log_file())?;
-    let errors = out.try_clone()?;
-    let mut command = Command::new(&program);
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(out))
-        .stderr(Stdio::from(errors));
-    detach(&mut command);
-    command.spawn().map(|child| child.id()).map_err(|e| {
+    spawn(&program, out).map_err(|e| {
         io::Error::new(
             e.kind(),
             format!("could not start {}: {e}", program.display()),
@@ -173,22 +184,20 @@ fn start_on_this_thread() -> io::Result<u32> {
     })
 }
 
+/// The Windows half: `CreateProcessW` by hand, for the one thing
+/// `std::process::Command` has no way to say.
 #[cfg(windows)]
-fn detach(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    /// No console window, and it outlives the one we are in. Both, from this
-    /// one flag.
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    command.creation_flags(DETACHED_PROCESS);
-}
+mod windows;
+#[cfg(windows)]
+use windows::spawn;
 
+/// The unix half, which is the standard library's, because there is nothing
+/// here for us to arrange: everything it opens is close-on-exec, so the `exec`
+/// keeps the three descriptors it is given and closes the rest on its own.
 #[cfg(not(windows))]
-fn detach(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    // Its own process group, so the terminal's Ctrl+C and its hangup on close
-    // reach the app and not the daemon.
-    command.process_group(0);
-}
+mod unix;
+#[cfg(not(windows))]
+use unix::spawn;
 
 /// Whether it is worth starting one now: nothing is running, and we have not
 /// just tried.
