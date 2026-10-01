@@ -154,7 +154,7 @@ async fn run(address: String, app: Sender<Msg>, mut requests: UnboundedReceiver<
                 let why = unreachable_reason(&e);
                 if launch::worth_trying(&why, started, Instant::now()) {
                     started = Some(Instant::now());
-                    match launch::start() {
+                    match launch::start().await {
                         Ok(pid) => format!("starting the background process ({pid})"),
                         Err(e) => e.to_string(),
                     }
