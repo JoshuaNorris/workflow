@@ -825,6 +825,84 @@ What that orphan then did is **T29**, and it is the more interesting half of thi
 *Not done:* `cargo start` has not been run by a person since the startup path changed. The suite
 is green and no test drives `wf-tui`'s `main`.
 
+**~~A daemon we start inherits everything we are holding~~ — fixed 2026-09-30 (T29).** The row
+T26 raised on its way out, and the only one on the list that had already cost real time. A daemon
+the app starts now arrives holding **exactly two things**: a stdin that is the null device, and
+the log file it writes into. Before, it arrived holding those *and* a copy of every other handle
+the app happened to have open and marked inheritable — most importantly **the output pipe of
+whatever started the app**. That is why T26's orphan was so expensive: the leaked daemon held
+`cargo test`'s output pipe, nothing can report a pipe closed while it is still open somewhere, and
+the command sat there for ten minutes with no daemon in sight to explain it. For the real app the
+same shape is a daemon outliving the terminal that started it **while still holding that
+terminal's pipe**, which is half of what "detached" was supposed to mean.
+
+On Windows the spawn is ours now: a `STARTUPINFOEXW` carrying one `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
+that names the two handles, and `CreateProcessW` called directly. **`bInheritHandles` stays
+`TRUE`** — it has to, the list is only consulted when inheritance is on — and the list is what
+narrows it. `DETACHED_PROCESS` and the no-console-window behaviour are untouched. Three guards
+hold together and the code says so: the handles must be inheritable, inheritance must be on, and
+the list must name them; drop the first two and the daemon has no log to complain into, drop the
+third and you are back to the bug.
+
+**The premise is a test now rather than a claim.** The standard library's source could not be read
+on this machine (no `rust-src`), so it was checked the better way: a test makes a pipe with an
+inheritable write end, spawns a child through plain `std::process::Command` with stdio explicitly
+set so the pipe is nothing to do with it, closes our own write end, and reads. **The read does not
+return** — only the child can be holding it. If the standard library ever changes that, this test
+is what says so, and its failure message says the module can then go. *Not verified, and said
+plainly rather than implied:* whether the three stdio handles `Command` sets are inheritable
+**duplicates**. It is not load-bearing for the fix.
+
+**The cheaper lever was considered and is not enough**, which is the argument worth keeping. The
+suggestion was to stop the app holding inheritable handles in the first place. For handles the app
+*creates*, that lever is already pulled by the standard library — Rust opens files, sockets and
+pipes non-inheritable on Windows, so there is nothing of ours to clear. **The handle that caused
+T26 is not one the app created**: it is the parent's output pipe, handed down already inheritable,
+so the only move is to find it afterwards and clear the flag. That would have fixed the one
+incident and is wrong as a fix: it is a **denylist**, covering what we thought of and nothing a
+dependency opens; it **mutates handles the app does not own**, process-wide, changing what every
+future spawn gets; and it is the same `unsafe` Win32 surface anyway, so "cheaper" means forty
+fewer lines rather than no unsafe. A handle list is an allowlist and bounds the class.
+
+**One deliberate narrowing:** the daemon is located by path only and is no longer searched for on
+`PATH`. `Command`'s program search is the one part of `Command` worth having and a hand-rolled
+approximation fails in the worst direction — "started the wrong binary", not "did not start".
+Everything already names the daemon by path, so the narrower contract costs nothing today and
+refuses a `wf-daemon.exe` sitting in whatever directory the app was launched from. The override's
+contract narrowed with it, which is **T39**.
+
+**Testing a hang without writing one.** The failure mode is a handle outliving the app, noticed
+only by somebody else's `read` never returning — the last thing a test should do. So it is turned
+round: a pipe reports its end when the *last* writer lets go, so after we close our own write end,
+end-of-file means the child never had it and silence means it does. The read runs on a thread with
+a deadline, so the answer is a verdict rather than a wedged suite. **Watched failing with
+`EXTENDED_STARTUPINFO_PRESENT` removed** — "the daemon we started is holding a pipe that is none of
+its business". Both tests end their child and ask whether it was still up *before* asserting
+anything, because a child that had already exited would have let go for the wrong reason — and
+because of T23, nothing may panic while a process it started is still running.
+
+**The unix answer, which is that there is nothing to do.** Every descriptor Rust's standard library
+opens is close-on-exec, and `Command::spawn` replaces 0/1/2 and execs, so the rest closes without
+being asked. The same gap exists in principle — a descriptor a C dependency opened without
+`CLOEXEC` would travel — and `wf-tui` has no such dependency. **Ours is right and untested**; the
+unix half now carries a header saying exactly that, and the Linux build was cross-checked with
+`cargo check` and `clippy` for `x86_64-unknown-linux-gnu`.
+
+`launch.rs` reached 464 of its 500 lines doing this, so it was split in the same move, on the seam
+`wf-daemon/src/contain/` already uses: `launch/windows.rs`, `launch/unix.rs`, and a `mod.rs` with
+what both share. **T28's lesson applied before the file was at the limit rather than after.**
+
+**Worth recording, and checked rather than assumed: the daemon side does not have this bug.**
+`portable-pty` 0.9's ConPTY spawn calls `CreateProcessW` with `bInheritHandles = 0`, so agent
+children inherit nothing from the daemon at all — not its log, not its listening pipe. That is the
+one other place the same shape could have bitten.
+
+*Not done:* neither test uses the real daemon — they use `cmd.exe` blocked on a pipe, because the
+thing under test is the spawn; the real daemon still goes through this code in `tests/launch.rs`.
+**`cargo start` has still not been run by a person**, owed since T26 and not paid here. The
+marking window is not locked, which is **T37**. And nobody has run any of it on a Windows older
+than 11.
+
 **M3.5 — Wire to Layer 2.** ✔ **DONE 2026-09-22 — with a thin daemon pulled forward** *(depends:
 M3.4; Layer 2's snapshot + subscribe + attach milestone; Layer 1's screen model)*
 The tree comes from the protocol snapshot and updates on deltas. The pane renders a real daemon
