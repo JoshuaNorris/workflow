@@ -9,6 +9,33 @@ entry is the authority on what it is; the line here is the pointer.
 
 When one lands, strike it here and write it up against its home entry, the way the milestones are.
 
+## What a desk cannot tell you
+
+*(2026-09-25.)* Worth reading before trusting a green run. In one evening, **pushing found four
+things that every local run had been passing**, and none of them was subtle once seen:
+
+- a test fixture spelled the Windows way, which could never have matched on Linux;
+- letting go of a session closing its terminal while holding the lock the only draining thread
+  needs — a deadlock that would have wedged the whole daemon;
+- an agent registered in the daemon's map *after* its child was already talking, so a first word
+  was looked up, not found, and dropped in silence;
+- a test asserting a count of a Windows process tree whose shape is not ours to control.
+
+Two reasons this machine is a poor witness, both structural rather than bad luck. **It is one
+platform**: the daemon's unix half, the process group, the reaping and the restart have never run
+anywhere but a runner. And **it is idle and fast**: three of the four above are races that a loaded
+machine loses and an unloaded one wins, and one of them — proved by reverting the fix — passed
+**40 times in a row** locally while failing on the runner.
+
+So: **"it passed locally" is not evidence** about anything on the daemon's threading, the reaper,
+or anything that spawns a child. Push it. And when something does fail on a runner and not here,
+the first job is to find out whether it is a regression, not to make it pass — on 2026-09-25 that
+question had a surprising answer twice, once each way.
+
+There is a Linux machine for the harder questions: WSL2 Ubuntu 24.04 on `codingjosh`, native Rust,
+`/bin/sh` is dash as on `ubuntu-latest`, reached with `wsl.exe -d Ubuntu`. The fixture recipes in
+`crates/wf-screen/tests/fixtures` name it too.
+
 ## Milestones still open
 
 | Id | What | Where | State |
@@ -56,6 +83,7 @@ Each came out of a finished milestone's "not done" list. *Home* is the entry tha
 | T25 | **A modified click is reported to the child as a plain one.** xterm carries shift, alt and ctrl inside the button number; this always sends a bare left button, so Ctrl+click reaches the child as an ordinary click — **a wrong report rather than a missing one**, which is the part that makes it worth a row. Ctrl+click is the open-a-link gesture in every terminal, so it will be hit by accident rather than sought out. Not a one-liner: `input::Mouse` has no modifier field at all, so the input layer has to carry them before the spelling can say them. Right and middle buttons are dropped earlier still and are a separate, smaller question. Found 2026-09-25 in T2's review. | M3.6 in [03-tui.md](03-tui.md) | Found on the way |
 | T26 | **Starting the daemon blocks the render loop.** `launch::start` runs inside the link task, and the app's runtime is a single thread — so finding the program, opening or rotating the log, and `CreateProcess` all happen on the thread that also draws. Tens to a few hundred milliseconds, worse under a scanner, every time the app decides to start a daemon: once at startup and again on each retry. Nothing is lost — the reader is a real thread and the keys drain afterwards — so this is a hitch rather than a bug, and `spawn_blocking` is the whole fix. Worth a row because it is the same shape as T4 was on the daemon side: a thing called background that is not actually in the background. Found 2026-09-25 by both reviews of T21. | M3.4 in [03-tui.md](03-tui.md) | Found on the way |
 | T27 | **`wf-daemon/tests/agent.rs` runs fifteen daemons and their children in one process, and none of them is ever shut down.** Every test in the file starts a daemon, a hook server and a real child; cleanup rides on the runtime dropping rather than on anybody asking, and nothing calls `shutdown()`. That load is not incidental — it is what lost the registration race on 2026-09-25, and it is why "it passed locally" is worth nothing on this file: the natural failure rate is unmeasurable from a desk and shows up only on a runner. It is one `sleep` away from being the slowest and flakiest thing in CI. Wants the daemons stopped on the way out and probably the file split, so a failure names a neighbour rather than the weather. Found 2026-09-25 in the review of the registration race. | M4 in [04-agents.md](04-agents.md) | Found on the way |
+| T28 | **`wf-daemon/src/daemon.rs` is fifteen lines from the limit, and the limit bites in a hurry.** 485 of the 500 non-test lines `wf-tui/tests/structure.rs` allows. That rule is good — it forced a clean three-way split of `agent.rs` on 2026-09-25 — but it fires at the moment somebody is adding a comment to explain something subtle, which is the worst moment to be told to shave prose. The obvious move is that `Daemon::exited` belongs in `agent/reporting.rs` by its own stated job; it needs `deltas` widened to `pub(crate)`, which is a decision rather than a refactor. Do it before the file is at 500, not after. Found 2026-09-25 by the agent that consumed a third of the remaining headroom and said so. | M2 in [02-daemon.md](02-daemon.md) | Found on the way |
 
 ## Batches
 
@@ -68,22 +96,48 @@ Groupings that share a reason, so one Gate 1 can cover several:
   session's whole process tree ends with it on Windows, which was the risk the question was about.
 - ~~**Emulator trust — M1.6, M1.3, T11, T12, T18.**~~ **Finished 2026-09-25.** The fixtures exist, the "does the CLI actually send what we handle" check came back *no*, what a cancelled turn may look like has been decided and built, the dumper is written and lands with no caller, and T12 was closed by establishing that the thing it describes cannot happen. Two of the five were answered rather than built, which is a fair record of what this batch was for.
 - ~~**Daemon I/O — T4, T6, T7, T8.**~~ **Done 2026-09-24**, as one batch. Small, all on the daemon's I/O path, none needing Layer 1. (T5 was one of these and landed with M2.6.) Two of the four turned out to be worse than their tickets: T4 stops the whole daemon rather than one connection, and T7's real case is a confirmed action discarded *after* the link came back. The other two were as described.
-- **A task, start to finish — ~~T3~~, T20, T17, and T1 for free.** *(Started 2026-09-24.)*
-  **T3 is done and T20 is half done**; what is left of both is the same hour at the keyboard that
-  T17 is, which is why they were one batch.
+- **A task, start to finish — ~~T3~~, T20, T17, and T1 for free.** *(Started 2026-09-24; still
+  owed.)* **T3 is done and T20 is half done**; what is left of both is the same hour at the
+  keyboard that T17 is, which is why they were one batch.
 
   One question: **does a task you start actually run, and does the tree tell you the truth about
-  it?** Until that afternoon the normal case was an agent that never stops — permissions bypassed,
-  the red dot all but unused. That is now reversed, and three things on the newly-primary path are
-  unproven or broken: a fresh worktree stops on a dialog nothing answers (T3), the two hooks the
-  red dot is made of have never fired anywhere (T20), and nobody has watched any of it by hand
-  (T17). They are the same person at the same keyboard, so splitting them wastes the setup. T1 is
-  wheel delivery and palette checks by eye and rides along free.
+  it?** Until that afternoon the normal case was an agent that never stops — permissions
+  bypassed, the red dot all but unused. That is now reversed, and three things on the
+  newly-primary path are unproven or broken: a fresh worktree stops on a dialog nothing answers
+  (T3), the two hooks the red dot is made of have never fired anywhere (T20), and nobody has
+  watched any of it by hand (T17). They are the same person at the same keyboard, so splitting
+  them wastes the setup. T1 is wheel delivery and palette checks by eye and rides along free.
+
+  **What the sitting has to cover grew on 2026-09-25 and none of it is in the three rows above.**
+  Everything built that day is tested and reasoned about and watched by nobody:
+  - **Picking a task back up.** It asked for freedoms no unattended agent can enter, so a
+    resumed task sat on a modal nothing could answer. Fixed, never seen working. Costs tokens.
+  - **A click inside the pane** reaching the child, in three terminals (T2). And the thing that
+    needs a decision rather than a check: a click on an *unlocked* pane moves the cursor, so it
+    looks like it worked — and the next arrow key scrolls the tree and takes the pane off
+    screen. Whether a click should take the keyboard is a question for the keyboard.
+  - **Ctrl+L** putting the screen back, in Windows Terminal, VS Code and conhost — and from
+    inside the help panel, which is where somebody would look for it.
+  - **Dragging the window edge.** The repaint path changed and only a flicker you can see
+    settles it.
+  - **The overnight soak** (`scripts/soak.ps1 -Watch`, then `-Report`). Read the console-host
+    count first: flat is the answer, climbing means finished sessions are not giving their
+    terminals back. Then open the app — a daemon still running but no longer answering is worse
+    than one that died, and no column can tell you that.
+
+  Do the free half first, so anything broken turns up before the three that spend tokens.
 - ~~**Hands — T2.**~~ **Done 2026-09-25.** The last of the old Hands batch that was code rather than a person at a keyboard. What remains under that heading is the sitting itself — T1, T17 and what is left of T20 — which is an afternoon, not a ticket.
 - ~~**Store — T9, T10.**~~ **Done 2026-09-25.** Two changes to what a row remembers, and the larger of them was a decision rather than a fix: T9's ticket named the wrong answer, and building it would have armed the app to delete a folder it never made. The batch also turned up the staleness check watching a directory that is not there under two of the three shapes a project can take — see M2.4 — which had never worked and was not what anyone set out to fix.
 - ~~**Later — T13, T14, T16, T19.**~~ **Done 2026-09-25**, together with M1.3 and T12, as the two batches that emptied the deferred list. They were deferred for reasons that mostly still hold and two of them describe problems that do not exist as written; Josh chose to build them anyway, and the argument against each is recorded against its entry rather than dropped. What came out of them that nobody asked for: the resume path had been asking for a mode no unattended agent can enter, the escape window on Windows now reports what gets through it, and the fixtures say what they are pictures of.
 - **Restore — T24.** *(Raised 2026-09-25.)* Not a batch so much as a note pinned to R2's door. Nothing to do until the restore series wakes up, and one thing to read before it does.
-- **Found on the way — ~~T21~~, T22, ~~T23~~, T25, T26, T27.** *(Raised 2026-09-25.)* Two of the five are done. Neither came off a milestone's "not done" list; both were turned up by work on something else, and both turned out to be worth the morning. Neither came off a milestone's "not done" list; both were turned up by work on something else, which is why they are here rather than against an entry. They share nothing but that — one is a crash-handling bug, the other is a whole class of finding with no expiry date on it — so they are a batch only in the sense that somebody has to decide whether they are worth a morning.
+- **Found on the way — ~~T21~~, T22, ~~T23~~, T25, T26, T27, T28.** *(Raised 2026-09-25; T21 and
+  T23 done the same day.)* None came off a milestone's "not done" list. Every one was turned
+  up by work on something else — three of them by *reviewing* work on something else — which is
+  why they are here rather than against an entry, and they share nothing but that. So this is a
+  batch only in the sense that somebody has to decide, one at a time, whether each is worth a
+  morning. The two that were taken were the cheapest and the most dangerous: a test trap that
+  cost twenty minutes every time it fired, and a crash on a background thread that put the
+  terminal back and then kept drawing into it.
 - **Closeouts — ~~M1.1~~, M1.5.** Paragraphs, not code, plus one Linux observation. (M2.7 was one
   of these and was written up with M2.6. M1.1 turned out not to be a paragraph — the two
   verifications it was owed needed a probe and two tests, and they are done.)
