@@ -732,6 +732,86 @@ runner. Linux has seen none of it, and the shortened grace changes the escalatio
 too. `Daemon::end_sessions` still has the shape `shutdown` had, which is **T33**. And the 4,256
 leftover directories are still on the machine.
 
+**~~The findings are pinned to one build of the CLI and nothing says so~~ — fixed 2026-09-30
+(T22), and the ticket undercounted in three directions.** There is one table now,
+`wf-agent/src/known/findings.rs`, with a row per load-bearing fact about Claude Code. Each row
+says the ticket it came out of, **the build it was read off**, the day somebody looked, the files
+in this tree where the fact is spent, **what a person sees when it has stopped being true**, and
+how to look again. Somebody arriving with a dead red dot reads one file and finds the sentence
+"a new `notification_type` nobody has placed: the red dot misses a question", the build that list
+came off, and the grep that re-answers it.
+
+**The version turns out to be free, which the ticket assumed it was not.** It worried about the
+cost of shelling out to `claude --version` — a few hundred milliseconds against a 245 MB binary,
+on the thread with a session to start. It is never run. The launch already walks the npm shim to
+`…/node_modules/@anthropic-ai/claude-code/bin/claude.exe` — the Windows trap `harness.rs` exists
+for — and `package.json` two directories above that holds the version in 1.5 KB. So the expensive
+option never needed weighing. A CLI installed some other way reports `Unknown`, with
+`claude --version` named in the line so a person can spend the half second we will not.
+
+**Two moments send somebody to the table, both to `daemon.log`, neither able to fail anything.**
+The first launch of a daemon's life, when the installed CLI is not the build the findings came
+off — one small file read, then a relaxed atomic load for ever after. And **a `Notification`
+carrying a type neither list places**, said once per distinct value and capped at sixteen. The
+second is the better signal and the ticket does not ask for it: a version differing is a *reason
+to look*, where a payload the code cannot place is **the symptom itself, at the moment it bites**,
+naming the fact that has moved. Nothing is ever refused over a version; `Moved` is documented as
+the ordinary case and its log line says so.
+
+**Three structural tests keep the table honest** (`wf-agent/tests/known.rs`), none of which can
+fail merely because the CLI is newer: every row says enough to act on; **every file a row names
+still exists**, so a rename cannot orphan a row; and **a version string named anywhere else in
+these two crates' `src` that the table does not hold fails the suite by name**. That last one is
+the rule this ticket is really about — scattering `v2.1.282` through the prose is how the
+provenance was lost the first time — and it was verified to bite, with a stray `v9.9.9`.
+
+**Where the ticket was wrong:**
+
+- **It was two builds, not one.** T11 was read off **v2.1.281**, T20 and T3 off **v2.1.282**. A
+  one-digit slip, in a ticket about facts whose whole problem is one-digit slips.
+- **It names three findings; there are eleven, and the worst are not among the three.** The hook
+  spike's facts — that `"type":"http"` hooks exist, that `--settings` hooks *merge* with the
+  user's own, and that **`background_tasks` is empty on `Stop` and a true list on
+  `SubagentStop`** — have **no version recorded at all**, not even a wrong one. The green dot
+  rests entirely on the third of those. The launch flags and the Windows npm layout are
+  unversioned too. All five carry `unknown`, which is this repo's own convention from a fixture
+  `.recipe` (T19) and tells a reader those facts are *less* anchored, not more.
+- **Three of the eleven cannot be detected in either direction.** A renamed hook event, a changed
+  trust-key spelling and a moved config path all fail by *nothing happening*. No check can see
+  them, which is why the table's symptom column was weighted over its version column.
+
+**The installed CLI is 2.1.286 — four to five patch releases past the findings — so the feature
+demonstrated itself on its first day.** All three named findings were re-checked against it **by
+grep, the same method T20 used, and none was re-pinned**: no `]9;4` anywhere in the binary, all
+ten `notificationType` literals present with no additions or removals and the ask/don't-ask split
+unchanged, and the trust keys still there. **Re-pinning was declined on purpose** — a grep is
+weaker evidence than a watch, and the behavioural halves (forward-slashing, trust descending to a
+worktree, a real permission prompt) can only be re-anchored by T17's sitting. Recording a stronger
+claim than the evidence supports is the exact failure the table exists to prevent.
+
+**What the re-check turned up is the real finding of the day: the CLI declares 33 hook event
+schemas and this app asks for 13.** Three of the twenty look load-bearing — `TeammateIdle`, which
+on its name is close to the signal T18 invented a one-minute silence to stand in for;
+`PostToolUseFailure`, which if `PostToolUse` does not fire for a failed tool is the same hole T20
+fixed on the *denied* side; and `TaskCreated`/`TaskCompleted`, possibly a better subagent gate
+than our own live-id set. **Whether these are new since 2.1.282 or were simply never looked for
+cannot be told from here**, and it is not guessed at. That is **T34**.
+
+*Rejected, with the arguments kept:* a `npm_package` field on `Harness` was built and then
+reverted — it breaks five exhaustive struct literals in `wf-daemon`, but the better reason is that
+`Harness` is the shape of a *launch* and this is the shape of what we *know*, and the two rot on
+different clocks. A test that fails on a version mismatch would fail on every machine with a newer
+CLI and prove nothing on CI, which has no Claude Code at all. And a `// read off v2.1.282` comment
+per fact is what already existed: true where each one stands, findable by nobody who arrives with
+a symptom rather than a file open.
+
+*Not done:* **the notice reaches `daemon.log` and nowhere else** — a row in the app needs
+`wf-core`, `wf-daemon` and `wf-tui`, which is **T36**. Nothing is wired into daemon startup, on
+purpose: a daemon that launches nothing has nothing to warn about, so the check rides on the first
+launch and costs no edit outside `wf-agent`. There is no script to print the table against the
+installed CLI. And the Claude Code fixture `.recipe` still says 2.1.281, left alone because that
+is T19's mechanism and it names its own version already.
+
 ---
 
 ## Seams
