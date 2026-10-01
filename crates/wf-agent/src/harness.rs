@@ -160,8 +160,15 @@ pub struct Launch {
 
 impl Harness {
     /// Build the argv. Fails only when the program cannot be found.
+    ///
+    /// On the way past it says in the log, **once per process and never as a
+    /// failure**, if the CLI on this machine is not the build this app's
+    /// findings were read off (T22). Here because this is where the program's
+    /// path is already known, and a daemon that launches nothing has nothing
+    /// to say; after the first launch it costs one atomic load.
     pub fn launch(&self, plan: &Plan) -> io::Result<Launch> {
         let program = resolve(self.program)?;
+        crate::known::say_once(self, &program);
         let mut args: Vec<String> = self.extra_args.iter().map(|a| a.to_string()).collect();
 
         let mut flag = |name: Option<&str>, value: Option<&str>| {
@@ -419,6 +426,12 @@ mod tests {
     fn local() -> Harness {
         let mut harness = CLAUDE_CODE;
         harness.program = if cfg!(windows) { "cmd" } else { "sh" };
+        // **And it is not called `claude` either.** A shell is not Claude
+        // Code, so nothing is recorded against it and [`crate::known`] leaves
+        // it alone — the same reason `asks_about_new_directories` is data: a
+        // harness a test invented must never reach out to the machine the
+        // test is running on.
+        harness.id = "test";
         harness
     }
 

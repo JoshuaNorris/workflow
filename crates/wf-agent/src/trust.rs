@@ -50,6 +50,11 @@
 //!    opens straight at its prompt as well. Trust reaches a worktree from the
 //!    repository it was cut from.
 //!
+//! All three are recorded against that build in [`crate::known`], with what a
+//! person sees if any of them has stopped being true (T22) — because every way
+//! of being wrong here fails the same silent way: the dialog appears anyway,
+//! having edited somebody's file for nothing.
+//!
 //! The third is why [`accept`] takes the repository as well: when the person
 //! has ever run the CLI in their own repository, which is the ordinary case,
 //! the answer is already there and this writes **nothing at all**. The app

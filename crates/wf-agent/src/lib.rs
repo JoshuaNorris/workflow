@@ -9,6 +9,9 @@
 //!   would merge more of them (M4.6) is cut.
 //! * [`hooks`] — the channel the agent reports on: a per-session settings file
 //!   with HTTP hooks in it, and the loopback listener they POST to.
+//! * [`known`] — **which build of the CLI every load-bearing fact here was
+//!   read off, and what goes quiet if it has changed since** (T22). Read this
+//!   one first when something has stopped reporting.
 //! * [`status`] — a pure state machine over those reports. No I/O, no clock of
 //!   its own: the one part of this layer that must be testable to the corner.
 //! * [`trust`] — the one thing this layer writes into a file the CLI owns:
@@ -23,6 +26,7 @@
 
 pub mod harness;
 pub mod hooks;
+pub mod known;
 pub mod rand;
 pub mod status;
 pub mod trust;
@@ -30,4 +34,5 @@ pub mod worktree;
 
 pub use harness::{Harness, Launch, Plan, CLAUDE_CODE};
 pub use hooks::{HookEvent, HookServer, Settings};
+pub use known::{Finding, Standing, FINDINGS};
 pub use status::Machine;
