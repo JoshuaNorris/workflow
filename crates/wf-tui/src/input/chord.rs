@@ -69,6 +69,10 @@ fn normalise_char(c: char, mods: Mods) -> KeyChord {
     // A bare control byte is a Ctrl chord that lost its flag on the way in.
     // 0x09 and 0x0d are excluded: those are Tab and Enter, which have keys of
     // their own and must not become Ctrl+I and Ctrl+M.
+    // NUL is Ctrl+Space, and would otherwise be a letter one before `a`.
+    if c == '\0' {
+        return KeyChord::new(Key::Char(' '), Mods { ctrl: true, ..mods });
+    }
     if (c as u32) < 0x20 && c != '\t' && c != '\r' && c != '\n' && c != '\u{1b}' {
         let letter = (b'a' + (c as u8) - 1) as char;
         return KeyChord::new(Key::Char(letter), Mods { ctrl: true, ..mods });

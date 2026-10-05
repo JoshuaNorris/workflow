@@ -31,6 +31,19 @@ use crate::overlay::OverlayOutcome;
 /// with no way out, and a user finds that on day one.
 pub const HATCH: KeyChord = KeyChord::ctrl(Key::Char('q'));
 
+/// The second way, for the hand that is already on the space bar: Ctrl+Space.
+/// The terminal sends it as a NUL byte, which every emulator delivers and which
+/// no program the pane runs has a use for — unlike Shift+Enter, which most
+/// terminals cannot tell from Enter and which Claude takes for a new line, and
+/// Esc, which is how Claude is interrupted. Hardwired for the same reason as
+/// [`HATCH`], and means exactly the same thing.
+pub const HATCH_ALSO: KeyChord = KeyChord::ctrl(Key::Char(' '));
+
+/// Either of the two keys that go back to the tree.
+pub fn is_hatch(chord: KeyChord) -> bool {
+    chord == HATCH || chord == HATCH_ALSO
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     /// The hatch: close everything, give the tree the keyboard back.
@@ -71,7 +84,7 @@ pub fn settle(m: &mut Model, outcome: OverlayOutcome) -> Option<Route> {
 /// overlay only knows whether a key is its own by trying it, and a `Close`
 /// outcome pops it there and then.
 pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
-    if chord == HATCH {
+    if is_hatch(chord) {
         return Route::Hatch;
     }
 

@@ -9,7 +9,7 @@ mod harness;
 use harness::{pane, App, SESSION};
 
 use wf_core::proto::Event;
-use wf_tui::input::route::HATCH;
+use wf_tui::input::route::{HATCH, HATCH_ALSO};
 use wf_tui::model::Link;
 use wf_tui::theme::{Caps, Theme};
 use wf_tui::{sample, Effect, Key, KeyChord, Model, Msg};
@@ -144,6 +144,20 @@ fn ctrl_c_is_a_key_for_the_shell_not_an_exit() {
 // -- getting out -----------------------------------------------------------
 
 #[test]
+fn ctrl_space_unlocks_too_and_is_never_sent_to_the_shell() {
+    let mut app = with_pane();
+    on_a_session(&mut app);
+    app.feed(&[Key::Enter]);
+    assert!(app.model.pane_locked);
+    app.feed(&[HATCH_ALSO]);
+    assert!(!app.model.pane_locked);
+    assert!(
+        writes(&app).is_empty(),
+        "Ctrl+Space is ours, never the child's"
+    );
+}
+
+#[test]
 fn the_hatch_unlocks_and_is_never_sent_to_the_shell() {
     let mut app = with_pane();
     on_a_session(&mut app);
@@ -174,7 +188,10 @@ fn the_footer_says_who_has_the_keyboard() {
     app.feed(&[Key::Enter]);
     let footer = app.screen().last().unwrap().clone();
     assert!(footer.contains("INPUT"), "{footer}");
-    assert!(footer.contains("ctrl+q back to tree"), "{footer}");
+    assert!(
+        footer.contains("ctrl+q / ctrl+space back to tree"),
+        "{footer}"
+    );
     assert!(
         !footer.contains("quit"),
         "no hint for a key the pane owns:\n{footer}"

@@ -13,7 +13,7 @@ use ratatui::termina::event::{
 };
 
 use wf_tui::input::chord::{from_event, from_mouse};
-use wf_tui::input::route::HATCH;
+use wf_tui::input::route::{HATCH, HATCH_ALSO};
 use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods, Mouse, MouseKind, Repaint};
 
 fn press(code: KeyCode, mods: Modifiers) -> Option<KeyChord> {
@@ -74,6 +74,17 @@ fn the_hatch_arrives_whichever_way_the_terminal_spells_it() {
     // traps the keyboard.
     assert_eq!(press(KeyCode::Char('q'), Modifiers::CONTROL), Some(HATCH));
     assert_eq!(press(KeyCode::Char('\u{11}'), Modifiers::NONE), Some(HATCH));
+}
+
+#[test]
+fn ctrl_space_is_the_second_hatch_whichever_way_it_arrives() {
+    // termina decodes the NUL byte as a space with Ctrl held; a terminal may
+    // also hand over the bare byte. Neither may be a panic or a letter.
+    let want = Some(HATCH_ALSO);
+    assert_eq!(press(KeyCode::Char(' '), Modifiers::CONTROL), want);
+    assert_eq!(press(KeyCode::Char('\0'), Modifiers::NONE), want);
+    assert!(wf_tui::input::route::is_hatch(HATCH_ALSO));
+    assert_ne!(HATCH, HATCH_ALSO);
 }
 
 #[test]

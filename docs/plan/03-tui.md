@@ -1428,6 +1428,17 @@ reads the accounts file rather than keeping a list of its own, so there is nothi
 at launch; the choice applies to the next launch. A binding that names an account the file does not
 define lists the daemon's own account (the environment), not nothing.
 
+**M3.13 — A second way back to the tree.** ✔ **DONE 2026-10-05** *(not in the original plan.)*
+
+`Ctrl+Space` now does exactly what `Ctrl+Q` does: close everything and hand the keyboard back to
+the tree. Both are hardwired and neither is rebindable; the footer and the help screen name both.
+
+**Why not what was asked for.** The first ask was Shift+Enter, then Esc. Shift+Enter arrives as plain
+Enter in most terminals (the app does not ask for the richer keyboard reporting) and is Claude's own
+"new line" in the pane; Esc is how Claude is interrupted. Ctrl+Space is the NUL byte, which every
+emulator sends and nothing in the pane uses. **A latent bug went with it:** a bare NUL reaching the
+key normaliser would have been read as the letter before `a` (an underflow); it is now Ctrl+Space.
+
 ---
 
 ## Seams
