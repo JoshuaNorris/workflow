@@ -1456,11 +1456,14 @@ Josh asked for it removed, not kept beside Right (the one place this skips what 
 `Alt+Left` joins `Ctrl+Q` as a way back to the tree; the footer and help name both, and every sentence
 that names the key into a conversation reads it out of the keymap (`Model::open_key`).
 
-**`Ctrl+Q` stays**, deliberately, until `Alt+Left` is proved in the terminal it is for — the same lesson
-as M3.13. Two ways it could fail there, neither testable from here: the terminal may bind Alt+Left
-itself (Windows Terminal moves pane focus on it), and Claude may use it to move a word in its input.
-The old Ctrl+Space handling is gone as a hatch (it never arrives on Windows); a bare NUL is still read
-as Ctrl+Space rather than as a letter.
+**Update, minutes later: `Ctrl+Q` is gone too, and `Alt+Left` is the only way out.** Recommended
+against and done anyway, at Josh's word ("remove it anyway"), *before* Alt+Left had been tried — the
+running app predated it, so it could not have been. Two ways it could fail in his terminal, neither
+testable from here: the terminal may bind Alt+Left itself (Windows Terminal moves pane focus on it), and
+Claude may use it to move a word in its input (here it is the app's first, so that only costs that
+shortcut). **If it does not arrive, nothing leaves a locked pane but closing the window**, which ends
+the sessions the app holds; Ctrl+Q goes to the child like any other key. The old Ctrl+Space handling is
+gone as a hatch (it never arrives on Windows); a bare NUL is still read as Ctrl+Space, not as a letter.
 
 ---
 

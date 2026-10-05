@@ -13,7 +13,7 @@ use ratatui::termina::event::{
 };
 
 use wf_tui::input::chord::{from_event, from_mouse};
-use wf_tui::input::route::{HATCH, HATCH_ALSO};
+use wf_tui::input::route::HATCH;
 use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods, Mouse, MouseKind, Repaint};
 
 fn press(code: KeyCode, mods: Modifiers) -> Option<KeyChord> {
@@ -64,24 +64,17 @@ fn raw_mode_spellings_become_the_key_they_mean() {
         Some(KeyChord::plain(Key::Enter))
     );
     // A bare control byte is a Ctrl chord that lost its flag on the way in.
-    assert_eq!(press(KeyCode::Char('\u{11}'), Modifiers::NONE), Some(HATCH));
+    assert_eq!(
+        press(KeyCode::Char('\u{11}'), Modifiers::NONE),
+        Some(KeyChord::ctrl(Key::Char('q')))
+    );
 }
 
 #[test]
-fn the_hatch_arrives_whichever_way_the_terminal_spells_it() {
-    // termina decodes 0x11 as `q` with Ctrl held; a terminal may also hand
-    // over the bare byte. Either way it has to be the hatch, or a locked pane
-    // traps the keyboard.
-    assert_eq!(press(KeyCode::Char('q'), Modifiers::CONTROL), Some(HATCH));
-    assert_eq!(press(KeyCode::Char('\u{11}'), Modifiers::NONE), Some(HATCH));
-}
-
-#[test]
-fn alt_left_is_the_second_hatch_and_a_bare_nul_is_ctrl_space() {
+fn the_hatch_is_alt_left_and_ctrl_q_is_an_ordinary_key() {
     // Alt+Left is the escape sequence ESC [ 1 ; 3 D: Left with Alt held.
-    assert_eq!(press(KeyCode::Left, Modifiers::ALT), Some(HATCH_ALSO));
-    assert!(wf_tui::input::route::is_hatch(HATCH_ALSO));
-    assert_ne!(HATCH, HATCH_ALSO);
+    assert_eq!(press(KeyCode::Left, Modifiers::ALT), Some(HATCH));
+    assert_ne!(HATCH, KeyChord::ctrl(Key::Char('q')));
     // A bare NUL must never be a panic or a letter: it is Ctrl+Space, which is
     // not a way out (Windows never delivers it) but must not be read wrongly.
     let ctrl_space = Some(KeyChord::ctrl(Key::Char(' ')));
@@ -276,7 +269,7 @@ fn no_overlay_eats_the_redraw_key() {
 #[test]
 fn a_locked_pane_keeps_ctrl_l_for_the_child() {
     // In a shell, Ctrl+L means "clear and redraw" to the shell. While the pane
-    // has the keyboard that is whose key it is; Ctrl+Q first is how to mean
+    // has the keyboard that is whose key it is; Alt+Left first is how to mean
     // this app instead.
     let mut app = App::new(90, 24);
     app.model.pane = Some(harness::pane("sh"));

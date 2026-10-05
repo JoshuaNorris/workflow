@@ -1,7 +1,7 @@
 //! Stage 2: one ordered chain, evaluated top-down (D5).
 //!
 //! ```text
-//! 1. hardwired unlock          Ctrl+Q — never rebindable, closes anything
+//! 1. hardwired unlock          Alt+Left — never rebindable, closes anything
 //! 2. redraw, unless the pane   no overlay may eat the way out of a bad screen
 //!    has the keyboard
 //! 3. overlay stack top         Consumed | Close | Act | Pass
@@ -22,32 +22,27 @@ use crate::model::Model;
 use crate::msg::Effect;
 use crate::overlay::OverlayOutcome;
 
-/// The hardwired way back to the tree. Never rebindable, and deliberately a
-/// plain control byte (0x11) that every emulator delivers, conhost included.
+/// The hardwired way back to the tree. Never rebindable.
 ///
 /// This matters more than it sounds now that `Ctrl+C` is not an exit either: in
 /// raw mode it is an ordinary key event, not a signal, so without exactly one
 /// key that always returns you to the tree, a locked pane traps the keyboard
 /// with no way out, and a user finds that on day one.
-pub const HATCH: KeyChord = KeyChord::ctrl(Key::Char('q'));
-
-/// The second way: Alt+Left, the "back" of a browser, paired with Right to go in.
 ///
-/// **Not Ctrl+Space, which was tried first and never arrives on Windows** — the
-/// input layer skips the NUL byte it sends. Alt+Left is a real escape sequence
-/// (`ESC [ 1 ; 3 D`), so it gets through. Two risks, both Josh's to weigh: a
-/// terminal may bind it itself (Windows Terminal moves pane focus on it), and
-/// Claude may use it to move a word in its input box — which is why [`HATCH`]
-/// stays until this one is proved on the machine it is for.
-pub const HATCH_ALSO: KeyChord = KeyChord {
+/// **Alt+Left, the "back" of a browser, paired with Right to go in.** It is the
+/// *only* one, and it was removed-down-to on Josh's say-so (2026-10-05) before
+/// it had been tried in his terminal — his words were "remove it anyway", after
+/// being told what that risks. Ctrl+Q went first and Ctrl+Space before it (the
+/// input layer never delivers the NUL byte it sends). Alt+Left is a real escape
+/// sequence (`ESC [ 1 ; 3 D`), so it can get through; two things could still
+/// stop it: a terminal may bind it itself (Windows Terminal moves pane focus on
+/// it), and Claude may use it to move a word in its input box — here it is
+/// ours first, so the second only costs that shortcut. **If it does not arrive,
+/// there is no key out of a locked pane but closing the window.**
+pub const HATCH: KeyChord = KeyChord {
     key: Key::Left,
     mods: Mods::ALT,
 };
-
-/// Either of the two keys that go back to the tree.
-pub fn is_hatch(chord: KeyChord) -> bool {
-    chord == HATCH || chord == HATCH_ALSO
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
@@ -89,7 +84,7 @@ pub fn settle(m: &mut Model, outcome: OverlayOutcome) -> Option<Route> {
 /// overlay only knows whether a key is its own by trying it, and a `Close`
 /// outcome pops it there and then.
 pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
-    if is_hatch(chord) {
+    if chord == HATCH {
         return Route::Hatch;
     }
 
@@ -101,7 +96,7 @@ pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
     //
     // The pane below is the deliberate exception and keeps it: while the child
     // has the keyboard, Ctrl+L is the child's own "clear and redraw", and
-    // Ctrl+Q is how to mean this app instead.
+    // Alt+Left is how to mean this app instead.
     let redraw = !m.pane_locked && m.keymap.lookup(chord) == Some(Action::Redraw);
 
     if !redraw {

@@ -18,7 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::input::route::{HATCH, HATCH_ALSO};
+use crate::input::route::HATCH;
 use crate::input::{Key, KeyChord};
 use crate::model::Model;
 use crate::msg::Effect;
@@ -77,7 +77,7 @@ impl Help {
         // The hatch is deliberately not in the map (D5): it can never be
         // rebound, so it can never be read back out of one.
         rows.push(Row::Entry(
-            format!("{} / {}", HATCH.name(), HATCH_ALSO.name()),
+            HATCH.name(),
             "back to the tree, from anywhere".to_string(),
             Role::Warn,
         ));
