@@ -348,3 +348,28 @@ impl Daemon {
             .cloned()
     }
 }
+
+    /// The session, waiting a moment for one that is still starting.
+    ///
+    /// A new task's row is announced before its child has been spawned, so a
+    /// client that reacts to the row at once can ask for a screen the daemon
+    /// does not have yet. A row with no session behind it is that case, and
+    /// only for as long as the spawn takes; a row that is not there at all is
+    /// answered straight away.
+    pub async fn session_soon(&self, id: EntityId) -> Option<Arc<Session>> {
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(found) = self.session(id) {
+                return Some(found);
+            }
+            let has_row = self.with_world(|entities| {
+                entities
+                    .iter()
+                    .any(|e| matches!(e, Entity::Session(s) if s.id == id))
+            });
+            if !has_row || tokio::time::Instant::now() >= until {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }

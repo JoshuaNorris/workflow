@@ -156,7 +156,7 @@ impl Connection {
                 rows,
             } => {
                 self.detach(None);
-                let Some(found) = self.daemon.session(session) else {
+                let Some(found) = self.daemon.session_soon(session).await else {
                     let message = format!("no session {}", session.0);
                     return self.out.send(Event::Error { message }).await.is_ok();
                 };
