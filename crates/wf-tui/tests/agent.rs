@@ -390,6 +390,39 @@ fn a_request_that_could_not_be_carried_out_says_so() {
     assert!(!app.quit_requested(), "and dismissing it is not quitting");
 }
 
+/// Every launch is in auto mode now, so that is the badge most rows carry.
+#[test]
+fn a_session_in_auto_mode_says_so() {
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 90, 24);
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: vec![
+            Entity::Project(Project {
+                id: PROJECT,
+                name: "workflow".into(),
+                path: "C:/code/workflow".into(),
+                isolated: false,
+                account: String::new(),
+                pinned: false,
+            }),
+            Entity::Session(Session {
+                id: IN_THE_PROJECT,
+                parent: PROJECT,
+                name: "fix the tree".into(),
+                status: "running".into(),
+                permission_mode: Some("auto".into()),
+                updated: 0,
+            }),
+        ],
+    }));
+    app.draw();
+    assert!(
+        app.line_containing("fix the tree").contains("auto"),
+        "{}",
+        app.dump()
+    );
+}
+
 /// **A row says what freedoms its session got** (T13).
 ///
 /// `fix the tree` was launched with `acceptEdits`; `read the plan` carries no

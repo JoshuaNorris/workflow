@@ -127,7 +127,9 @@ pub const FINDINGS: &[Finding] = &[
         looked: "2026-09-24",
         what: "`bypassPermissions` is refused until a person accepts a full-screen \
                disclaimer once per account, and nothing in this app can answer one. \
-               That is why `LAUNCH_MODE` is `acceptEdits`.",
+               That is why `LAUNCH_MODE` is not that one (it was `acceptEdits`, and \
+               is `auto` since 2026-10-05 — which a session launched by this app has \
+               been seen running in, with no dialog).",
         lives_in: &["crates/wf-agent/src/harness.rs"],
         symptom: "Every launch stops dead on a modal the app cannot see, on both the \
                   start and the resume path. Watched by hand twice.",

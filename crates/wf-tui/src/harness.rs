@@ -335,6 +335,9 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
 fn freedoms(mode: &str) -> Badge {
     match mode {
         "acceptEdits" => Badge::new("edits", Role::Dim),
+        // What every launch is now, so it is the quiet one: a row that says
+        // anything else is the row worth looking at.
+        "auto" => Badge::new("auto", Role::Dim),
         // Loud on purpose: a session that was never going to ask is the one
         // worth noticing across a list of rows that all say `edits`.
         "bypassPermissions" => Badge::new("bypass", Role::Warn),

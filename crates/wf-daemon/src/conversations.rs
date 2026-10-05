@@ -241,13 +241,15 @@ impl Daemon {
         // Ours already: launched here, with this id. Taken as a copy so no lock
         // is held while the rows are changed (the order `agents` is held in is
         // written up on the field).
-        let launched: HashSet<String> = self
+        let owned: Vec<(EntityId, String)> = self
             .agents
             .lock()
             .expect("agents lock")
-            .values()
-            .map(|agent| agent.uuid.clone())
+            .iter()
+            .map(|(id, agent)| (*id, agent.uuid.clone()))
             .collect();
+        let launched: HashSet<String> = owned.iter().map(|(_, uuid)| uuid.clone()).collect();
+        self.drop_archived(project.id, &owned, &found);
         // Copied out before the world is looked at, so the two locks are never
         // held together.
         let saved: Vec<(EntityId, String)> = self
@@ -318,6 +320,59 @@ impl Daemon {
                 self.remove_entity(id);
             }
         }
+    }
+
+    /// **A finished session whose conversation has been archived goes with it.**
+    ///
+    /// A saved conversation's row is dropped by the scan the moment its
+    /// transcript leaves the folder. A session this daemon started is a row of
+    /// a different kind — it has a process, and a last screen — and nothing
+    /// ever told it that the conversation behind it had been put away, so it
+    /// sat there as "stopped" for good. The archive tool will not move a live
+    /// conversation, only queue it for when it exits, so by the time the file
+    /// is gone the session has ended: that is the one case taken here.
+    ///
+    /// **Only one that had a transcript and no longer does.** A task that died
+    /// before saving anything keeps its row, because its last screen is the
+    /// only record of why.
+    fn drop_archived(
+        &self,
+        project: EntityId,
+        owned: &[(EntityId, String)],
+        found: &[conversations::Found],
+    ) {
+        {
+            let mut seen = self.on_disk.lock().expect("on-disk lock");
+            seen.extend(found.iter().map(|f| f.id.clone()));
+        }
+        for (id, uuid) in owned {
+            if found.iter().any(|f| &f.id == uuid) {
+                continue;
+            }
+            let had_one = self.on_disk.lock().expect("on-disk lock").contains(uuid);
+            if had_one && self.is_finished_under(*id, project) {
+                self.end_sessions(&[*id]);
+                self.on_disk.lock().expect("on-disk lock").remove(uuid);
+            }
+        }
+    }
+
+    /// Whether this session has ended and sits under this project, directly or
+    /// in one of its checkouts.
+    fn is_finished_under(&self, session: EntityId, project: EntityId) -> bool {
+        self.with_world(|entities| {
+            let Some(row) = entities.iter().find_map(|e| match e {
+                Entity::Session(s) if s.id == session => Some(s),
+                _ => None,
+            }) else {
+                return false;
+            };
+            let under = row.parent == project
+                || entities.iter().any(
+                    |e| matches!(e, Entity::Worktree(w) if w.id == row.parent && w.project == project),
+                );
+            under && row.status == status::TERMINATED
+        })
     }
 
     /// The row a session sits under.
@@ -598,6 +653,100 @@ mod tests {
                 &["-c", "sleep 30"]
             },
         }
+    }
+
+    /// A harness whose program ends at once, so a session finishes by itself.
+    fn quick() -> wf_agent::harness::Harness {
+        wf_agent::harness::Harness {
+            extra_args: if cfg!(windows) {
+                &["-NoProfile", "-Command", "exit 0"]
+            } else {
+                &["-c", "exit 0"]
+            },
+            ..steady()
+        }
+    }
+
+    fn started(s: &Setup, harness: &wf_agent::harness::Harness) -> (EntityId, String) {
+        let id = s
+            .daemon
+            .start_agent_with(harness, s.project, None, "do the thing".into())
+            .expect("started");
+        let uuid = s
+            .daemon
+            .agents
+            .lock()
+            .unwrap()
+            .get(&id)
+            .unwrap()
+            .uuid
+            .clone();
+        (id, uuid)
+    }
+
+    fn has_row(s: &Setup, id: EntityId) -> bool {
+        s.rows().iter().any(|r| r.id == id)
+    }
+
+    fn wait_until_finished(s: &Setup, id: EntityId) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < until {
+            if s.rows()
+                .iter()
+                .any(|r| r.id == id && r.status == status::TERMINATED)
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("the session never finished: {:?}", s.rows());
+    }
+
+    #[test]
+    fn a_finished_session_goes_when_its_conversation_is_archived() {
+        let s = Setup::new("archived-session");
+        let (id, uuid) = started(&s, &quick());
+        wait_until_finished(&s, id);
+        // The CLI wrote a transcript while it ran; the scan sees it.
+        s.write(&uuid, "do the thing");
+        s.daemon.scan_conversations();
+        assert!(has_row(&s, id), "still there while its conversation is");
+
+        // Archiving moves the file out of the folder.
+        std::fs::remove_file(s.transcripts().join(format!("{uuid}.jsonl"))).unwrap();
+        s.daemon.scan_conversations();
+        assert!(!has_row(&s, id), "{:?}", s.rows());
+        assert!(
+            !s.daemon.agents.lock().unwrap().contains_key(&id),
+            "and nothing is left holding it"
+        );
+        s.clean_up();
+    }
+
+    #[test]
+    fn a_finished_session_that_never_saved_anything_keeps_its_row() {
+        let s = Setup::new("never-saved");
+        let (id, _) = started(&s, &quick());
+        wait_until_finished(&s, id);
+        s.daemon.scan_conversations();
+        s.daemon.scan_conversations();
+        assert!(
+            has_row(&s, id),
+            "its last screen is the only record of why it ended"
+        );
+        s.clean_up();
+    }
+
+    #[test]
+    fn a_running_session_is_never_dropped_for_its_transcript_moving() {
+        let s = Setup::new("running-kept");
+        let (id, uuid) = started(&s, &steady());
+        s.write(&uuid, "do the thing");
+        s.daemon.scan_conversations();
+        std::fs::remove_file(s.transcripts().join(format!("{uuid}.jsonl"))).unwrap();
+        s.daemon.scan_conversations();
+        assert!(has_row(&s, id), "a live conversation is not archived");
+        s.clean_up();
     }
 
     #[test]

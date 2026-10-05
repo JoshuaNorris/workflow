@@ -1473,6 +1473,22 @@ none of them, and it belonged to no account. It is now opened only when `WORKFLO
 which is how the one daemon test that needs a session to type into still gets one. A project with
 nothing running shows an empty pane until a conversation is picked up or a task is started.
 
+**M3.15 — Every session in auto mode, and an archived conversation takes its row with it.** ✔ **DONE
+2026-10-05** *(not in the original plan.)*
+
+| Entry | What was built |
+|---|---|
+| Auto mode | `LAUNCH_MODE` is `auto` (was `acceptEdits` since 2026-09-24). Start and resume share one `Plan` default, so a conversation picked up from the list gets it too. A row's tag reads `auto`; any other mode is the one worth noticing. The test that pins the value pins this one, and the T3 finding says what changed. |
+| Archived rows | A session this daemon started is a row with a process and a last screen, and nothing ever told it that the conversation behind it had been archived — so it sat as "stopped" for good. The scan now drops a **finished** session whose transcript **was on disk and is no longer**. A task that died before saving anything keeps its row (its screen is the only record of why), and a live one is never dropped. |
+
+**The rule that is not ours.** The archive tool will not move a live conversation; it queues it for when it
+exits. So archiving from inside a conversation takes effect after leaving it, and the row goes a few seconds
+after that. Saved rows already went within a scan of the file moving.
+
+**Not verified.** Auto mode was seen running in a session this app launched (this one), with no dialog. The
+CLI could still ask something once per account that nothing in the app can answer — the T3 shape — and if a
+launch ever stops dead on a modal, that is the first place to look.
+
 ---
 
 ## Seams

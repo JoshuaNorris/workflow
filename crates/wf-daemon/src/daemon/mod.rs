@@ -19,7 +19,7 @@
 
 mod world;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -131,6 +131,11 @@ pub struct Daemon {
     /// until the binary turns it on: a daemon inside a test has no business
     /// listing the home directory of whoever is running it.
     pub(crate) watching: AtomicBool,
+    /// Conversations that have been seen on disk at some point, so that one
+    /// *not* there any more can be told from one that never was. A task that
+    /// died before it saved anything has no transcript to lose; one whose
+    /// transcript was archived had one and no longer does.
+    pub(crate) on_disk: Mutex<HashSet<String>>,
     /// Where the CLI's config directory is, when it is not where the
     /// environment says. A test's, and nothing else's.
     pub(crate) config_root: Mutex<Option<PathBuf>>,
@@ -181,6 +186,7 @@ impl Daemon {
             past: Mutex::new(HashMap::new()),
             transcripts: Mutex::new(Cache::default()),
             watching: AtomicBool::new(false),
+            on_disk: Mutex::new(HashSet::new()),
             config_root: Mutex::new(None),
             accounts_file: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),

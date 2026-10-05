@@ -73,11 +73,11 @@ pub const CLAUDE_CODE: Harness = Harness {
     extra_args: &[],
 };
 
-/// Permission modes worth naming. [`ACCEPT_EDITS`] is what this app launches
-/// with (Josh, 2026-09-24, reversing his answer of the day before): free to
-/// change files in the checkout it was given for that purpose, asked about
-/// everything else. The status machine handles either, and the difference is
-/// per launch rather than per build.
+/// Permission modes worth naming. [`AUTO`] is what this app launches with
+/// (Josh, 2026-10-05, after [`ACCEPT_EDITS`] since 2026-09-24, which itself
+/// reversed the answer of the day before): the CLI's own auto mode, where it
+/// does more without asking. The status machine handles any of them, and the
+/// difference is per launch rather than per build.
 ///
 /// [`BYPASS`] is kept named because it is the other real answer, but note what
 /// T3 found: the CLI will not enter it without a person accepting a
@@ -85,6 +85,7 @@ pub const CLAUDE_CODE: Harness = Harness {
 /// one. A launch that wants it has to have been accepted by hand first.
 pub const BYPASS: &str = "bypassPermissions";
 pub const ACCEPT_EDITS: &str = "acceptEdits";
+pub const AUTO: &str = "auto";
 
 /// **What this app launches with, said once.** Starting a task and picking one
 /// up again are two code paths, and until 2026-09-25 they were two literals:
@@ -95,7 +96,7 @@ pub const ACCEPT_EDITS: &str = "acceptEdits";
 /// So the freedoms are not a per-call-site decision any more. They live on
 /// [`Plan`]'s default, which both paths build from, and a launch that wants
 /// something else has to say so deliberately rather than by forgetting.
-pub const LAUNCH_MODE: &str = ACCEPT_EDITS;
+pub const LAUNCH_MODE: &str = AUTO;
 
 /// Flags that **skip hooks entirely**, which silently blinds the status dot.
 /// Nothing offers them today; the list exists because the day something does,
@@ -464,12 +465,12 @@ mod tests {
     /// full-screen disclaimer that nothing here can accept (T3, watched by
     /// hand twice). So one assertion pins the value, and it is this one.
     ///
-    /// Changing it is not forbidden — [`ACCEPT_EDITS`] was itself a reversal —
-    /// but it has to be done on purpose, with the person who will have to
-    /// answer that dialog in the room.
+    /// Changing it is not forbidden — [`ACCEPT_EDITS`] was itself a reversal,
+    /// and [`AUTO`] replaced it — but it has to be done on purpose, with the
+    /// person who will have to answer that dialog in the room.
     #[test]
     fn the_app_never_launches_with_the_mode_nothing_can_answer() {
-        assert_eq!(LAUNCH_MODE, ACCEPT_EDITS);
+        assert_eq!(LAUNCH_MODE, AUTO);
         assert_ne!(LAUNCH_MODE, BYPASS);
     }
 
