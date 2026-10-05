@@ -77,6 +77,45 @@ impl Daemon {
         let _ = self.deltas.send(Event::Upserted(row));
     }
 
+    /// Bring a conversation's row up to date with what is on disk: what it is
+    /// called, whether anything has it open, and when it last moved. Broadcast
+    /// only when one of the three really differs, which is nearly every sweep's
+    /// answer for nearly every row.
+    pub(crate) fn touch_session(&self, id: EntityId, name: &str, status: &str, updated: u64) {
+        let mut world = self.world.lock().expect("world lock");
+        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
+            return;
+        };
+        if row.name == name && row.status == status && row.updated == updated {
+            return;
+        }
+        row.name = name.to_string();
+        row.status = status.to_string();
+        row.updated = updated;
+        let row = Entity::Session(row.clone());
+        let _ = self.deltas.send(Event::Upserted(row));
+    }
+
+    /// Turn isolated checkouts on or off for a project. Written down: it is a
+    /// choice somebody made, not something the next daemon can work out.
+    pub(crate) fn set_isolated(&self, id: EntityId, on: bool) -> bool {
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return false;
+            };
+            if row.isolated == on {
+                return true;
+            }
+            row.isolated = on;
+            let row = Entity::Project(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+        }
+        self.persist();
+        true
+    }
+
     /// Say what a checkout is called now, because a branch was renamed under
     /// it (L2 M2.4). Written down, so a rename seen once does not have to be
     /// seen again after a restart.
@@ -165,6 +204,7 @@ impl Daemon {
 
     pub(crate) fn remove(&self, id: EntityId) {
         self.recipes.lock().expect("recipes lock").remove(&id);
+        self.past.lock().expect("past lock").remove(&id);
         let keep = {
             let mut world = self.world.lock().expect("world lock");
             let keep = world

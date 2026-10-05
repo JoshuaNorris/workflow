@@ -67,7 +67,9 @@ async fn main() -> ExitCode {
     if let Some(console) = wf_daemon::console::in_use() {
         log(format_args!("{console}"));
     }
+    daemon.with_conversations();
     tokio::spawn(reconcile::reconcile(Arc::clone(&daemon)));
+    tokio::spawn(wf_daemon::conversations::watch(Arc::clone(&daemon)));
     tokio::spawn(reap::reap(Arc::clone(&daemon)));
     run(listener, daemon, async {
         let _ = tokio::signal::ctrl_c().await;

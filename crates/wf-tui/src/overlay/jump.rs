@@ -47,7 +47,7 @@ enum Target {
 }
 
 /// The app's own commands, offered here rather than bound to a letter.
-const COMMANDS: &[Action] = &[Action::Forget, Action::StopDaemon];
+const COMMANDS: &[Action] = &[Action::Forget, Action::ToggleIsolated, Action::StopDaemon];
 
 struct Candidate {
     /// What is matched against and shown: the name, plus where it lives, so two

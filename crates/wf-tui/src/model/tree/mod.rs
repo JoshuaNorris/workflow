@@ -117,6 +117,17 @@ impl Tree {
         node.children.iter().find_map(|&c| self.first_session(c))
     }
 
+    /// The first session at or beneath `id` that `keep` accepts, in tree order.
+    pub fn first_session_where(&self, id: NodeId, keep: &dyn Fn(&Node) -> bool) -> Option<NodeId> {
+        let node = self.node(id);
+        if node.kind == NodeKind::Session {
+            return keep(node).then_some(id);
+        }
+        node.children
+            .iter()
+            .find_map(|&c| self.first_session_where(c, keep))
+    }
+
     /// Whether `id` is `ancestor` or sits beneath it.
     pub fn is_within(&self, id: NodeId, ancestor: NodeId) -> bool {
         let mut at = Some(id);

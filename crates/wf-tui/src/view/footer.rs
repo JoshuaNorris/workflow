@@ -77,7 +77,10 @@ fn hints(m: &Model) -> Vec<(String, &'static str)> {
 /// trusting the rest of them.
 fn worth_saying(m: &Model, action: Action, scrolled: bool) -> Option<&'static str> {
     match action {
-        Action::Open => m.can_lock_pane().then_some("type"),
+        Action::Open => match m.selected_session_status() {
+            Some(crate::harness::PAST) => Some("pick up"),
+            _ => m.can_lock_pane().then_some("type"),
+        },
         Action::PageUp | Action::PageDown => m.pane.is_some().then_some("scroll"),
         // Esc on a pane scrolled back goes to the live screen, not out.
         Action::Quit if scrolled => Some("back to live"),

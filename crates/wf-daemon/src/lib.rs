@@ -9,6 +9,8 @@
 //!   to it, and putting its worktree away. Layer 4 used, never defined.
 //! * [`projects`] — the rows a person manages: adding a project, forgetting
 //!   one, and what git says is under it.
+//! * [`conversations`] — the conversations on disk for each project, as rows
+//!   that can be picked up.
 //! * [`restart`] — starting a session again once it has ended.
 //! * [`reconcile`] — git having the last word on that, every two seconds.
 //! * [`reap`] — letting go of what finished sessions still hold.
@@ -24,6 +26,7 @@
 pub mod agent;
 pub mod console;
 pub mod contain;
+pub mod conversations;
 pub mod daemon;
 pub mod lifecycle;
 pub mod projects;

@@ -4,6 +4,8 @@
 //! meaning: how to launch the harness CLI, what it is doing right now, the
 //! worktree it works in, and how to say something to it while it runs.
 //!
+//! * [`conversations`] — the conversations the CLI has kept for a folder,
+//!   listed off the disk, however they were started.
 //! * [`harness`] — what a harness is, and how its argv is built. One entry,
 //!   because Josh answered "Claude Code only" (L4 Q1), so the config file that
 //!   would merge more of them (M4.6) is cut.
@@ -20,10 +22,11 @@
 //! * [`rand`] — session ids and hook tokens.
 //!
 //! **What this layer never does:** read the screen. Nothing here has access to
-//! a grid, and nothing here parses a transcript. If Layer 4 needs something the
+//! a grid, and the one transcript it opens is read for a title and nothing else. If Layer 4 needs something the
 //! screen knows, Layer 1 turns it into a typed event first — which is what
 //! [`status::Machine::progress`] takes.
 
+pub mod conversations;
 pub mod harness;
 pub mod hooks;
 pub mod known;

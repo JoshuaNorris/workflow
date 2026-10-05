@@ -23,6 +23,13 @@ pub struct Project {
     pub id: EntityId,
     pub name: String,
     pub path: String,
+    /// Whether a new task here may be given a checkout of its own. Off unless
+    /// somebody turned it on for this project: most projects are worked in
+    /// where they are, and a layer of checkouts nobody asked for is a layer to
+    /// click through. A default on the wire, so a document written before this
+    /// existed reads as every project being off.
+    #[serde(default)]
+    pub isolated: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -53,6 +60,11 @@ pub struct Session {
     /// which is every session that is not an agent; a client shows nothing
     /// rather than guessing at a default it cannot know.
     pub permission_mode: Option<String>,
+    /// When it last did anything, in seconds since the epoch, or 0 where nobody
+    /// knows. What the list is ordered by, newest first. A default on the wire
+    /// for the same reason as the rest.
+    #[serde(default)]
+    pub updated: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -162,6 +174,12 @@ pub enum Request {
         /// and this is the person spending it.
         put_away: bool,
     },
+    /// Turn isolated checkouts on or off for a project. Nothing already cut is
+    /// touched either way: this decides what the next task is offered.
+    SetIsolated {
+        project: EntityId,
+        on: bool,
+    },
     /// Stop the daemon and everything it holds.
     ///
     /// Sent by a client that has been rebuilt and found a daemon that has not,
@@ -217,6 +235,7 @@ impl Request {
             Request::Reclaim { .. } => Keep::UntilSent("putting that checkout away"),
             Request::AddProject { .. } => Keep::UntilSent("adding that project"),
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),
+            Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
             // Never sent through the link at all: the binary writes this one
             // itself, on its way out, because it has to be on the socket
             // before the process goes. One held and delivered later would stop

@@ -299,6 +299,7 @@ mod tests {
             id: EntityId(id),
             name: name.into(),
             path: format!("/code/{name}"),
+            isolated: false,
         }
     }
 

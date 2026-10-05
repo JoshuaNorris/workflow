@@ -20,15 +20,24 @@ const OURS: EntityId = EntityId(2);
 const THEIRS: EntityId = EntityId(3);
 const IN_A_WORKTREE: EntityId = EntityId(4);
 const IN_THE_PROJECT: EntityId = EntityId(5);
+const IN_THEIRS: EntityId = EntityId(6);
 
 /// A project with two worktrees under it — one we cut, one the user did — and a
-/// session in each shape the tree can take.
+/// session in each shape: in either checkout, and in the project's own folder.
+/// The tree lists all three under the project, with no row for the checkouts.
 fn world() -> Vec<Entity> {
+    world_with(false)
+}
+
+/// The same, for a project that has been set up for a checkout per task or
+/// not.
+fn world_with(isolated: bool) -> Vec<Entity> {
     vec![
         Entity::Project(Project {
             id: PROJECT,
             name: "workflow".into(),
             path: "C:/code/workflow".into(),
+            isolated,
         }),
         Entity::Worktree(Worktree {
             id: OURS,
@@ -50,6 +59,7 @@ fn world() -> Vec<Entity> {
             name: "fix the tree".into(),
             status: "running".into(),
             permission_mode: Some("acceptEdits".into()),
+            updated: 0,
         }),
         Entity::Session(Session {
             id: IN_THE_PROJECT,
@@ -57,14 +67,34 @@ fn world() -> Vec<Entity> {
             name: "read the plan".into(),
             status: "fresh".into(),
             permission_mode: None,
+            updated: 0,
+        }),
+        Entity::Session(Session {
+            id: IN_THEIRS,
+            parent: THEIRS,
+            name: "tidy the notes".into(),
+            status: "fresh".into(),
+            permission_mode: None,
+            updated: 0,
         }),
     ]
 }
 
 fn app() -> App {
+    app_with(false)
+}
+
+/// A project that has been set up for a checkout per task.
+fn isolated_app() -> App {
+    app_with(true)
+}
+
+fn app_with(isolated: bool) -> App {
     let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
     let mut app = App::with_model(model, 90, 24);
-    app.send(Msg::Daemon(Event::Snapshot { entities: world() }));
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: world_with(isolated),
+    }));
     app.draw();
     app
 }
@@ -98,8 +128,8 @@ fn requests(app: &App) -> Vec<Request> {
 }
 
 #[test]
-fn a_new_task_cuts_a_branch_and_says_what_to_do() {
-    let mut app = app();
+fn a_new_task_in_a_project_set_up_for_it_cuts_a_branch_and_says_what_to_do() {
+    let mut app = isolated_app();
     go_to(&mut app, "workflow");
     app.feed(&[Key::Char('n')]);
     assert!(app.overlay_shows("branch"), "{}", app.dump());
@@ -121,10 +151,32 @@ fn a_new_task_cuts_a_branch_and_says_what_to_do() {
 }
 
 #[test]
-fn leaving_the_branch_blank_works_in_the_project_itself() {
-    // Worktrees are first-class but optional, and this is where that is true
-    // for the person rather than in the daemon: one blank field.
+fn a_project_not_set_up_for_checkouts_is_asked_one_question() {
+    // The default for every project: no branch field to answer, and no branch
+    // on the wire either.
     let mut app = app();
+    go_to(&mut app, "workflow");
+    app.feed(&[Key::Char('n')]);
+    assert!(!app.overlay_shows("branch"), "{}", app.dump());
+    type_in(&mut app, "read the plan");
+    app.feed(&[Key::Enter]);
+
+    assert!(
+        requests(&app).contains(&Request::Start {
+            parent: PROJECT,
+            branch: None,
+            prompt: "read the plan".into(),
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn leaving_the_branch_blank_works_in_the_project_itself() {
+    // Checkouts are optional even where they are on, and this is where that is
+    // true for the person rather than in the daemon: one blank field.
+    let mut app = isolated_app();
     go_to(&mut app, "workflow");
     app.feed(&[Key::Char('n'), Key::Tab]);
     type_in(&mut app, "read the plan");
@@ -145,7 +197,7 @@ fn leaving_the_branch_blank_works_in_the_project_itself() {
 fn a_new_task_on_a_session_starts_a_sibling_rather_than_refusing() {
     let mut app = app();
     go_to(&mut app, "fix the tree");
-    app.feed(&[Key::Char('n'), Key::Tab]);
+    app.feed(&[Key::Char('n')]);
     type_in(&mut app, "and another");
     app.feed(&[Key::Enter]);
 
@@ -153,9 +205,30 @@ fn a_new_task_on_a_session_starts_a_sibling_rather_than_refusing() {
     assert!(
         asked.iter().any(|r| matches!(
             r,
-            Request::Start { parent, .. } if *parent == OURS
+            Request::Start { parent, .. } if *parent == PROJECT
         )),
-        "started in the session's own worktree: {asked:?}"
+        "started under the project the session is listed in: {asked:?}"
+    );
+}
+
+#[test]
+fn checkouts_per_task_are_turned_on_from_the_jump_list_and_asked_first() {
+    let mut app = app();
+    go_to(&mut app, "workflow");
+    app.feed(&[Key::Char('/')]);
+    type_in(&mut app, "checkouts per task");
+    app.feed(&[Key::Enter]);
+    assert!(app.overlay_shows("checkout of its own"), "{}", app.dump());
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::SetIsolated {
+            project: PROJECT,
+            on: true,
+        }),
+        "{:?}",
+        requests(&app)
     );
 }
 
@@ -198,7 +271,7 @@ fn asking_a_project_to_say_something_explains_itself() {
 #[test]
 fn putting_a_worktree_away_asks_first_and_takes_a_letter() {
     let mut app = app();
-    go_to(&mut app, "feat/x");
+    go_to(&mut app, "fix the tree");
     wf_tui::update::harness(&mut app.model, wf_tui::harness::RECLAIM);
     app.draw();
     assert!(app.overlay_shows("Put feat/x away?"), "{}", app.dump());
@@ -221,7 +294,7 @@ fn putting_a_worktree_away_asks_first_and_takes_a_letter() {
 fn a_checkout_we_did_not_cut_is_never_ours_to_remove() {
     // The cleanup asymmetry, at the only place a person meets it.
     let mut app = app();
-    go_to(&mut app, "hand-cut");
+    go_to(&mut app, "tidy the notes");
     wf_tui::update::harness(&mut app.model, wf_tui::harness::RECLAIM);
     app.draw();
     assert!(app.overlay_shows("not made here"), "{}", app.dump());
@@ -246,6 +319,7 @@ fn the_session_this_client_started_is_the_one_it_ends_up_on() {
         name: "the new one".into(),
         status: "fresh".into(),
         permission_mode: None,
+        updated: 0,
     }))));
     app.draw();
     assert_eq!(app.selected_label(), "the new one", "{}", app.dump());
@@ -345,8 +419,11 @@ fn a_row_says_what_its_session_was_launched_with() {
 /// test harness failing to find a row at all.
 #[test]
 fn a_narrow_row_keeps_the_name_and_drops_the_badge() {
+    // 24 columns, down from 56: the row used to sit two levels deep, under a
+    // checkout, and a session is one level shallower now, so it takes a
+    // narrower screen to run it out of room.
     let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
-    let mut app = App::with_model(model, 56, 24);
+    let mut app = App::with_model(model, 24, 24);
     app.send(Msg::Daemon(Event::Snapshot { entities: world() }));
     app.draw();
     let row = app.line_containing("fix the");
@@ -378,6 +455,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 id: PROJECT,
                 name: "workflow".into(),
                 path: "C:/code/workflow".into(),
+                isolated: false,
             }),
             Entity::Session(Session {
                 id: IN_THE_PROJECT,
@@ -385,6 +463,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 name: "fix the tree".into(),
                 status: "running".into(),
                 permission_mode: Some("someUnheardOfMode".into()),
+                updated: 0,
             }),
         ],
     }));

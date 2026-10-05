@@ -11,40 +11,107 @@
 
 use wf_core::proto::{EntityId, Request};
 
-use crate::harness::{RECLAIM, START_AGAIN};
+use crate::harness::{ELSEWHERE, PAST, RECLAIM, START_AGAIN};
 use crate::model::tree::{NodeId, NodeKind};
 use crate::model::Model;
 use crate::msg::Effect;
 use crate::overlay::{Confirm, Field, Form};
 
-/// `n`: cut a branch, start an agent, ask it for something.
+/// `n`: start an agent in the project and ask it for something.
+///
+/// **A branch of its own is asked for only by a project that was set up for
+/// it.** Everywhere else a task runs in the project's own folder and there is
+/// one question; a second one about branches is a question most people have no
+/// answer to.
 pub fn new_task(m: &mut Model) {
     let Some(parent) = work_in(m) else {
         return say(m, "new task", "There is nowhere to start one yet.");
     };
-    let form = Form::new(
-        "new task",
-        vec![
-            Field::new("branch — leave blank to work in the project itself"),
-            Field::new("what should it do?"),
-        ],
-        move |values| {
-            let branch = values
-                .first()
-                .map(|b| b.trim().to_string())
-                .unwrap_or_default();
-            let prompt = values
-                .get(1)
-                .map(|p| p.trim().to_string())
-                .unwrap_or_default();
-            Some(Effect::Send(Request::Start {
-                parent,
-                branch: (!branch.is_empty()).then_some(branch),
-                prompt,
-            }))
-        },
-    );
+    let isolated = m.world.project(parent).is_some_and(|p| p.isolated);
+    let mut fields = Vec::new();
+    if isolated {
+        fields.push(Field::new(
+            "branch — leave blank to work in the project itself",
+        ));
+    }
+    fields.push(Field::new("what should it do?"));
+    let form = Form::new("new task", fields, move |values| {
+        let (branch, prompt) = if isolated {
+            (values.first(), values.get(1))
+        } else {
+            (None, values.first())
+        };
+        let branch = branch.map(|b| b.trim().to_string()).unwrap_or_default();
+        let prompt = prompt.map(|p| p.trim().to_string()).unwrap_or_default();
+        Some(Effect::Send(Request::Start {
+            parent,
+            branch: (!branch.is_empty()).then_some(branch),
+            prompt,
+        }))
+    });
     m.overlays.push(Box::new(form));
+}
+
+/// Enter on a conversation with nothing attached to it. True when it was one.
+///
+/// A saved one is picked up on the spot — no question first, because nothing
+/// is lost by it: it starts a session of its own, and the row it came from
+/// becomes that session. One open in another window is explained instead.
+pub fn pick_up(m: &mut Model, fx: &mut Vec<Effect>) -> bool {
+    let Some(session) = selected(m, NodeKind::Session) else {
+        return false;
+    };
+    match m.selected_session_status() {
+        Some(PAST) => {
+            fx.push(Effect::Send(Request::StartAgain { session }));
+            true
+        }
+        Some(ELSEWHERE) => {
+            say(
+                m,
+                "open elsewhere",
+                "That conversation is open in another window. Close it there, \
+                 and it can be picked up here.",
+            );
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Turn checkouts-per-task on or off for the project the cursor is in. Rare,
+/// so it lives in the jump list with the other verbs about the project itself.
+pub fn toggle_isolated(m: &mut Model) {
+    let Some(project) = work_in(m) else {
+        return say(m, "checkouts", "There is no project here yet.");
+    };
+    let Some(row) = m.world.project(project) else {
+        return say(m, "checkouts", "That project is no longer there.");
+    };
+    let (on, what) = if row.isolated {
+        (
+            false,
+            format!(
+                "Stop offering {} a checkout of its own per task? Tasks already running keep \
+                 theirs, and nothing on disk is touched.",
+                row.name
+            ),
+        )
+    } else {
+        (
+            true,
+            format!(
+                "Let a new task in {} be given a checkout of its own, on a branch you name? \
+                 Without a branch a task still runs in the project's folder.",
+                row.name
+            ),
+        )
+    };
+    m.overlays.push(Box::new(Confirm::ask(
+        "checkouts",
+        what,
+        Effect::Send(Request::SetIsolated { project, on }),
+    )));
 }
 
 /// `p`: say something to the selected session without taking its pane.
@@ -105,16 +172,21 @@ fn start_again(m: &mut Model) {
 /// Put a worktree away. Asks first, and refuses outright for a checkout we did
 /// not make — that asymmetry is the whole reason the row records who cut it.
 fn reclaim(m: &mut Model) {
-    let Some(worktree) = selected(m, NodeKind::Worktree) else {
+    let Some(session) = selected(m, NodeKind::Session) else {
         return say(
             m,
             "put away",
-            "Select a worktree — a task's own checkout — and try again.",
+            "Select a task that has a checkout of its own and try again.",
         );
     };
-    let Some(row) = m.world.worktree(worktree) else {
-        return say(m, "put away", "That worktree is no longer there.");
+    let Some(row) = m.world.checkout_of(session) else {
+        return say(
+            m,
+            "put away",
+            "That task works in the project's own folder, so there is no checkout to put away.",
+        );
     };
+    let worktree = row.id;
     if !row.ours {
         return say(
             m,

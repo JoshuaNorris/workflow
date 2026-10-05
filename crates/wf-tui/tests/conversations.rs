@@ -1,0 +1,177 @@
+//! A project's list is its conversations: the ones running, the ones saved on
+//! disk, and the ones open in another window — one level, newest first — and
+//! Enter on a saved one picks it up.
+//!
+//! Driven through the app, as a person would. What the daemon does with a
+//! `StartAgain` for one of these rows is tested on its side.
+
+mod harness;
+
+use harness::App;
+
+use wf_core::proto::{Entity, EntityId, Event, Project, Request, Session};
+use wf_core::status;
+use wf_tui::msg::LinkEvent;
+use wf_tui::theme::{Caps, Theme};
+use wf_tui::{Effect, Key, Model, Msg};
+
+use wf_tui::model::tree::TreeBuilder;
+
+const PROJECT: EntityId = EntityId(1);
+const RUNNING: EntityId = EntityId(2);
+const SAVED: EntityId = EntityId(3);
+const ELSEWHERE: EntityId = EntityId(4);
+
+fn row(id: EntityId, name: &str, state: &str, updated: u64) -> Entity {
+    Entity::Session(Session {
+        id,
+        parent: PROJECT,
+        name: name.into(),
+        status: state.into(),
+        permission_mode: None,
+        updated,
+    })
+}
+
+fn app() -> App {
+    let model = Model::new(TreeBuilder::new().build(), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 110, 24);
+    app.send(Msg::Link(LinkEvent::Up));
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: vec![
+            Entity::Project(Project {
+                id: PROJECT,
+                name: "workflow".into(),
+                path: "C:/code/workflow".into(),
+                isolated: false,
+            }),
+            // Dated so the list reads: running, saved, elsewhere.
+            row(RUNNING, "the live one", status::RUNNING, 300),
+            row(SAVED, "last week's work", status::PAST, 200),
+            row(ELSEWHERE, "in a terminal", status::ELSEWHERE, 100),
+        ],
+    }));
+    app.draw();
+    app.effects.clear();
+    app
+}
+
+fn requests(app: &App) -> Vec<Request> {
+    app.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(req) => Some(req.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn attached(app: &App) -> Option<EntityId> {
+    app.model.pane.as_ref().map(|p| p.session)
+}
+
+#[test]
+fn a_project_lists_its_conversations_newest_first() {
+    let app = app();
+    // Read off the tree, not the screen: the pane's border carries a name too.
+    let labels: Vec<&str> = app
+        .model
+        .tree
+        .rows()
+        .iter()
+        .map(|r| r.label.as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "workflow",
+            "the live one",
+            "last week's work",
+            "in a terminal"
+        ]
+    );
+}
+
+#[test]
+fn only_a_running_conversation_gets_a_pane() {
+    let mut app = app();
+    assert_eq!(
+        attached(&app),
+        Some(RUNNING),
+        "the project shows its live one"
+    );
+
+    // Onto the saved one: the live one's screen must not stay up beside a
+    // different name — Enter would type into it.
+    app.feed(&[Key::Down, Key::Down]);
+    assert_eq!(app.selected_label(), "last week's work");
+    assert_eq!(attached(&app), None, "{}", app.dump());
+    assert!(
+        requests(&app)
+            .iter()
+            .all(|r| !matches!(r, Request::Attach { session, .. } if *session == SAVED)),
+        "and nothing asked the daemon for a screen it does not have: {:?}",
+        requests(&app)
+    );
+    assert!(app.shows("enter picks it up"), "{}", app.dump());
+
+    // And back: switching is just moving.
+    app.feed(&[Key::Up]);
+    assert_eq!(attached(&app), Some(RUNNING));
+}
+
+#[test]
+fn enter_on_a_saved_one_picks_it_up_without_asking() {
+    let mut app = app();
+    app.feed(&[Key::Down, Key::Down, Key::Enter]);
+    assert!(
+        requests(&app).contains(&Request::StartAgain { session: SAVED }),
+        "{:?}",
+        requests(&app)
+    );
+    assert!(!app.model.pane_locked, "nothing to type into yet");
+}
+
+#[test]
+fn enter_on_one_open_elsewhere_explains_instead_of_starting_a_second_copy() {
+    let mut app = app();
+    app.feed(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(app.selected_label(), "in a terminal");
+    assert!(app.overlay_shows("another window"), "{}", app.dump());
+    assert!(
+        requests(&app)
+            .iter()
+            .all(|r| !matches!(r, Request::StartAgain { .. })),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn enter_on_a_running_one_still_takes_the_pane() {
+    let mut app = app();
+    app.feed(&[Key::Down, Key::Enter]);
+    assert_eq!(app.selected_label(), "the live one");
+    assert!(app.model.pane_locked);
+}
+
+#[test]
+fn the_row_picked_up_follows_it_in() {
+    let mut app = app();
+    app.feed(&[Key::Down, Key::Down, Key::Enter]);
+    // What the daemon does: the new row arrives, the saved one goes, and the
+    // client that asked is told which is its own.
+    app.send(Msg::Daemon(Event::Upserted(row(
+        EntityId(9),
+        "last week's work",
+        status::FRESH,
+        400,
+    ))));
+    app.send(Msg::Daemon(Event::Removed(SAVED)));
+    app.send(Msg::Daemon(Event::Started {
+        session: EntityId(9),
+    }));
+    app.draw();
+    assert_eq!(app.selected_label(), "last week's work");
+    assert_eq!(attached(&app), Some(EntityId(9)), "{}", app.dump());
+}

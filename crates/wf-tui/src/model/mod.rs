@@ -116,6 +116,14 @@ impl Model {
         on_session && !self.link.is_down() && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
     }
 
+    /// The status of the session under the cursor, if the cursor is on one.
+    pub fn selected_session_status(&self) -> Option<crate::harness::StatusId> {
+        let row = self.tree.rows().get(self.tree.selected_index())?;
+        (row.kind == tree::NodeKind::Session)
+            .then_some(row.status)
+            .flatten()
+    }
+
     /// How the harness would describe the session the pane is showing.
     ///
     /// The pane's own session, found by key — *not* the row under the cursor.

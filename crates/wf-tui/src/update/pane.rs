@@ -21,23 +21,37 @@ const FETCH_MAX: u64 = 1000;
 
 /// Show the session the selection is on.
 ///
-/// On a session, that session. On a project or worktree, the pane keeps what
-/// it shows if that lives beneath it, and otherwise shows the first session
-/// that does — so opening the app on a project already shows its shell. Only
-/// while connected: attaching is a request to the daemon.
+/// On a session, that session. On a project, the pane keeps what it shows if
+/// that lives beneath it, and otherwise shows the first session that does —
+/// so opening the app on a project already shows its shell. Only while
+/// connected: attaching is a request to the daemon.
+///
+/// **On a conversation with nothing running, the pane shows nothing.** Leaving
+/// the last one up would put a different conversation's screen beside the
+/// row's name, and Enter would then type into it.
 pub fn follow(m: &mut Model, fx: &mut Vec<Effect>) {
     if m.link != Link::Up || m.tree.is_empty() {
         return;
     }
     let selected = m.tree.selected();
     let target = if m.tree.node(selected).kind == NodeKind::Session {
+        if !crate::harness::has_a_screen(m.tree.node(selected).status) {
+            if let Some(pane) = m.pane.take() {
+                m.pane_locked = false;
+                fx.push(Effect::Send(Request::Detach {
+                    session: pane.session,
+                }));
+            }
+            return;
+        }
         Some(selected)
     } else {
         let shown = m.pane.as_ref().and_then(|p| m.tree.find(p.session.0));
         if shown.is_some_and(|id| m.tree.is_within(id, selected)) {
             return;
         }
-        m.tree.first_session(selected)
+        m.tree
+            .first_session_where(selected, &|n| crate::harness::has_a_screen(n.status))
     };
     let Some(target) = target else { return };
     let node = m.tree.node(target);

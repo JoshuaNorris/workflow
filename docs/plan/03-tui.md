@@ -1370,6 +1370,34 @@ Not done, with reasons:
 
 **M3.8–3.10 — folded into M3.7 above.**
 
+**M3.11 — A project is its conversations.** ✔ **DONE 2026-10-05** *(not in the original plan; Josh
+asked for it after using the app.)*
+
+The tree was `project -> worktree -> session`. It is now `project -> conversation`, one level,
+newest first, and a conversation is anything Claude Code has kept for the project's folder that has
+not been archived — started here or in a terminal last week.
+
+| Entry | What was built |
+|---|---|
+| The list | The daemon lists the CLI's own transcripts for each project every three seconds (`wf-agent::conversations`, `wf-daemon::conversations`). A transcript is a row; archiving one (moving it out of the CLI's folder) removes the row. Named by what the person called it, else the CLI's own title, else the first thing typed. Conversations with nothing typed are left out. |
+| Saved and elsewhere | Two new statuses. `saved` has no process behind it: Enter picks it up through the existing start-again path, with the saved row's own conversation id, and the saved row is removed once a session owns the conversation. `elsewhere` is open in another window (the CLI's pid registry, checked against the OS): listed, never offered, because a second copy would write into the same transcript. |
+| No checkout layer | The tree has no worktree rows; a session in a checkout is listed under its project. "Put this task's checkout away" now works from the session's row. |
+| Checkouts are opt-in | `Project.isolated`, off for every project, turned on from the jump list. Off, the new-task form asks one question and the daemon refuses a branch over the wire. Persisted. |
+| Order | `Session.updated` (transcript mtime; creation time for sessions this daemon launched). |
+
+**Where it diverged from the plan, and why.** The plan lists only sessions this app started and
+always cuts a worktree per task. Neither survived contact: the conversations that matter on day one
+are the ones already running in terminals, and a checkout layer nobody picks between is a layer to
+click through.
+
+**Known limits, none verified against a second CLI build.** The directory name, the `ai-title` /
+`custom-title` lines and the pid registry are read off the CLI without a documented contract and
+fail towards fewer or plainer rows, never a wrong one (the module says so). A *renamed* conversation
+showing under its new name is the `custom-title` guess and is unconfirmed. The list shows only the
+account the daemon runs under (`CLAUDE_CONFIG_DIR`); one daemon serving two accounts is not built.
+The pane for a conversation picked up is a fresh `claude --resume` with the same freedoms as any
+launch.
+
 ---
 
 ## Seams

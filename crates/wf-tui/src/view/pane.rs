@@ -114,7 +114,25 @@ fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
     let dots = if m.caps.unicode { "…" } else { "..." };
     let (lines, role): (Vec<String>, Role) = match &m.link {
         Link::Connecting => (vec![format!("connecting to the daemon{dots}")], Role::Dim),
-        Link::Up => (vec!["nothing attached".into()], Role::Dim),
+        Link::Up => match m.selected_session_status() {
+            Some(crate::harness::PAST) => (
+                vec![
+                    "a saved conversation".into(),
+                    String::new(),
+                    "enter picks it up where it left off".into(),
+                ],
+                Role::Dim,
+            ),
+            Some(crate::harness::ELSEWHERE) => (
+                vec![
+                    "open in another window".into(),
+                    String::new(),
+                    "close it there to pick it up here".into(),
+                ],
+                Role::Dim,
+            ),
+            _ => (vec!["nothing attached".into()], Role::Dim),
+        },
         // The reason is the whole message now. It used to be followed by
         // "start it in another terminal with / cargo daemon", which stopped
         // being true the moment the app started doing that itself — and would

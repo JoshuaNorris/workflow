@@ -26,6 +26,7 @@ fn world() -> Vec<Entity> {
             id: PROJECT,
             name: "workflow".into(),
             path: "C:/code/workflow".into(),
+            isolated: false,
         }),
         Entity::Worktree(Worktree {
             id: WORKTREE,
@@ -40,6 +41,7 @@ fn world() -> Vec<Entity> {
             name: "fix the tree".into(),
             status: "running".into(),
             permission_mode: None,
+            updated: 0,
         }),
     ]
 }
@@ -145,6 +147,7 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         id: second,
         name: "other".into(),
         path: "C:/code/other".into(),
+        isolated: false,
     }));
     app.send(Msg::Daemon(Event::Added { project: second }));
     app.send(Msg::Daemon(Event::Snapshot { entities: world }));

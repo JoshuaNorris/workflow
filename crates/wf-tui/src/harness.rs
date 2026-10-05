@@ -183,6 +183,16 @@ pub const FAILED: StatusId = status::FAILED;
 pub const TERMINATED: StatusId = status::TERMINATED;
 pub const DISCONNECTED: StatusId = status::DISCONNECTED;
 pub const FRESH: StatusId = status::FRESH;
+pub const PAST: StatusId = status::PAST;
+pub const ELSEWHERE: StatusId = status::ELSEWHERE;
+
+/// Whether a session with this status has a process behind it to attach a pane
+/// to. A conversation that is saved, or open in another window, is a row and
+/// nothing else, and asking the daemon for its screen is asking for one that
+/// does not exist.
+pub fn has_a_screen(status: Option<StatusId>) -> bool {
+    !matches!(status, Some(PAST | ELSEWHERE))
+}
 
 /// Claude Code, the only harness v1 has.
 pub struct ClaudeCode;
@@ -289,6 +299,33 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
             ascii: '.',
         },
     },
+    // **Last, and rank 0 like `idle`**: an id nobody recognises is drawn as the
+    // lowest rank, and `min_by_key` takes the first of a tie, so `idle` has to
+    // stay ahead of these for that to still mean idle.
+    StatusKind {
+        // A conversation on disk with nothing running behind it. Enter picks it
+        // up. Quiet on purpose: most of a project's list is this.
+        id: PAST,
+        label: "saved",
+        rank: 0,
+        role: Role::Dim,
+        glyph: Glyph {
+            unicode: '◦',
+            ascii: 'o',
+        },
+    },
+    StatusKind {
+        // Open in another window. Listed so it is not forgotten, and not
+        // offered: a second copy would write into the same transcript.
+        id: ELSEWHERE,
+        label: "open elsewhere",
+        rank: 0,
+        role: Role::Muted,
+        glyph: Glyph {
+            unicode: '◇',
+            ascii: '~',
+        },
+    },
 ];
 
 /// What each permission mode is called on a row: a word, because the row has
@@ -314,7 +351,7 @@ const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[
     },
     HarnessAction {
         id: RECLAIM,
-        label: "put this worktree away",
+        label: "put this task's checkout away",
     },
 ];
 

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use wf_core::proto::{Entity, EntityId, Worktree};
+use wf_core::proto::{Entity, EntityId, Project, Session, Worktree};
 
 use crate::harness::{Harness, StatusId};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
@@ -45,6 +45,25 @@ impl World {
         }
     }
 
+    /// A project in full. The tree carries a name; whether the project is set
+    /// up for a checkout per task is not a drawing question.
+    pub fn project(&self, id: EntityId) -> Option<&Project> {
+        match self.entities.get(&id) {
+            Some(Entity::Project(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// The checkout a session runs in, when it runs in one rather than in the
+    /// project's own folder. The tree no longer has a row for it, so this is
+    /// how "put this task's checkout away" finds it.
+    pub fn checkout_of(&self, session: EntityId) -> Option<&Worktree> {
+        let Some(Entity::Session(Session { parent, .. })) = self.entities.get(&session) else {
+            return None;
+        };
+        self.worktree(*parent)
+    }
+
     /// How many checkouts under this project this app cut, and so may put
     /// away. What the forget confirmation needs to know before it can offer
     /// anything: a project with none keeps the dialog it has always had.
@@ -62,6 +81,12 @@ impl World {
     /// The harness comes in rather than being reached for, because it decides
     /// what the wire's status strings mean — and what "disconnected" is called
     /// in its own vocabulary.
+    ///
+    /// **A project, and under it every conversation it has — one level, newest
+    /// first.** A checkout is where a session happens to run, not something
+    /// there is a reason to pick between, so it has no row: a session in one is
+    /// listed under its project like any other. The daemon still has the
+    /// checkout and [`World::checkout_of`] still finds it.
     pub fn tree(&self, harness: &'static dyn Harness, offline: bool) -> Tree {
         let mut b = TreeBuilder::new().harness(harness);
         for project in self.entities.values() {
@@ -69,42 +94,45 @@ impl World {
                 continue;
             };
             let node = b.keyed(p.id.0, None, NodeKind::Project, &p.name, None);
-            for child in self.entities.values() {
-                match child {
-                    Entity::Worktree(w) if w.project == p.id => {
-                        let wt = b.keyed(w.id.0, Some(node), NodeKind::Worktree, &w.name, None);
-                        self.sessions_under(&mut b, harness, w.id, wt, offline);
-                    }
-                    _ => {}
-                }
+            let mut sessions: Vec<&Session> = self
+                .entities
+                .values()
+                .filter_map(|e| match e {
+                    Entity::Session(s) if self.belongs_to(s.parent, p.id) => Some(s),
+                    _ => None,
+                })
+                .collect();
+            // Most recently moved first; ties are the newer row, which is the
+            // order a person started them in, backwards. `updated` is 0 for a
+            // row nobody dated, and those sink below ones somebody did.
+            sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
+            for s in sessions {
+                self.session_row(&mut b, harness, s, node, offline);
             }
-            // Sessions in the project's own directory, after its worktrees.
-            self.sessions_under(&mut b, harness, p.id, node, offline);
         }
         b.build()
     }
 
-    fn sessions_under(
+    /// Whether something's parent is this project, or a checkout of it.
+    fn belongs_to(&self, parent: EntityId, project: EntityId) -> bool {
+        parent == project || self.worktree(parent).is_some_and(|w| w.project == project)
+    }
+
+    fn session_row(
         &self,
         b: &mut TreeBuilder,
         harness: &'static dyn Harness,
-        parent: EntityId,
+        s: &Session,
         node: crate::model::tree::NodeId,
         offline: bool,
     ) {
-        for entity in self.entities.values() {
-            let Entity::Session(s) = entity else { continue };
-            if s.parent != parent {
-                continue;
-            }
-            let status = if offline {
-                harness.disconnected().id
-            } else {
-                resolve(harness, &s.status)
-            };
-            let row = b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
-            b.launched_with(row, s.permission_mode.as_deref());
-        }
+        let status = if offline {
+            harness.disconnected().id
+        } else {
+            resolve(harness, &s.status)
+        };
+        let row = b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
+        b.launched_with(row, s.permission_mode.as_deref());
     }
 }
 
@@ -130,6 +158,7 @@ mod tests {
             id: EntityId(id),
             name: name.into(),
             path: String::new(),
+            isolated: false,
         })
     }
 
@@ -150,7 +179,15 @@ mod tests {
             name: name.into(),
             status: status.into(),
             permission_mode: None,
+            updated: 0,
         })
+    }
+
+    fn dated(id: u64, parent: u64, name: &str, updated: u64) -> Entity {
+        match session(id, parent, name, "saved") {
+            Entity::Session(s) => Entity::Session(Session { updated, ..s }),
+            other => other,
+        }
     }
 
     fn labels(tree: &Tree) -> Vec<(u8, String)> {
@@ -161,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ragged_shape_comes_through() {
+    fn a_project_lists_its_sessions_and_the_checkout_between_is_not_a_row() {
         let mut world = World::default();
         world.replace(vec![
             project(1, "workflow"),
@@ -169,15 +206,39 @@ mod tests {
             session(3, 2, "in a worktree", "running"),
             session(4, 1, "in the checkout", "fresh"),
         ]);
+        let tree = world.tree(harness::BUILTIN, false);
+        // Newest row first when nobody has dated either.
         assert_eq!(
-            labels(&world.tree(harness::BUILTIN, false)),
+            labels(&tree),
             [
                 (0, "workflow".to_string()),
-                (1, "feat/x".to_string()),
-                (2, "in a worktree".to_string()),
                 (1, "in the checkout".to_string()),
+                (1, "in a worktree".to_string()),
             ]
         );
+        // The checkout is still findable from the session that runs in it.
+        assert_eq!(
+            world.checkout_of(EntityId(3)).map(|w| w.name.as_str()),
+            Some("feat/x")
+        );
+        assert!(world.checkout_of(EntityId(4)).is_none());
+    }
+
+    #[test]
+    fn the_most_recently_moved_conversation_is_first() {
+        let mut world = World::default();
+        world.replace(vec![
+            project(1, "p"),
+            dated(2, 1, "old", 100),
+            dated(3, 1, "newest", 300),
+            dated(4, 1, "middle", 200),
+        ]);
+        let names: Vec<_> = labels(&world.tree(harness::BUILTIN, false))
+            .into_iter()
+            .skip(1)
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(names, ["newest", "middle", "old"]);
     }
 
     #[test]

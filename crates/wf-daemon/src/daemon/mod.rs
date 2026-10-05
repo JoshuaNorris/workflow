@@ -22,16 +22,19 @@ mod world;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use tokio::sync::broadcast;
 
+use wf_agent::conversations::Cache;
 use wf_agent::hooks::HookServer;
 use wf_core::proto::{Entity, EntityId, Event, Session as SessionRow};
 use wf_core::status;
 
 use crate::agent::Agent;
+use crate::conversations::Past;
 use crate::session::{Session, SessionEvent, Spawn};
 use crate::store::{Nowhere, Store};
 
@@ -115,6 +118,22 @@ pub struct Daemon {
     /// row for the same directory, marked as not ours — so it waits here
     /// instead. Reclaiming has the same gap the other way round.
     checkouts: Mutex<()>,
+    /// The conversations that are rows but not running: what each one is, so
+    /// that picking one up needs nothing from the person but the row. See
+    /// [`crate::conversations`].
+    ///
+    /// Taken for a moment and never held across another lock.
+    pub(crate) past: Mutex<HashMap<EntityId, Past>>,
+    /// What the last look at the conversations on disk learned, so a
+    /// transcript nobody has written to is not read again.
+    pub(crate) transcripts: Mutex<Cache>,
+    /// Whether this daemon looks at the disk for conversations at all. Off
+    /// until the binary turns it on: a daemon inside a test has no business
+    /// listing the home directory of whoever is running it.
+    pub(crate) watching: AtomicBool,
+    /// Where the CLI's config directory is, when it is not where the
+    /// environment says. A test's, and nothing else's.
+    pub(crate) config_root: Mutex<Option<PathBuf>>,
     /// Set when a client has asked the daemon to stop. [`run`](crate::run)
     /// watches it. A stored permit rather than a wake-up, so an ask that
     /// arrives before anyone is listening is still heard.
@@ -156,6 +175,10 @@ impl Daemon {
             store,
             saving: Mutex::new(()),
             checkouts: Mutex::new(()),
+            past: Mutex::new(HashMap::new()),
+            transcripts: Mutex::new(Cache::default()),
+            watching: AtomicBool::new(false),
+            config_root: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),
         })
     }
@@ -258,6 +281,7 @@ impl Daemon {
                 // Not known yet: the argv this is about does not exist until
                 // `make` has run. Filled in by `note_freedoms` afterwards.
                 permission_mode: None,
+                updated: crate::conversations::now(),
             })
         });
         let what = match make(id) {

@@ -219,6 +219,16 @@ impl Connection {
                 branch,
                 prompt,
             } => {
+                // A checkout of its own is for a project that was set up for
+                // them. The app does not offer the field otherwise; this is
+                // for a client that asks anyway.
+                if branch.as_deref().is_some_and(|b| !b.trim().is_empty())
+                    && !self.daemon.allows_checkouts(parent)
+                {
+                    let message =
+                        "that project is not set up for a checkout of its own per task".to_string();
+                    return self.out.send(Event::Error { message }).await.is_ok();
+                }
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();
                 tokio::spawn(async move {
@@ -261,6 +271,13 @@ impl Connection {
                         .send(answer(added, |project| Event::Added { project }))
                         .await;
                 });
+                true
+            }
+            Request::SetIsolated { project, on } => {
+                if !self.daemon.set_isolated(project, on) {
+                    let message = "that project is no longer in the list".to_string();
+                    return self.out.send(Event::Error { message }).await.is_ok();
+                }
                 true
             }
             Request::Forget { project, put_away } => {

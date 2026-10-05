@@ -21,7 +21,9 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::ExpandAll => m.tree.expand_all(),
         Action::Toggle => m.tree.toggle(),
         Action::Open => {
-            if !pane::lock(m) {
+            // A conversation with nothing running is picked up, or explained;
+            // everything else keeps what Enter always did.
+            if !agent::pick_up(m, fx) && !pane::lock(m) {
                 m.tree.toggle();
             }
         }
@@ -46,6 +48,7 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::Prompt => agent::prompt(m),
         Action::AddProject => projects::add(m),
         Action::Forget => projects::forget(m),
+        Action::ToggleIsolated => agent::toggle_isolated(m),
         Action::StopDaemon => projects::stop_daemon(m),
         Action::Select(key) => overlay::select(m, key),
     }

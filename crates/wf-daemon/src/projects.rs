@@ -50,11 +50,13 @@ impl Daemon {
                 id,
                 name,
                 path: text,
+                isolated: false,
             })
         });
         // A repository with checkouts already cut gets its rows now rather than
         // in up to two seconds' time.
         self.reconcile(id);
+        self.scan_conversations_of(id);
         Ok(id)
     }
 

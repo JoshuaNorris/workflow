@@ -35,6 +35,11 @@ pub const FINISHED: &str = "finished";
 pub const FAILED: &str = "failed";
 /// The process has gone.
 pub const TERMINATED: &str = "terminated";
+/// A conversation with nothing running: it is on disk and can be picked up.
+pub const PAST: &str = "saved";
+/// A conversation that is running in another window, which this app can list
+/// and cannot take over — a second copy of it would write over the first.
+pub const ELSEWHERE: &str = "elsewhere";
 /// What Layer 3 paints everything when the daemon stops answering. Never sent
 /// over the wire — the daemon that would send it is the one that is missing.
 pub const DISCONNECTED: &str = "disconnected";

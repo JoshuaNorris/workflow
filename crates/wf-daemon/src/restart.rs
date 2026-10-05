@@ -49,7 +49,15 @@ impl Daemon {
         if self.session(session).is_some_and(|s| s.exit().is_none()) {
             return Err(io::Error::other("that session is still running"));
         }
-        let started = if self.knows_agent(session) {
+        // Another window has it open: a second copy would write into the same
+        // transcript, and neither would know.
+        if self.is_elsewhere(session) {
+            return Err(io::Error::other(
+                "that conversation is open in another window; close it there first",
+            ));
+        }
+        let was_saved = self.is_past(session);
+        let started = if self.knows_agent(session) || was_saved {
             self.resume(session)
         } else {
             self.run_again(session)
@@ -64,6 +72,12 @@ impl Daemon {
         // worse answer than an error the person can read.
         if started.is_ok() {
             self.spend_recipe(session);
+            // A saved conversation's row stood for the conversation and nothing
+            // else. The session that has picked it up is the row now, so this
+            // one goes rather than sit beside it saying the same thing.
+            if was_saved {
+                self.remove_entity(session);
+            }
         }
         started
     }
@@ -94,13 +108,16 @@ impl Daemon {
     /// conversation found" and exits — the row goes grey and the pane says why,
     /// which is a better answer than anything this could invent.
     fn resume(self: &Arc<Self>, session: EntityId) -> io::Result<EntityId> {
-        let (uuid, harness) = {
-            let agents = self.agents.lock().expect("agents lock");
-            let agent = agents
-                .get(&session)
-                .ok_or_else(|| io::Error::other("nothing is known about that session"))?;
-            (agent.uuid.clone(), agent.harness)
-        };
+        // A conversation this daemon launched, or one it found on disk.
+        let known = self
+            .agents
+            .lock()
+            .expect("agents lock")
+            .get(&session)
+            .map(|agent| (agent.uuid.clone(), agent.harness));
+        let (uuid, harness) = known
+            .or_else(|| self.past_of(session).map(|p| (p.uuid, p.harness)))
+            .ok_or_else(|| io::Error::other("nothing is known about that session"))?;
         let (parent, name) = self.row(session)?;
         let cwd = self.locate(parent)?.1;
         let hooks = self.hooks.get().cloned();
