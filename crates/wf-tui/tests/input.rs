@@ -77,14 +77,16 @@ fn the_hatch_arrives_whichever_way_the_terminal_spells_it() {
 }
 
 #[test]
-fn ctrl_space_is_the_second_hatch_whichever_way_it_arrives() {
-    // termina decodes the NUL byte as a space with Ctrl held; a terminal may
-    // also hand over the bare byte. Neither may be a panic or a letter.
-    let want = Some(HATCH_ALSO);
-    assert_eq!(press(KeyCode::Char(' '), Modifiers::CONTROL), want);
-    assert_eq!(press(KeyCode::Char('\0'), Modifiers::NONE), want);
+fn alt_left_is_the_second_hatch_and_a_bare_nul_is_ctrl_space() {
+    // Alt+Left is the escape sequence ESC [ 1 ; 3 D: Left with Alt held.
+    assert_eq!(press(KeyCode::Left, Modifiers::ALT), Some(HATCH_ALSO));
     assert!(wf_tui::input::route::is_hatch(HATCH_ALSO));
     assert_ne!(HATCH, HATCH_ALSO);
+    // A bare NUL must never be a panic or a letter: it is Ctrl+Space, which is
+    // not a way out (Windows never delivers it) but must not be read wrongly.
+    let ctrl_space = Some(KeyChord::ctrl(Key::Char(' ')));
+    assert_eq!(press(KeyCode::Char(' '), Modifiers::CONTROL), ctrl_space);
+    assert_eq!(press(KeyCode::Char('\0'), Modifiers::NONE), ctrl_space);
 }
 
 #[test]
@@ -193,10 +195,9 @@ fn the_map_is_the_seven_bindings_and_nothing_else() {
         (KeyChord::plain(Key::Down), Action::SelectNext),
         (KeyChord::plain(Key::Up), Action::SelectPrev),
         (KeyChord::plain(Key::Left), Action::Collapse),
-        (KeyChord::plain(Key::Right), Action::Expand),
+        (KeyChord::plain(Key::Right), Action::Open),
         (KeyChord::char('v'), Action::CollapseAll),
         (KeyChord::char('z'), Action::ExpandAll),
-        (KeyChord::plain(Key::Enter), Action::Open),
         (KeyChord::char(' '), Action::Toggle),
         (KeyChord::plain(Key::Esc), Action::Quit),
     ] {

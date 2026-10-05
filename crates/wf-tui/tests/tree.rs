@@ -214,11 +214,13 @@ fn folding_a_parent_keeps_the_selection_instead_of_losing_it() {
 }
 
 #[test]
-fn enter_toggles() {
+fn space_toggles_and_enter_does_not() {
     let mut app = App::new(90, 24);
     app.feed(&[Key::Enter]);
+    assert!(app.shows("feat/tree-widget"), "Enter is bound to nothing");
+    app.feed(&[Key::Char(' ')]);
     assert!(!app.shows("feat/tree-widget"));
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Char(' ')]);
     assert!(app.shows("feat/tree-widget"));
 }
 

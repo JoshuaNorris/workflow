@@ -119,7 +119,7 @@ fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
                 vec![
                     "a saved conversation".into(),
                     String::new(),
-                    "enter picks it up where it left off".into(),
+                    format!("{} picks it up where it left off", m.open_key()),
                 ],
                 Role::Dim,
             ),

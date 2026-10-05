@@ -198,11 +198,10 @@ pub enum Action {
     SelectNext,
     SelectPrev,
     Collapse,
-    Expand,
     CollapseAll,
     ExpandAll,
     Toggle,
-    /// Enter: into the pane on a session, a fold anywhere else.
+    /// Right: into the conversation on a session, an unfold anywhere else.
     Open,
     /// Page the pane back through its history, and forward again.
     PageUp,
@@ -254,13 +253,13 @@ impl Action {
     pub fn label(&self) -> &'static str {
         match self {
             Action::SelectNext | Action::SelectPrev => "move",
-            Action::Collapse | Action::Expand => "fold",
+            Action::Collapse => "fold",
             Action::CollapseAll | Action::ExpandAll => "fold all",
             Action::Toggle => "toggle",
             // Both halves, because help lists every key without knowing where
             // the cursor is. The footer, which does know, says just "type" and
             // only where Enter would do it.
-            Action::Open => "type, or fold",
+            Action::Open => "go in, or unfold",
             Action::PageUp | Action::PageDown => "scroll",
             Action::Quit => "quit",
             Action::Redraw => "redraw everything",

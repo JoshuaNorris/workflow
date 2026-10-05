@@ -196,7 +196,7 @@ fn the_mouse_rows_name_the_pane_and_the_key_that_takes_typing() {
     let click = app.line_containing("put the cursor in the pane");
     assert!(click.contains("click"), "{click:?}");
     assert!(
-        app.shows("enter first: a click alone does not send typing"),
+        app.shows("right first: a click alone does not send typing"),
         "the warning is missing:\n{}",
         app.dump()
     );

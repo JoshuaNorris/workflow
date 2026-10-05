@@ -171,7 +171,7 @@ fn only_a_running_conversation_gets_a_pane() {
         "and nothing asked the daemon for a screen it does not have: {:?}",
         requests(&app)
     );
-    assert!(app.shows("enter picks it up"), "{}", app.dump());
+    assert!(app.shows("right picks it up"), "{}", app.dump());
 
     // And back: switching is just moving.
     app.feed(&[Key::Up]);
@@ -179,9 +179,9 @@ fn only_a_running_conversation_gets_a_pane() {
 }
 
 #[test]
-fn enter_on_a_saved_one_picks_it_up_without_asking() {
+fn right_on_a_saved_one_picks_it_up_without_asking() {
     let mut app = app();
-    app.feed(&[Key::Down, Key::Down, Key::Enter]);
+    app.feed(&[Key::Down, Key::Down, Key::Right]);
     assert!(
         requests(&app).contains(&Request::StartAgain { session: SAVED }),
         "{:?}",
@@ -191,9 +191,9 @@ fn enter_on_a_saved_one_picks_it_up_without_asking() {
 }
 
 #[test]
-fn enter_on_one_open_elsewhere_explains_instead_of_starting_a_second_copy() {
+fn right_on_one_open_elsewhere_explains_instead_of_starting_a_second_copy() {
     let mut app = app();
-    app.feed(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    app.feed(&[Key::Down, Key::Down, Key::Down, Key::Right]);
     assert_eq!(app.selected_label(), "in a terminal");
     assert!(app.overlay_shows("another window"), "{}", app.dump());
     assert!(
@@ -206,9 +206,9 @@ fn enter_on_one_open_elsewhere_explains_instead_of_starting_a_second_copy() {
 }
 
 #[test]
-fn enter_on_a_running_one_still_takes_the_pane() {
+fn right_on_a_running_one_takes_the_pane() {
     let mut app = app();
-    app.feed(&[Key::Down, Key::Enter]);
+    app.feed(&[Key::Down, Key::Right]);
     assert_eq!(app.selected_label(), "the live one");
     assert!(app.model.pane_locked);
 }
@@ -216,7 +216,7 @@ fn enter_on_a_running_one_still_takes_the_pane() {
 #[test]
 fn the_row_picked_up_follows_it_in() {
     let mut app = app();
-    app.feed(&[Key::Down, Key::Down, Key::Enter]);
+    app.feed(&[Key::Down, Key::Down, Key::Right]);
     // What the daemon does: the new row arrives, the saved one goes, and the
     // client that asked is told which is its own.
     app.send(Msg::Daemon(Event::Upserted(row(

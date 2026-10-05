@@ -116,6 +116,16 @@ impl Model {
         on_session && !self.link.is_down() && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
     }
 
+    /// What the key that goes into a conversation is called, read out of the
+    /// map so a sentence that names it cannot go stale when it is rebound.
+    pub fn open_key(&self) -> String {
+        self.keymap
+            .bindings()
+            .iter()
+            .find(|b| b.action == crate::input::Action::Open)
+            .map_or_else(|| "enter".to_string(), |b| b.chord.name())
+    }
+
     /// The status of the session under the cursor, if the cursor is on one.
     pub fn selected_session_status(&self) -> Option<crate::harness::StatusId> {
         let row = self.tree.rows().get(self.tree.selected_index())?;

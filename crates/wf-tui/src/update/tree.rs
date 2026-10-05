@@ -16,15 +16,15 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::SelectNext => m.tree.select_next(),
         Action::SelectPrev => m.tree.select_prev(),
         Action::Collapse => m.tree.collapse_or_parent(),
-        Action::Expand => m.tree.expand_or_child(),
         Action::CollapseAll => m.tree.collapse_all(),
         Action::ExpandAll => m.tree.expand_all(),
         Action::Toggle => m.tree.toggle(),
         Action::Open => {
-            // A conversation with nothing running is picked up, or explained;
-            // everything else keeps what Enter always did.
+            // A conversation with nothing running is picked up, or explained; a
+            // running one takes the keyboard; a project unfolds, and steps in
+            // once it is open.
             if !agent::pick_up(m, fx) && !pane::lock(m) {
-                m.tree.toggle();
+                m.tree.expand_or_child();
             }
         }
         Action::PageUp => pane::page(m, true, fx),

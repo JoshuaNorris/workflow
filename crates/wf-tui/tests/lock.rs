@@ -39,21 +39,30 @@ fn writes(app: &App) -> Vec<Vec<u8>> {
 // -- getting in ------------------------------------------------------------
 
 #[test]
-fn enter_on_a_session_locks_the_pane() {
+fn right_on_a_session_locks_the_pane() {
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     assert!(app.model.pane_locked);
 }
 
 #[test]
-fn enter_on_a_folder_still_folds_it() {
+fn enter_does_nothing_on_a_session_now() {
+    let mut app = with_pane();
+    on_a_session(&mut app);
+    app.feed(&[Key::Enter]);
+    assert!(!app.model.pane_locked, "Right goes in; Enter is unbound");
+}
+
+#[test]
+fn right_on_a_folded_folder_unfolds_it() {
     let mut app = with_pane();
     assert_eq!(app.selected_label(), "workflow");
-    let before = app.model.tree.rows().len();
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Left]);
+    let folded = app.model.tree.rows().len();
+    app.feed(&[Key::Right]);
     assert!(!app.model.pane_locked, "a project has no pane to type into");
-    assert!(app.model.tree.rows().len() < before, "it folded instead");
+    assert!(app.model.tree.rows().len() > folded, "it unfolded instead");
 }
 
 #[test]
@@ -72,7 +81,7 @@ fn an_exited_pane_cannot_be_locked() {
         code: Some(0),
     }));
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     assert!(!app.model.pane_locked, "nothing left to type into");
 }
 
@@ -81,7 +90,7 @@ fn with_the_daemon_gone_the_pane_cannot_be_locked() {
     let mut app = with_pane();
     app.model.link = Link::Down("the daemon went away".into());
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     assert!(!app.model.pane_locked, "keys would go nowhere");
 }
 
@@ -89,7 +98,7 @@ fn with_the_daemon_gone_the_pane_cannot_be_locked() {
 fn without_a_pane_enter_on_a_session_does_nothing() {
     let mut app = App::new(110, 24);
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     assert!(!app.model.pane_locked);
 }
 
@@ -99,7 +108,7 @@ fn without_a_pane_enter_on_a_session_does_nothing() {
 fn typing_reaches_the_shell_as_bytes() {
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     app.feed(&[Key::Char('l'), Key::Char('s'), Key::Enter]);
     assert_eq!(
         writes(&app),
@@ -113,7 +122,7 @@ fn esc_and_the_arrows_belong_to_the_shell_while_locked() {
     // the whole app from inside an editor would be the worst possible surprise.
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     app.feed(&[Key::Esc, Key::Up]);
     assert!(!app.quit_requested());
     assert_eq!(app.selected_label(), "m3.1 the tree", "the tree stayed put");
@@ -124,7 +133,7 @@ fn esc_and_the_arrows_belong_to_the_shell_while_locked() {
 fn arrows_follow_the_childs_cursor_mode() {
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     // DECCKM on, as vim and less set it.
     app.output("\x1b[?1h");
     app.feed(&[Key::Up]);
@@ -135,7 +144,7 @@ fn arrows_follow_the_childs_cursor_mode() {
 fn ctrl_c_is_a_key_for_the_shell_not_an_exit() {
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     app.feed(&[KeyChord::ctrl(Key::Char('c'))]);
     assert!(!app.quit_requested());
     assert_eq!(writes(&app), vec![vec![0x03]]);
@@ -144,16 +153,16 @@ fn ctrl_c_is_a_key_for_the_shell_not_an_exit() {
 // -- getting out -----------------------------------------------------------
 
 #[test]
-fn ctrl_space_unlocks_too_and_is_never_sent_to_the_shell() {
+fn alt_left_unlocks_too_and_is_never_sent_to_the_shell() {
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     assert!(app.model.pane_locked);
     app.feed(&[HATCH_ALSO]);
     assert!(!app.model.pane_locked);
     assert!(
         writes(&app).is_empty(),
-        "Ctrl+Space is ours, never the child's"
+        "Alt+Left is ours, never the child's"
     );
 }
 
@@ -161,7 +170,7 @@ fn ctrl_space_unlocks_too_and_is_never_sent_to_the_shell() {
 fn the_hatch_unlocks_and_is_never_sent_to_the_shell() {
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     app.feed(&[HATCH]);
     assert!(!app.model.pane_locked);
     assert!(writes(&app).is_empty(), "Ctrl+Q is ours, never the child's");
@@ -180,16 +189,16 @@ fn the_footer_says_who_has_the_keyboard() {
     on_a_session(&mut app);
     let footer = app.screen().last().unwrap().clone();
     assert!(
-        footer.contains("enter type"),
+        footer.contains("right type"),
         "offered on a session:\n{footer}"
     );
     assert!(!footer.contains("INPUT"));
 
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     let footer = app.screen().last().unwrap().clone();
     assert!(footer.contains("INPUT"), "{footer}");
     assert!(
-        footer.contains("ctrl+q / ctrl+space back to tree"),
+        footer.contains("ctrl+q / alt+left back to tree"),
         "{footer}"
     );
     assert!(
@@ -206,7 +215,7 @@ fn the_footer_says_who_has_the_keyboard() {
 fn the_footer_does_not_offer_to_type_on_a_folder() {
     let app = with_pane();
     let footer = app.screen().last().unwrap().clone();
-    assert!(!footer.contains("enter type"), "{footer}");
+    assert!(!footer.contains("right type"), "{footer}");
 }
 
 // -- paste -----------------------------------------------------------------
@@ -215,7 +224,7 @@ fn the_footer_does_not_offer_to_type_on_a_folder() {
 fn a_paste_is_one_write_with_returns_for_newlines() {
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     app.send(Msg::Paste("one\ntwo\nthree".into()));
     assert_eq!(writes(&app), vec![b"one\rtwo\rthree".to_vec()]);
 }
@@ -226,7 +235,7 @@ fn a_paste_is_marked_for_a_child_that_asked() {
     // prompt; without them it would submit after the first.
     let mut app = with_pane();
     on_a_session(&mut app);
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     app.output("\x1b[?2004h");
     app.send(Msg::Paste("one\ntwo".into()));
     assert_eq!(writes(&app).last().unwrap(), b"\x1b[200~one\rtwo\x1b[201~");

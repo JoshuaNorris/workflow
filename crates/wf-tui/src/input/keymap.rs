@@ -32,12 +32,12 @@ const DEFAULT: &[Binding] = &[
     bind(KeyChord::plain(Key::Down), Action::SelectNext),
     bind(KeyChord::plain(Key::Up), Action::SelectPrev),
     bind(KeyChord::plain(Key::Left), Action::Collapse),
-    bind(KeyChord::plain(Key::Right), Action::Expand),
+    // Right is the way into a conversation, and still unfolds a project: Enter
+    // is not bound to anything now (Josh's choice, 2026-10-05).
+    bind(KeyChord::plain(Key::Right), Action::Open),
     bind(KeyChord::char('v'), Action::CollapseAll),
     bind(KeyChord::char('z'), Action::ExpandAll),
-    // Enter is the way into the pane, and still folds a row that has no pane
-    // behind it; Space only ever folds.
-    bind(KeyChord::plain(Key::Enter), Action::Open),
+    // Space only ever folds.
     bind(KeyChord::char(' '), Action::Toggle),
     // The pane's history, while the tree has the keyboard. Once the pane has
     // it, these belong to the child like every other key, and the wheel is

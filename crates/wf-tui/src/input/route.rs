@@ -17,7 +17,7 @@
 //! A paste does not come through here: it is text, not a chord, and it has
 //! exactly one place to go (`update/pane.rs`).
 
-use crate::input::{Action, Key, KeyChord};
+use crate::input::{Action, Key, KeyChord, Mods};
 use crate::model::Model;
 use crate::msg::Effect;
 use crate::overlay::OverlayOutcome;
@@ -31,13 +31,18 @@ use crate::overlay::OverlayOutcome;
 /// with no way out, and a user finds that on day one.
 pub const HATCH: KeyChord = KeyChord::ctrl(Key::Char('q'));
 
-/// The second way, for the hand that is already on the space bar: Ctrl+Space.
-/// The terminal sends it as a NUL byte, which every emulator delivers and which
-/// no program the pane runs has a use for — unlike Shift+Enter, which most
-/// terminals cannot tell from Enter and which Claude takes for a new line, and
-/// Esc, which is how Claude is interrupted. Hardwired for the same reason as
-/// [`HATCH`], and means exactly the same thing.
-pub const HATCH_ALSO: KeyChord = KeyChord::ctrl(Key::Char(' '));
+/// The second way: Alt+Left, the "back" of a browser, paired with Right to go in.
+///
+/// **Not Ctrl+Space, which was tried first and never arrives on Windows** — the
+/// input layer skips the NUL byte it sends. Alt+Left is a real escape sequence
+/// (`ESC [ 1 ; 3 D`), so it gets through. Two risks, both Josh's to weigh: a
+/// terminal may bind it itself (Windows Terminal moves pane focus on it), and
+/// Claude may use it to move a word in its input box — which is why [`HATCH`]
+/// stays until this one is proved on the machine it is for.
+pub const HATCH_ALSO: KeyChord = KeyChord {
+    key: Key::Left,
+    mods: Mods::ALT,
+};
 
 /// Either of the two keys that go back to the tree.
 pub fn is_hatch(chord: KeyChord) -> bool {

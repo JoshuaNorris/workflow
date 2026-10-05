@@ -192,7 +192,7 @@ fn a_removed_session_takes_its_pane_with_it() {
 #[test]
 fn a_lost_daemon_is_shown_not_frozen() {
     let mut app = connected();
-    app.feed(&[Key::Down, Key::Enter]);
+    app.feed(&[Key::Down, Key::Right]);
     assert!(app.model.pane_locked);
 
     app.send(Msg::Link(LinkEvent::Down("the daemon went away".into())));
@@ -210,7 +210,7 @@ fn a_lost_daemon_is_shown_not_frozen() {
         app.dump()
     );
     assert_eq!(attached(&app), Some(FIRST), "the last screen stays up");
-    app.feed(&[Key::Enter]);
+    app.feed(&[Key::Right]);
     assert!(!app.model.pane_locked, "and nothing can be typed into it");
 }
 
@@ -401,7 +401,7 @@ async fn the_app_drives_a_real_daemon_and_survives_losing_it() {
     .await;
     live.until("a prompt", |s| s.contains('>') || s.contains('$'))
         .await;
-    live.keys(&[Key::Down, Key::Enter]).await;
+    live.keys(&[Key::Down, Key::Right]).await;
     assert!(live.app.model.pane_locked, "{}", live.screen());
     live.type_line("echo e2e-marker").await;
     live.until("the echo", |s| s.matches("e2e-marker").count() >= 2)

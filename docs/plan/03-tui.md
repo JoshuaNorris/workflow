@@ -1447,6 +1447,21 @@ Enter in most terminals (the app does not ask for the richer keyboard reporting)
 emulator sends and nothing in the pane uses. **A latent bug went with it:** a bare NUL reaching the
 key normaliser would have been read as the letter before `a` (an underflow); it is now Ctrl+Space.
 
+**M3.14 — Right goes in, Alt+Left comes out, Enter does nothing.** ✔ **DONE 2026-10-05** *(not in the
+original plan.)*
+
+`Right` on a conversation takes the keyboard (a saved one is picked up; one open elsewhere is
+explained), and on a project unfolds it, then steps into it once open. `Enter` is bound to nothing —
+Josh asked for it removed, not kept beside Right (the one place this skips what Gate 1 recommended).
+`Alt+Left` joins `Ctrl+Q` as a way back to the tree; the footer and help name both, and every sentence
+that names the key into a conversation reads it out of the keymap (`Model::open_key`).
+
+**`Ctrl+Q` stays**, deliberately, until `Alt+Left` is proved in the terminal it is for — the same lesson
+as M3.13. Two ways it could fail there, neither testable from here: the terminal may bind Alt+Left
+itself (Windows Terminal moves pane focus on it), and Claude may use it to move a word in its input.
+The old Ctrl+Space handling is gone as a hatch (it never arrives on Windows); a bare NUL is still read
+as Ctrl+Space rather than as a letter.
+
 ---
 
 ## Seams

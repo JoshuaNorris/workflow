@@ -19,7 +19,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::input::route::{HATCH, HATCH_ALSO};
-use crate::input::{Action, Key, KeyChord};
+use crate::input::{Key, KeyChord};
 use crate::model::Model;
 use crate::msg::Effect;
 use crate::theme::{Caps, Role, Theme};
@@ -93,12 +93,7 @@ impl Help {
         // selection and the pane you just clicked into is replaced by another.
         // Until clicking a pane is decided to take the keyboard or not, this
         // sentence is the only warning there is.
-        let lock = m
-            .keymap
-            .bindings()
-            .iter()
-            .find(|b| b.action == Action::Open)
-            .map_or_else(|| "enter".to_string(), |b| b.chord.name());
+        let lock = m.open_key();
         for (keys, what) in [
             (
                 "click",
