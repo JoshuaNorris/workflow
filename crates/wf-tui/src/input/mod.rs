@@ -231,6 +231,9 @@ pub enum Action {
     /// Let new tasks in this project be given a checkout of their own, or stop
     /// offering that. Off for every project until somebody turns it on.
     ToggleIsolated,
+    /// Choose which Claude account this project runs as, or give the choice
+    /// back to the accounts file.
+    SetAccount,
     /// Stop the background process and leave. The one way to end every session
     /// deliberately rather than by closing what they are running in.
     StopDaemon,
@@ -267,6 +270,7 @@ impl Action {
             Action::Prompt => "say something",
             Action::AddProject => "add a project",
             Action::Forget => "forget this project",
+            Action::SetAccount => "choose this project's account",
             Action::ToggleIsolated => "checkouts per task, on or off",
             Action::StopDaemon => "stop everything and quit",
             Action::Select(_) => "jump to",

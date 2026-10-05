@@ -96,6 +96,29 @@ impl Daemon {
         let _ = self.deltas.send(Event::Upserted(row));
     }
 
+    /// Say which account a project belongs to, and whether that was somebody's
+    /// choice. Written down when it changes: a choice must survive a restart,
+    /// and a reading of the file is cheap to take again but saves the first
+    /// look at it being wrong.
+    pub(crate) fn set_account(&self, id: EntityId, account: &str, pinned: bool) -> bool {
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return false;
+            };
+            if row.account == account && row.pinned == pinned {
+                return true;
+            }
+            row.account = account.to_string();
+            row.pinned = pinned;
+            let row = Entity::Project(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+        }
+        self.persist();
+        true
+    }
+
     /// Turn isolated checkouts on or off for a project. Written down: it is a
     /// choice somebody made, not something the next daemon can work out.
     pub(crate) fn set_isolated(&self, id: EntityId, on: bool) -> bool {

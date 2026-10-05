@@ -35,6 +35,7 @@ fn probe(question: &str) -> Spawn {
         args: vec![question.to_string()],
         cwd: std::env::temp_dir(),
         env: Vec::new(),
+        env_remove: Vec::new(),
     }
 }
 

@@ -300,6 +300,8 @@ mod tests {
             name: name.into(),
             path: format!("/code/{name}"),
             isolated: false,
+            account: String::new(),
+            pinned: false,
         }
     }
 

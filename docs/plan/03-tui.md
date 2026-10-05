@@ -1393,10 +1393,33 @@ click through.
 **Known limits, none verified against a second CLI build.** The directory name, the `ai-title` /
 `custom-title` lines and the pid registry are read off the CLI without a documented contract and
 fail towards fewer or plainer rows, never a wrong one (the module says so). A *renamed* conversation
-showing under its new name is the `custom-title` guess and is unconfirmed. The list shows only the
-account the daemon runs under (`CLAUDE_CONFIG_DIR`); one daemon serving two accounts is not built.
+showing under its new name is the `custom-title` guess and is unconfirmed. The list was only the
+account the daemon runs under until M3.12, which lists each project under its own.
 The pane for a conversation picked up is a fresh `claude --resume` with the same freedoms as any
 launch.
+
+**M3.12 — An account per project.** ✔ **DONE 2026-10-05** *(not in the original plan; the follow-on
+to M3.11, which showed that a project's conversations only exist under one account.)*
+
+The plan assumed one account for the whole app. A project is now run as one Claude account, so Titan
+Time and merger-app sit side by side in one window, each listing its own conversations and starting
+new ones signed in as the right account.
+
+| Entry | What was built |
+|---|---|
+| Where it comes from | `~/.claude-accounts/accounts.json`, read and never written (`wf-agent::accounts`). The same resolution the shell wrapper uses: the longest bound folder that contains the project, else the file's default, else `personal`. A byte-order mark (PowerShell writes one) is forgiven; a file that is missing or will not parse means no accounts, and everything behaves as before. |
+| Following the file | Re-read every scan, so editing the file moves a project's list within seconds and not at the next restart. `Project.account` is the id, shown beside the project's name. |
+| Choosing | `Project.pinned` says somebody chose it, and a choice outlasts the file. The jump list's "choose this project's account" takes an id; blank gives the decision back to the file; an id the file lacks is refused by name, listing the ones it has. Persisted. |
+| What it changes | The conversations listed (that account's directory), every session launched or picked up for the project (`CLAUDE_CONFIG_DIR`), and the checkout trust written for an isolated project (that account's global config, not the daemon's). |
+| The one trap | The account whose directory is the CLI's own default (`~/.claude`, Titan here) is launched with the variable **removed**, never set to that path: set, the CLI looks for its global config inside the directory, finds none and starts an empty one. `Spawn` gained `env_remove` for it. Pinned by a test. |
+
+**Where it diverged from the plan, and why.** The plan has one account per app, from the
+environment. That cannot show two work accounts in one window, which is what was asked for. It also
+reads the accounts file rather than keeping a list of its own, so there is nothing to keep in step.
+
+**Not done.** A *running* session never changes account — it is a process with its environment fixed
+at launch; the choice applies to the next launch. A binding that names an account the file does not
+define lists the daemon's own account (the environment), not nothing.
 
 ---
 

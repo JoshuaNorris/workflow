@@ -52,6 +52,8 @@ pub struct Spawn {
     pub cwd: PathBuf,
     /// Added to the inherited environment.
     pub env: Vec<(String, String)>,
+    /// Taken out of it: a variable the child must not inherit.
+    pub env_remove: Vec<String>,
 }
 
 /// What a session reports about itself, typed — never "here is the screen, go
@@ -126,6 +128,9 @@ impl Session {
         // What the emulator actually is. Meaningless to a Windows console
         // program, and exactly what a unix one reads to choose its escapes.
         cmd.env("TERM", "xterm-256color");
+        for name in &what.env_remove {
+            cmd.env_remove(name);
+        }
         for (name, value) in &what.env {
             cmd.env(name, value);
         }

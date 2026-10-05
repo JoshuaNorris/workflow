@@ -44,6 +44,8 @@ fn app() -> App {
                 name: "workflow".into(),
                 path: "C:/code/workflow".into(),
                 isolated: false,
+                account: String::new(),
+                pinned: false,
             }),
             // Dated so the list reads: running, saved, elsewhere.
             row(RUNNING, "the live one", status::RUNNING, 300),
@@ -89,6 +91,62 @@ fn a_project_lists_its_conversations_newest_first() {
             "last week's work",
             "in a terminal"
         ]
+    );
+}
+
+#[test]
+fn a_project_says_which_account_it_runs_as() {
+    let model = Model::new(TreeBuilder::new().build(), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 110, 24);
+    app.send(Msg::Link(LinkEvent::Up));
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: vec![Entity::Project(Project {
+            id: PROJECT,
+            name: "merger-app".into(),
+            path: "C:/code/merger-app".into(),
+            isolated: false,
+            account: "merger".into(),
+            pinned: false,
+        })],
+    }));
+    app.draw();
+    assert!(app.shows("merger-app (merger)"), "{}", app.dump());
+}
+
+#[test]
+fn the_account_is_chosen_from_the_jump_list_and_blank_gives_it_back_to_the_file() {
+    let mut app = app();
+    app.feed(&[Key::Char('/')]);
+    for c in "choose this project".chars() {
+        app.feed(&[Key::Char(c)]);
+    }
+    app.feed(&[Key::Enter]);
+    for c in "titan".chars() {
+        app.feed(&[Key::Char(c)]);
+    }
+    app.feed(&[Key::Enter]);
+    assert!(
+        requests(&app).contains(&Request::SetAccount {
+            project: PROJECT,
+            account: Some("titan".into()),
+        }),
+        "{:?}",
+        requests(&app)
+    );
+
+    app.effects.clear();
+    app.feed(&[Key::Char('/')]);
+    for c in "choose this project".chars() {
+        app.feed(&[Key::Char(c)]);
+    }
+    app.feed(&[Key::Enter, Key::Enter]);
+    assert!(
+        requests(&app).contains(&Request::SetAccount {
+            project: PROJECT,
+            account: None,
+        }),
+        "{:?}",
+        requests(&app)
     );
 }
 

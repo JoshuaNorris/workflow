@@ -27,6 +27,8 @@ fn world() -> Vec<Entity> {
             name: "workflow".into(),
             path: "C:/code/workflow".into(),
             isolated: false,
+            account: String::new(),
+            pinned: false,
         }),
         Entity::Worktree(Worktree {
             id: WORKTREE,
@@ -148,6 +150,8 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         name: "other".into(),
         path: "C:/code/other".into(),
         isolated: false,
+        account: String::new(),
+        pinned: false,
     }));
     app.send(Msg::Daemon(Event::Added { project: second }));
     app.send(Msg::Daemon(Event::Snapshot { entities: world }));

@@ -42,11 +42,8 @@ pub fn forget(m: &mut Model) {
     let Some(project) = project_of(m) else {
         return say(m, "forget", "There is no project to forget yet.");
     };
-    let Some(name) = m
-        .tree
-        .find(project.0)
-        .map(|id| m.tree.node(id).label.clone())
-    else {
+    // The project's own name, not its row's label, which carries its account.
+    let Some(name) = m.world.project(project).map(|p| p.name.clone()) else {
         return say(m, "forget", "That project is no longer there.");
     };
     let confirm = match m.world.ours_under(project) {

@@ -119,7 +119,8 @@ impl Daemon {
             .or_else(|| self.past_of(session).map(|p| (p.uuid, p.harness)))
             .ok_or_else(|| io::Error::other("nothing is known about that session"))?;
         let (parent, name) = self.row(session)?;
-        let cwd = self.locate(parent)?.1;
+        let (project, cwd) = self.locate(parent)?;
+        let (account_env, account_unset) = self.account_env(project);
         let hooks = self.hooks.get().cloned();
         let dir = self.state_dir();
         let mut settings = None;
@@ -170,7 +171,8 @@ impl Daemon {
                 program: launch.program,
                 args: launch.args,
                 cwd: cwd.clone(),
-                env: Vec::new(),
+                env: account_env,
+                env_remove: account_unset,
             })
         });
         // The same unwind the first launch does: a token nobody can report on

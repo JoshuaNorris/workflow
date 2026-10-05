@@ -26,6 +26,7 @@
 //! screen knows, Layer 1 turns it into a typed event first — which is what
 //! [`status::Machine::progress`] takes.
 
+pub mod accounts;
 pub mod conversations;
 pub mod harness;
 pub mod hooks;

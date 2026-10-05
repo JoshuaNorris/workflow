@@ -102,6 +102,7 @@ fn starts_a_grandchild(cwd: &Path, pidfile: &Path) -> Spawn {
         args,
         cwd: cwd.to_path_buf(),
         env: Vec::new(),
+        env_remove: Vec::new(),
     }
 }
 

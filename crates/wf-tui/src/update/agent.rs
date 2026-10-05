@@ -79,6 +79,32 @@ pub fn pick_up(m: &mut Model, fx: &mut Vec<Effect>) -> bool {
     }
 }
 
+/// Choose the Claude account the project runs as. The accounts file decides
+/// until somebody does, and a blank answer gives the decision back to it.
+pub fn set_account(m: &mut Model) {
+    let Some(project) = work_in(m) else {
+        return say(m, "account", "There is no project here yet.");
+    };
+    let Some(row) = m.world.project(project) else {
+        return say(m, "account", "That project is no longer there.");
+    };
+    let title = format!("account for {}", row.name);
+    let form = Form::new(
+        title,
+        vec![Field::new(
+            "account id from the accounts file — blank to follow the file",
+        )],
+        move |values| {
+            let account = values.first().map(|a| a.trim().to_string());
+            Some(Effect::Send(Request::SetAccount {
+                project,
+                account: account.filter(|a| !a.is_empty()),
+            }))
+        },
+    );
+    m.overlays.push(Box::new(form));
+}
+
 /// Turn checkouts-per-task on or off for the project the cursor is in. Rare,
 /// so it lives in the jump list with the other verbs about the project itself.
 pub fn toggle_isolated(m: &mut Model) {

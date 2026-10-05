@@ -93,7 +93,14 @@ impl World {
             let Entity::Project(p) = project else {
                 continue;
             };
-            let node = b.keyed(p.id.0, None, NodeKind::Project, &p.name, None);
+            // Which account it runs as, beside its name: the same folder name
+            // under two accounts is two different lists.
+            let label = if p.account.is_empty() {
+                p.name.clone()
+            } else {
+                format!("{} ({})", p.name, p.account)
+            };
+            let node = b.keyed(p.id.0, None, NodeKind::Project, &label, None);
             let mut sessions: Vec<&Session> = self
                 .entities
                 .values()
@@ -159,6 +166,8 @@ mod tests {
             name: name.into(),
             path: String::new(),
             isolated: false,
+            account: String::new(),
+            pinned: false,
         })
     }
 

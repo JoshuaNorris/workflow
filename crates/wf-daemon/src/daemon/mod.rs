@@ -134,6 +134,9 @@ pub struct Daemon {
     /// Where the CLI's config directory is, when it is not where the
     /// environment says. A test's, and nothing else's.
     pub(crate) config_root: Mutex<Option<PathBuf>>,
+    /// Where the accounts file is, when it is not in the home directory. A
+    /// test's, and nothing else's.
+    pub(crate) accounts_file: Mutex<Option<PathBuf>>,
     /// Set when a client has asked the daemon to stop. [`run`](crate::run)
     /// watches it. A stored permit rather than a wake-up, so an ask that
     /// arrives before anyone is listening is still heard.
@@ -179,6 +182,7 @@ impl Daemon {
             transcripts: Mutex::new(Cache::default()),
             watching: AtomicBool::new(false),
             config_root: Mutex::new(None),
+            accounts_file: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),
         })
     }

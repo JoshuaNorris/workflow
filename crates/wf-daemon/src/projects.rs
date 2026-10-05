@@ -51,8 +51,11 @@ impl Daemon {
                 name,
                 path: text,
                 isolated: false,
+                account: String::new(),
+                pinned: false,
             })
         });
+        self.follow_accounts_file(id);
         // A repository with checkouts already cut gets its rows now rather than
         // in up to two seconds' time.
         self.reconcile(id);

@@ -34,6 +34,7 @@ impl Shell {
             args: self.args.clone(),
             cwd: cwd.to_path_buf(),
             env: Vec::new(),
+            env_remove: Vec::new(),
         }
     }
 

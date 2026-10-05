@@ -27,6 +27,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use wf_agent::accounts::{self, Account, Env, Registry};
 use wf_agent::conversations;
 use wf_agent::harness::{Harness, CLAUDE_CODE};
 use wf_core::proto::{Entity, EntityId, Project, Session as SessionRow};
@@ -74,6 +75,13 @@ impl Daemon {
         self.watching.store(true, Ordering::SeqCst);
     }
 
+    /// Read the accounts file from `path` rather than from the home directory,
+    /// and start looking at the disk.
+    pub fn with_accounts_file(&self, path: std::path::PathBuf) {
+        *self.accounts_file.lock().expect("accounts file lock") = Some(path);
+        self.with_conversations();
+    }
+
     /// The same, reading the CLI's state from `dir` rather than from wherever
     /// the environment says it is.
     pub fn with_conversations_in(&self, dir: std::path::PathBuf) {
@@ -86,8 +94,9 @@ impl Daemon {
         if !self.watching.load(Ordering::SeqCst) {
             return;
         }
+        let registry = self.registry();
         for project in self.projects() {
-            self.scan_project(&project);
+            self.scan_project(&project, registry.as_ref());
         }
     }
 
@@ -103,15 +112,128 @@ impl Daemon {
                 _ => None,
             })
         }) {
-            self.scan_project(&row);
+            self.scan_project(&row, self.registry().as_ref());
         }
     }
 
-    fn scan_project(&self, project: &Project) {
+    /// The accounts file as it is now, or `None` where this daemon is not
+    /// looking at the disk or the file is not there. Read each time: it is a
+    /// few hundred bytes, and a change to it is meant to take effect without a
+    /// restart.
+    pub(crate) fn registry(&self) -> Option<Registry> {
+        if !self.watching.load(Ordering::SeqCst) {
+            return None;
+        }
+        let named = self
+            .accounts_file
+            .lock()
+            .expect("accounts file lock")
+            .clone();
+        match named {
+            Some(path) => Registry::load_from(&path),
+            None => Registry::load(),
+        }
+    }
+
+    /// Give a project the account the file says, unless somebody chose one.
+    pub(crate) fn follow_accounts_file(&self, project: EntityId) {
+        let Some(registry) = self.registry() else {
+            return;
+        };
+        let Some(row) = self.project_row_of(project) else {
+            return;
+        };
+        if !row.pinned {
+            self.set_account(project, &registry.resolve(&row.path), false);
+        }
+    }
+
+    fn project_row_of(&self, project: EntityId) -> Option<Project> {
+        self.with_world(|entities| {
+            entities.iter().find_map(|e| match e {
+                Entity::Project(p) if p.id == project => Some(p.clone()),
+                _ => None,
+            })
+        })
+    }
+
+    /// The account a project's conversations belong to, if the file knows it.
+    pub(crate) fn account_of(&self, project: EntityId) -> Option<Account> {
+        let row = self.project_row_of(project)?;
+        self.registry()?.account(&row.account).cloned()
+    }
+
+    /// What a session launched for this project must be told about its
+    /// account: what to set and what to take away. Nothing for a project whose
+    /// account is not known, which is how it behaved before accounts existed.
+    pub(crate) fn account_env(&self, project: EntityId) -> (Vec<(String, String)>, Vec<String>) {
+        const NAME: &str = "CLAUDE_CONFIG_DIR";
+        match self.account_of(project).map(|a| accounts::env_for(&a)) {
+            Some(Env::Set(dir)) => (
+                vec![(NAME.to_string(), dir.display().to_string())],
+                Vec::new(),
+            ),
+            Some(Env::Unset) => (Vec::new(), vec![NAME.to_string()]),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
+
+    /// Choose a project's account, or hand the choice back to the file.
+    ///
+    /// An account the file does not have is refused in words that name the ones
+    /// it does — a typo here would otherwise leave a project listing nothing
+    /// and saying nothing.
+    pub fn choose_account(&self, project: EntityId, account: Option<&str>) -> Result<(), String> {
+        let registry = self.registry();
+        let Some(row) = self.project_row_of(project) else {
+            return Err("that project is no longer in the list".to_string());
+        };
+        match account.map(str::trim).filter(|a| !a.is_empty()) {
+            Some(id) => {
+                let known: Vec<String> = registry
+                    .iter()
+                    .flat_map(|r| r.accounts().iter().map(|a| a.id.clone()))
+                    .collect();
+                if !known.iter().any(|k| k == id) {
+                    return Err(format!(
+                        "there is no account called {id}; the accounts file has: {}",
+                        if known.is_empty() {
+                            "none".to_string()
+                        } else {
+                            known.join(", ")
+                        }
+                    ));
+                }
+                self.set_account(project, id, true);
+            }
+            None => {
+                let followed = registry.map(|r| r.resolve(&row.path)).unwrap_or_default();
+                self.set_account(project, &followed, false);
+            }
+        }
+        self.scan_conversations_of(project);
+        Ok(())
+    }
+
+    fn scan_project(&self, project: &Project, registry: Option<&Registry>) {
+        // Follow the file first, so an edit to it moves a project's list within
+        // a few seconds and not at the next restart.
+        let mut project = project.clone();
+        if let (false, Some(registry)) = (project.pinned, registry) {
+            let account = registry.resolve(&project.path);
+            if account != project.account {
+                self.set_account(project.id, &account, false);
+                project.account = account;
+            }
+        }
+        let project = &project;
         let root = self.config_root.lock().expect("config root lock").clone();
+        let account_dir = registry
+            .and_then(|r| r.account(&project.account))
+            .map(|a| a.config_dir.clone());
         let found = {
             let mut cache = self.transcripts.lock().expect("transcripts lock");
-            match root {
+            match root.or(account_dir) {
                 Some(dir) => conversations::list_in(&dir, &project.path, &mut cache),
                 None => conversations::list(&project.path, &mut cache),
             }
@@ -434,6 +556,187 @@ mod tests {
         s.daemon.scan_conversations();
         assert_eq!(s.rows().len(), 1);
         s.clean_up();
+    }
+
+    /// Two accounts, each with a history for the same folder, and a file that
+    /// binds the folder to one of them.
+    struct Accounts {
+        base: PathBuf,
+        file: PathBuf,
+        folder: PathBuf,
+        daemon: Arc<Daemon>,
+        project: EntityId,
+    }
+
+    impl Accounts {
+        fn new(name: &str, bound_to: &str) -> Accounts {
+            let base = std::env::temp_dir().join(format!("wf-acct-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let folder = base.join("work");
+            std::fs::create_dir_all(&folder).unwrap();
+            let folder = crate::projects::tidy(&folder).unwrap();
+            let file = base.join("accounts.json");
+            let a = Accounts {
+                base: base.clone(),
+                file: file.clone(),
+                folder: folder.clone(),
+                daemon: Daemon::new(),
+                project: EntityId(0),
+            };
+            for id in ["merger", "personal"] {
+                a.write(
+                    id,
+                    &format!("{id}-conversation"),
+                    &format!("a task for {id}"),
+                );
+            }
+            a.bind(bound_to);
+            a.daemon.with_state_dir(base.join("state"));
+            a.daemon.with_accounts_file(file);
+            let project = a.daemon.add_project(&folder).expect("a project");
+            Accounts { project, ..a }
+        }
+
+        fn dir(&self, id: &str) -> PathBuf {
+            self.base.join("accounts").join(id)
+        }
+
+        fn write(&self, account: &str, id: &str, prompt: &str) {
+            let dir = self
+                .dir(account)
+                .join("projects")
+                .join(conversations::slug(&self.folder.display().to_string()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let line = format!(
+                "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{prompt}\"}}}}"
+            );
+            std::fs::write(dir.join(format!("{id}.jsonl")), line).unwrap();
+        }
+
+        /// Write the accounts file, binding the folder to `id`.
+        fn bind(&self, id: &str) {
+            // An empty id binds nothing at all.
+            let binding = if id.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "{{\"path\":{},\"id\":\"{id}\"}}",
+                    serde_json::to_string(&self.folder.display().to_string()).unwrap()
+                )
+            };
+            let text = format!(
+                "\u{feff}{{\"default\":\"personal\",\"accounts\":[{{\"id\":\"merger\",\"configDir\":{}}},{{\"id\":\"personal\",\"configDir\":{}}}],\"bindings\":[{binding}]}}",
+                serde_json::to_string(&self.dir("merger").display().to_string()).unwrap(),
+                serde_json::to_string(&self.dir("personal").display().to_string()).unwrap(),
+            );
+            std::fs::write(&self.file, text).unwrap();
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.daemon.with_world(|entities| {
+                entities
+                    .iter()
+                    .filter_map(|e| match e {
+                        Entity::Session(s) => Some(s.name.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        }
+
+        fn project_row(&self) -> Project {
+            self.daemon
+                .project_row_of(self.project)
+                .expect("the project")
+        }
+
+        fn clean_up(&self) {
+            self.daemon.shutdown();
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    #[test]
+    fn a_project_lists_the_conversations_of_the_account_its_folder_is_bound_to() {
+        let a = Accounts::new("bound", "merger");
+        assert_eq!(a.project_row().account, "merger");
+        assert!(!a.project_row().pinned);
+        assert_eq!(a.names(), ["a task for merger"], "and not the other's");
+        a.clean_up();
+    }
+
+    #[test]
+    fn an_unbound_folder_gets_the_default_account() {
+        let a = Accounts::new("default", "");
+        assert_eq!(a.project_row().account, "personal");
+        assert_eq!(a.names(), ["a task for personal"]);
+        a.clean_up();
+    }
+
+    #[test]
+    fn editing_the_accounts_file_moves_a_project_without_a_restart() {
+        let a = Accounts::new("edit", "merger");
+        assert_eq!(a.names(), ["a task for merger"]);
+        a.bind("personal");
+        a.daemon.scan_conversations();
+        assert_eq!(a.project_row().account, "personal");
+        assert_eq!(a.names(), ["a task for personal"]);
+        a.clean_up();
+    }
+
+    #[test]
+    fn a_chosen_account_is_kept_when_the_file_says_otherwise() {
+        let a = Accounts::new("pin", "merger");
+        a.daemon
+            .choose_account(a.project, Some("personal"))
+            .expect("a known account");
+        assert_eq!(a.names(), ["a task for personal"], "the list moved at once");
+        assert!(a.project_row().pinned);
+
+        a.bind("merger");
+        a.daemon.scan_conversations();
+        assert_eq!(
+            a.project_row().account,
+            "personal",
+            "a choice outlasts the file"
+        );
+
+        // Handing it back follows the file again.
+        a.daemon.choose_account(a.project, None).expect("unpinned");
+        assert_eq!(a.project_row().account, "merger");
+        assert!(!a.project_row().pinned);
+        assert_eq!(a.names(), ["a task for merger"]);
+        a.clean_up();
+    }
+
+    #[test]
+    fn an_account_the_file_does_not_have_is_refused_by_name() {
+        let a = Accounts::new("typo", "merger");
+        let refused = a
+            .daemon
+            .choose_account(a.project, Some("mergr"))
+            .expect_err("no such account");
+        assert!(
+            refused.contains("mergr") && refused.contains("merger"),
+            "{refused}"
+        );
+        assert_eq!(a.project_row().account, "merger", "and nothing moved");
+        a.clean_up();
+    }
+
+    #[test]
+    fn a_session_is_launched_as_its_projects_account() {
+        let a = Accounts::new("env", "merger");
+        let (set, unset) = a.daemon.account_env(a.project);
+        assert!(unset.is_empty());
+        assert_eq!(
+            set,
+            [(
+                "CLAUDE_CONFIG_DIR".to_string(),
+                a.dir("merger").display().to_string()
+            )]
+        );
+        a.clean_up();
     }
 
     #[test]

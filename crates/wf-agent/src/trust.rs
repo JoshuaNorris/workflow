@@ -135,6 +135,11 @@ pub fn config_file() -> Option<PathBuf> {
     home().map(|home| home.join(".claude.json"))
 }
 
+/// Where the CLI thinks home is, for the rest of this crate.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    home()
+}
+
 /// Where the CLI thinks home is. Node's `os.homedir()` is `USERPROFILE` on
 /// Windows and `HOME` elsewhere; the other is a fallback rather than ignored,
 /// because a shell that sets only one is ordinary on this machine.

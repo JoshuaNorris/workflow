@@ -38,6 +38,8 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             name: "workflow".into(),
             path: "C:/code/workflow".into(),
             isolated,
+            account: String::new(),
+            pinned: false,
         }),
         Entity::Worktree(Worktree {
             id: OURS,
@@ -456,6 +458,8 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 name: "workflow".into(),
                 path: "C:/code/workflow".into(),
                 isolated: false,
+                account: String::new(),
+                pinned: false,
             }),
             Entity::Session(Session {
                 id: IN_THE_PROJECT,

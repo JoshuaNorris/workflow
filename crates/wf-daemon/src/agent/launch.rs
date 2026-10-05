@@ -64,6 +64,7 @@ impl Daemon {
         prompt: String,
     ) -> io::Result<EntityId> {
         let (project, mut cwd) = self.locate(parent)?;
+        let (account_env, account_unset) = self.account_env(project);
         let mut parent = parent;
         // **Before anything is cut.** Finding out that the CLI is missing after
         // a branch and a checkout exist leaves the person to clean up after a
@@ -101,7 +102,20 @@ impl Daemon {
             // A directory a person pointed us at is never touched.
             if harness.asks_about_new_directories {
                 let backups = dir_for_backups(&self.state_dir());
-                match trust::accept(&cut.path, std::slice::from_ref(&repo), Some(&backups)) {
+                // **The config of the account this project runs as**, which is
+                // not necessarily the one this daemon was started under: a
+                // checkout trusted in the wrong account's file is a checkout
+                // the CLI still stops on.
+                let trusted = match self.account_of(project) {
+                    Some(account) if trust::allowed() => trust::accept_in(
+                        &wf_agent::accounts::config_file_of(&account),
+                        &cut.path,
+                        std::slice::from_ref(&repo),
+                        Some(&backups),
+                    ),
+                    _ => trust::accept(&cut.path, std::slice::from_ref(&repo), Some(&backups)),
+                };
+                match trusted {
                     Ok(what) => crate::log(format_args!("{}", what.said())),
                     // Not a reason to refuse a launch. The worst case is the
                     // dialog we have today, in a pane, where a person can
@@ -195,7 +209,8 @@ impl Daemon {
                 program: launch.program,
                 args: launch.args,
                 cwd: cwd.clone(),
-                env: Vec::new(),
+                env: account_env,
+                env_remove: account_unset,
             })
         });
 

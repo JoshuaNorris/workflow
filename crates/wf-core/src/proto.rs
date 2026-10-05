@@ -30,6 +30,16 @@ pub struct Project {
     /// existed reads as every project being off.
     #[serde(default)]
     pub isolated: bool,
+    /// Which Claude account this project's conversations belong to, by the id
+    /// the accounts file gives it — empty where nothing says. Worked out by the
+    /// daemon from that file, unless [`Project::pinned`].
+    #[serde(default)]
+    pub account: String,
+    /// Whether somebody chose `account` for this project, rather than the file
+    /// saying so. A choice survives the file changing; a reading of the file
+    /// follows it.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -180,6 +190,13 @@ pub enum Request {
         project: EntityId,
         on: bool,
     },
+    /// Choose a project's account, or give the choice back to the accounts
+    /// file with `None`. Nothing already running is touched: it decides what
+    /// the project lists and what the next task starts as.
+    SetAccount {
+        project: EntityId,
+        account: Option<String>,
+    },
     /// Stop the daemon and everything it holds.
     ///
     /// Sent by a client that has been rebuilt and found a daemon that has not,
@@ -236,6 +253,7 @@ impl Request {
             Request::AddProject { .. } => Keep::UntilSent("adding that project"),
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),
             Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
+            Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
             // Never sent through the link at all: the binary writes this one
             // itself, on its way out, because it has to be on the socket
             // before the process goes. One held and delivered later would stop

@@ -37,6 +37,7 @@ fn brief(cwd: &Path) -> Spawn {
         args,
         cwd: cwd.to_path_buf(),
         env: Vec::new(),
+        env_remove: Vec::new(),
     }
 }
 
@@ -60,6 +61,7 @@ fn lasting(cwd: &Path) -> Spawn {
         args,
         cwd: cwd.to_path_buf(),
         env: Vec::new(),
+        env_remove: Vec::new(),
     }
 }
 

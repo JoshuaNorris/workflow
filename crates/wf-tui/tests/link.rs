@@ -36,6 +36,8 @@ fn project() -> Entity {
         name: "workflow".into(),
         path: String::new(),
         isolated: false,
+        account: String::new(),
+        pinned: false,
     })
 }
 

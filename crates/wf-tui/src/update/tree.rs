@@ -49,6 +49,7 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::AddProject => projects::add(m),
         Action::Forget => projects::forget(m),
         Action::ToggleIsolated => agent::toggle_isolated(m),
+        Action::SetAccount => agent::set_account(m),
         Action::StopDaemon => projects::stop_daemon(m),
         Action::Select(key) => overlay::select(m, key),
     }

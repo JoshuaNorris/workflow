@@ -273,6 +273,12 @@ impl Connection {
                 });
                 true
             }
+            Request::SetAccount { project, account } => {
+                if let Err(message) = self.daemon.choose_account(project, account.as_deref()) {
+                    return self.out.send(Event::Error { message }).await.is_ok();
+                }
+                true
+            }
             Request::SetIsolated { project, on } => {
                 if !self.daemon.set_isolated(project, on) {
                     let message = "that project is no longer in the list".to_string();
