@@ -1428,17 +1428,18 @@ reads the accounts file rather than keeping a list of its own, so there is nothi
 at launch; the choice applies to the next launch. A binding that names an account the file does not
 define lists the daemon's own account (the environment), not nothing.
 
-**M3.13 — The way back to the tree is Ctrl+Space.** ✔ **DONE 2026-10-05** *(not in the original plan.)*
+**M3.13 — A second way back to the tree.** ✔ **DONE 2026-10-05** *(not in the original plan.)*
 
-`Ctrl+Space` closes everything and hands the keyboard back to the tree. It is hardwired and not
-rebindable; the footer and the help screen name it. **`Ctrl+Q` is no longer the hatch** — it goes to
-the child like any other key (Josh, same day: it shipped beside Ctrl+Space for a few minutes, and
-he asked for it gone before having tried Ctrl+Space, with the lockout risk said out loud). Every
-earlier mention of Ctrl+Q as the hatch in this document is history.
+`Ctrl+Space` now does exactly what `Ctrl+Q` does: close everything and hand the keyboard back to
+the tree. Both are hardwired and neither is rebindable; the footer and the help screen name both.
 
-**The cost, stated once.** The hatch is now a key a terminal that does not deliver NUL would leave
-no way out with, in a locked pane. Windows Terminal and conhost send it; none of the others is
-tested. The fallback is closing the window.
+**Update, an hour later: Ctrl+Space does not work on Windows, and Ctrl+Q is the hatch again.** The
+input layer on Windows (termina, in its VT mode) reads the console's key records and skips any whose
+byte is zero — and Ctrl+Space is the NUL byte, so it never reaches the app at all. Found by Josh
+trying it, after Ctrl+Q had been removed on the strength of its working; that left a build with no
+way out of a locked pane, so the removal was reverted at once. The Ctrl+Space handling stays (it is
+harmless, and would work where NUL is delivered) but it is **not** a way out on this machine. A
+replacement for Ctrl+Q has to be a key that arrives as a real sequence: an F-key is the candidate.
 
 **Why not what was asked for.** The first ask was Shift+Enter, then Esc. Shift+Enter arrives as plain
 Enter in most terminals (the app does not ask for the richer keyboard reporting) and is Claude's own

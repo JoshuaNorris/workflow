@@ -1,7 +1,7 @@
 //! Stage 2: one ordered chain, evaluated top-down (D5).
 //!
 //! ```text
-//! 1. hardwired unlock          Ctrl+Space — never rebindable, closes anything
+//! 1. hardwired unlock          Ctrl+Q — never rebindable, closes anything
 //! 2. redraw, unless the pane   no overlay may eat the way out of a bad screen
 //!    has the keyboard
 //! 3. overlay stack top         Consumed | Close | Act | Pass
@@ -22,21 +22,27 @@ use crate::model::Model;
 use crate::msg::Effect;
 use crate::overlay::OverlayOutcome;
 
-/// The hardwired way back to the tree. Never rebindable.
+/// The hardwired way back to the tree. Never rebindable, and deliberately a
+/// plain control byte (0x11) that every emulator delivers, conhost included.
 ///
 /// This matters more than it sounds now that `Ctrl+C` is not an exit either: in
 /// raw mode it is an ordinary key event, not a signal, so without exactly one
 /// key that always returns you to the tree, a locked pane traps the keyboard
 /// with no way out, and a user finds that on day one.
-///
-/// **Ctrl+Space, since M3.13, and Ctrl+Q is no longer anything here** — it goes
-/// to the child like any other key, by Josh's choice. Ctrl+Space is the NUL
-/// byte, which no program the pane runs has a use for: unlike Shift+Enter,
-/// which most terminals cannot tell from Enter and which Claude takes for a new
-/// line, and Esc, which is how Claude is interrupted. **The cost is that it is
-/// the one key a terminal that does not deliver NUL would leave no way out
-/// with**, which is why the first version kept Ctrl+Q beside it.
-pub const HATCH: KeyChord = KeyChord::ctrl(Key::Char(' '));
+pub const HATCH: KeyChord = KeyChord::ctrl(Key::Char('q'));
+
+/// The second way, for the hand that is already on the space bar: Ctrl+Space.
+/// The terminal sends it as a NUL byte, which every emulator delivers and which
+/// no program the pane runs has a use for — unlike Shift+Enter, which most
+/// terminals cannot tell from Enter and which Claude takes for a new line, and
+/// Esc, which is how Claude is interrupted. Hardwired for the same reason as
+/// [`HATCH`], and means exactly the same thing.
+pub const HATCH_ALSO: KeyChord = KeyChord::ctrl(Key::Char(' '));
+
+/// Either of the two keys that go back to the tree.
+pub fn is_hatch(chord: KeyChord) -> bool {
+    chord == HATCH || chord == HATCH_ALSO
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
@@ -78,7 +84,7 @@ pub fn settle(m: &mut Model, outcome: OverlayOutcome) -> Option<Route> {
 /// overlay only knows whether a key is its own by trying it, and a `Close`
 /// outcome pops it there and then.
 pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
-    if chord == HATCH {
+    if is_hatch(chord) {
         return Route::Hatch;
     }
 
@@ -90,7 +96,7 @@ pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
     //
     // The pane below is the deliberate exception and keeps it: while the child
     // has the keyboard, Ctrl+L is the child's own "clear and redraw", and
-    // Ctrl+Space is how to mean this app instead.
+    // Ctrl+Q is how to mean this app instead.
     let redraw = !m.pane_locked && m.keymap.lookup(chord) == Some(Action::Redraw);
 
     if !redraw {

@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::input::route::HATCH;
+use crate::input::route::{HATCH, HATCH_ALSO};
 use crate::input::Action;
 use crate::model::tree::NodeKind;
 use crate::model::Model;
@@ -109,7 +109,10 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
     }
     let (mut spans, hints) = if m.pane_locked {
         let badge = Span::styled(LOCKED_BADGE, m.theme.style(Role::Accent).reversed());
-        let hint = (HATCH.name(), LOCKED_HINT);
+        let hint = (
+            format!("{} / {}", HATCH.name(), HATCH_ALSO.name()),
+            LOCKED_HINT,
+        );
         (vec![badge, Span::raw("  ")], vec![hint])
     } else {
         let hints = hints(m);
