@@ -7,7 +7,9 @@
 //!
 //! It holds the projects it was shown last time, the directory it was started
 //! in if that is not already one of them, whatever checkouts git says are under
-//! any of them, a shell, and whatever agents are started from the app.
+//! any of them, and whatever agents are started from the app. **No shell**
+//! unless `WORKFLOW_SHELL` names one: a project lists its conversations, and a
+//! plain shell among them belongs to no account and is nobody's conversation.
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -48,11 +50,17 @@ async fn main() -> ExitCode {
     };
     hook_channel(&daemon).await;
 
-    let shell = Shell::detect();
-    if let Err(e) = daemon.start_session(project, &shell.name(), &shell.spawn(&cwd)) {
-        // Still worth serving: the client shows the project, and why the
-        // session is missing is a question for the log.
-        log(format_args!("could not start {}: {e}", shell.program));
+    // Asked for by name or not at all. It used to be opened on every start, as
+    // something for the first screen to show before agents existed; it now sat
+    // among a project's conversations as a row that was none of them. A test
+    // that needs a session to type into still gets one the same way.
+    if std::env::var("WORKFLOW_SHELL").is_ok_and(|s| !s.trim().is_empty()) {
+        let shell = Shell::detect();
+        if let Err(e) = daemon.start_session(project, &shell.name(), &shell.spawn(&cwd)) {
+            // Still worth serving: the client shows the project, and why the
+            // session is missing is a question for the log.
+            log(format_args!("could not start {}: {e}", shell.program));
+        }
     }
 
     log(format_args!(

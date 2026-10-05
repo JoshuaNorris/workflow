@@ -1465,6 +1465,14 @@ shortcut). **If it does not arrive, nothing leaves a locked pane but closing the
 the sessions the app holds; Ctrl+Q goes to the child like any other key. The old Ctrl+Space handling is
 gone as a hatch (it never arrives on Windows); a bare NUL is still read as Ctrl+Space, not as a letter.
 
+**M3.13 — No startup shell.** ✔ **DONE 2026-10-05** *(a one-line consequence of M3.11.)*
+
+The daemon opened a plain shell in the folder it was started from on every start, as something for
+the first screen to show before agents existed. Under a list of conversations it was a row that was
+none of them, and it belonged to no account. It is now opened only when `WORKFLOW_SHELL` is set,
+which is how the one daemon test that needs a session to type into still gets one. A project with
+nothing running shows an empty pane until a conversation is picked up or a task is started.
+
 ---
 
 ## Seams

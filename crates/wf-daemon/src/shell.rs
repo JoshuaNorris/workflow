@@ -2,8 +2,8 @@
 //!
 //! Chosen, not configured, exactly as the TUI's scaffold chose it at M3.3:
 //! `WORKFLOW_SHELL`, else PowerShell 7 if it is on `PATH` and Windows
-//! PowerShell if not; `$SHELL` on unix. Layer 4's harness replaces this with
-//! Claude Code.
+//! PowerShell if not; `$SHELL` on unix. Since M3.13 the daemon opens one at
+//! startup only when `WORKFLOW_SHELL` is set; the rest is for the tests.
 
 use std::path::Path;
 
