@@ -268,8 +268,22 @@ impl Daemon {
             if launched.contains(&f.id) {
                 continue;
             }
+            // **The same conversation under a second id.** Resuming a
+            // conversation with an unfinished reply makes the CLI park the work
+            // in a background job with an id of its own, and that job is
+            // registered as a process of its own — which listed, is the one
+            // conversation twice. It is the continuation of its parent, so it is
+            // not shown while the parent is (as a row of ours, or on disk).
+            if f.parked_from
+                .as_ref()
+                .is_some_and(|p| launched.contains(p) || found.iter().any(|g| &g.id == p))
+            {
+                continue;
+            }
             listed.insert(f.id.clone());
-            let state = if f.pid.is_some_and(contain::alive) {
+            // Its own process, or a background job its work was parked in.
+            let open = f.pid.into_iter().chain(f.jobs.iter().copied());
+            let state = if open.into_iter().any(contain::alive) {
                 status::ELSEWHERE
             } else {
                 status::PAST
@@ -500,6 +514,66 @@ mod tests {
         let refused = s.daemon.start_again(rows[0].id).expect_err("refused");
         assert!(refused.to_string().contains("another window"), "{refused}");
         assert_eq!(s.rows().len(), 1, "and the row is still there");
+        s.clean_up();
+    }
+
+    #[test]
+    fn a_conversation_the_cli_parked_in_a_background_job_is_one_row_not_two() {
+        let s = Setup::new("parked");
+        s.write("parent", "the original");
+        s.write("child", "the original");
+        std::fs::create_dir_all(s.config.join("sessions")).unwrap();
+        let me = std::process::id();
+        std::fs::write(
+            s.config.join("sessions").join("1.json"),
+            format!(r#"{{"pid":{me},"sessionId":"parent","parkedJobId":"job1"}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            s.config.join("sessions").join("2.json"),
+            format!(r#"{{"pid":{me},"sessionId":"child","jobId":"job1","kind":"bg"}}"#),
+        )
+        .unwrap();
+        s.daemon.scan_conversations();
+
+        let rows = s.rows();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].status, status::ELSEWHERE);
+        // And scanning again does not bring the job back as a row of its own.
+        s.daemon.scan_conversations();
+        assert_eq!(s.rows().len(), 1);
+        s.clean_up();
+    }
+
+    #[test]
+    fn a_job_that_outlives_its_parent_still_makes_the_parent_open_elsewhere() {
+        let s = Setup::new("orphan");
+        s.write("parent", "the original");
+        s.write("child", "the original");
+        std::fs::create_dir_all(s.config.join("sessions")).unwrap();
+        // The parent's own process has gone; the job it parked is this one.
+        std::fs::write(
+            s.config.join("sessions").join("1.json"),
+            r#"{"pid":4000000000,"sessionId":"parent","parkedJobId":"job1"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            s.config.join("sessions").join("2.json"),
+            format!(
+                r#"{{"pid":{},"sessionId":"child","jobId":"job1","kind":"bg"}}"#,
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        s.daemon.scan_conversations();
+
+        let rows = s.rows();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            rows[0].status,
+            status::ELSEWHERE,
+            "picking the parent up now would be a second copy of live work"
+        );
         s.clean_up();
     }
 

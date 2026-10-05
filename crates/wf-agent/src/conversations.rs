@@ -42,6 +42,15 @@ pub struct Found {
     /// that process is still there is for the caller to ask; this layer holds
     /// no handle to a process and the registry keeps stale entries.
     pub pid: Option<u32>,
+    /// The conversation this one was parked from, when the registry says the
+    /// CLI moved another conversation's work into a background job and this is
+    /// that job. It is the same conversation continuing under a new id — resuming
+    /// forks one — so it is not a second thing to list.
+    pub parked_from: Option<String>,
+    /// The pids of background jobs the CLI parked this conversation's work in.
+    /// A conversation with one running is open somewhere even when its own
+    /// process is the one that has gone.
+    pub jobs: Vec<u32>,
 }
 
 /// What was worked out about each transcript, and what it was worked out from,
@@ -91,7 +100,13 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
     let Some(dir) = transcripts_dir(config, folder) else {
         return Vec::new();
     };
-    let running = running(config);
+    let registry = registry(config);
+    // The conversation each background job was parked from, by the job's id.
+    let parents: HashMap<&str, &Entry> = registry
+        .iter()
+        .filter_map(|e| Some((e.parked_job.as_deref()?, e)))
+        .collect();
+    let parent_of = |e: &Entry| e.job.as_deref().and_then(|j| parents.get(j).copied());
     let mut found = Vec::new();
     let mut still_there = Vec::new();
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -121,8 +136,15 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
             .insert(path.clone(), (modified, len, title.clone()));
         still_there.push(path);
         let Some(title) = title else { continue };
+        let own = registry.iter().find(|e| e.id == id);
         found.push(Found {
-            pid: running.get(&id).copied(),
+            pid: own.map(|e| e.pid),
+            parked_from: own.and_then(parent_of).map(|p| p.id.clone()),
+            jobs: registry
+                .iter()
+                .filter(|e| parent_of(e).is_some_and(|p| p.id == id))
+                .map(|e| e.pid)
+                .collect(),
             id,
             title,
             updated: modified
@@ -156,9 +178,19 @@ fn transcripts_dir(config: &Path, folder: &str) -> Option<PathBuf> {
         .map(|e| e.path())
 }
 
-/// Conversation id → the pid the CLI's registry says has it open.
-fn running(config: &Path) -> HashMap<String, u32> {
-    let mut by_id = HashMap::new();
+/// One line of the CLI's registry of live processes.
+struct Entry {
+    id: String,
+    pid: u32,
+    /// Set on a background job: its id.
+    job: Option<String>,
+    /// Set on a process that parked its work in a background job: that job's id.
+    parked_job: Option<String>,
+}
+
+/// Every process the CLI's registry says is open, and what it says about each.
+fn registry(config: &Path) -> Vec<Entry> {
+    let mut all = Vec::new();
     for entry in std::fs::read_dir(config.join("sessions"))
         .into_iter()
         .flatten()
@@ -183,9 +215,15 @@ fn running(config: &Path) -> HashMap<String, u32> {
         ) else {
             continue;
         };
-        by_id.insert(id.to_string(), pid);
+        let text_of = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+        all.push(Entry {
+            id: id.to_string(),
+            pid,
+            job: text_of("jobId"),
+            parked_job: text_of("parkedJobId"),
+        });
     }
-    by_id
+    all
 }
 
 /// What to call a conversation, from its transcript: a name the person gave it,
@@ -364,6 +402,39 @@ mod tests {
         let after = list_in(&config, folder, &mut cache);
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, "bbb");
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn a_job_parked_from_a_conversation_says_so_and_the_parent_says_it_has_one() {
+        let config = scratch("parked");
+        let folder = r"C:\work\app";
+        let kept = config.join("projects").join(slug(folder));
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("parent.jsonl"), user("the original")).unwrap();
+        std::fs::write(kept.join("child.jsonl"), user("the original")).unwrap();
+        std::fs::write(kept.join("other.jsonl"), user("unrelated")).unwrap();
+        std::fs::create_dir_all(config.join("sessions")).unwrap();
+        // What the CLI wrote: the process that parked its work, and the
+        // background job it parked it in.
+        std::fs::write(
+            config.join("sessions").join("10.json"),
+            r#"{"pid":10,"sessionId":"parent","parkedJobId":"job1"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            config.join("sessions").join("20.json"),
+            r#"{"pid":20,"sessionId":"child","jobId":"job1","kind":"bg"}"#,
+        )
+        .unwrap();
+
+        let all = list_in(&config, folder, &mut Cache::default());
+        let get = |id: &str| all.iter().find(|f| f.id == id).expect("listed").clone();
+        assert_eq!(get("child").parked_from.as_deref(), Some("parent"));
+        assert_eq!(get("parent").parked_from, None);
+        assert_eq!(get("parent").jobs, [20]);
+        assert_eq!(get("other").parked_from, None);
+        assert!(get("other").jobs.is_empty());
         let _ = std::fs::remove_dir_all(&config);
     }
 

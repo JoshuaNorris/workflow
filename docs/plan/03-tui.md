@@ -1390,6 +1390,13 @@ always cuts a worktree per task. Neither survived contact: the conversations tha
 are the ones already running in terminals, and a checkout layer nobody picks between is a layer to
 click through.
 
+**Found by using it (2026-10-05): resuming forks.** In this CLI build a resume with an unfinished reply
+parks the work in a background job with an id of its own (`jobId`, and `parkedJobId` on the process
+that parked it), and the job is registered as a process of its own. Listed naively that is one
+conversation twice. A job parked from a conversation that is listed, or that this daemon launched, is
+now hidden; the parent shows `elsewhere` while the job is alive even if its own process has gone, so
+it cannot be picked up into a second copy of live work.
+
 **Known limits, none verified against a second CLI build.** The directory name, the `ai-title` /
 `custom-title` lines and the pid registry are read off the CLI without a documented contract and
 fail towards fewer or plainer rows, never a wrong one (the module says so). A *renamed* conversation
