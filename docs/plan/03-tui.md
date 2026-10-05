@@ -1428,10 +1428,17 @@ reads the accounts file rather than keeping a list of its own, so there is nothi
 at launch; the choice applies to the next launch. A binding that names an account the file does not
 define lists the daemon's own account (the environment), not nothing.
 
-**M3.13 — A second way back to the tree.** ✔ **DONE 2026-10-05** *(not in the original plan.)*
+**M3.13 — The way back to the tree is Ctrl+Space.** ✔ **DONE 2026-10-05** *(not in the original plan.)*
 
-`Ctrl+Space` now does exactly what `Ctrl+Q` does: close everything and hand the keyboard back to
-the tree. Both are hardwired and neither is rebindable; the footer and the help screen name both.
+`Ctrl+Space` closes everything and hands the keyboard back to the tree. It is hardwired and not
+rebindable; the footer and the help screen name it. **`Ctrl+Q` is no longer the hatch** — it goes to
+the child like any other key (Josh, same day: it shipped beside Ctrl+Space for a few minutes, and
+he asked for it gone before having tried Ctrl+Space, with the lockout risk said out loud). Every
+earlier mention of Ctrl+Q as the hatch in this document is history.
+
+**The cost, stated once.** The hatch is now a key a terminal that does not deliver NUL would leave
+no way out with, in a locked pane. Windows Terminal and conhost send it; none of the others is
+tested. The fallback is closing the window.
 
 **Why not what was asked for.** The first ask was Shift+Enter, then Esc. Shift+Enter arrives as plain
 Enter in most terminals (the app does not ask for the richer keyboard reporting) and is Claude's own

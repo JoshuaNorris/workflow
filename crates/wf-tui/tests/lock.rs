@@ -1,5 +1,5 @@
 //! The pane lock: Enter on a session gives the shell the keyboard, every key
-//! then goes to it spelled the way it asked, and Ctrl+Q always gets you back.
+//! then goes to it spelled the way it asked, and Ctrl+Space always gets you back.
 //!
 //! Plus the paste that goes with it (X4): one message in, one write out, marked
 //! as a paste only for a child that asked.
@@ -9,7 +9,7 @@ mod harness;
 use harness::{pane, App, SESSION};
 
 use wf_core::proto::Event;
-use wf_tui::input::route::{HATCH, HATCH_ALSO};
+use wf_tui::input::route::HATCH;
 use wf_tui::model::Link;
 use wf_tui::theme::{Caps, Theme};
 use wf_tui::{sample, Effect, Key, KeyChord, Model, Msg};
@@ -144,17 +144,14 @@ fn ctrl_c_is_a_key_for_the_shell_not_an_exit() {
 // -- getting out -----------------------------------------------------------
 
 #[test]
-fn ctrl_space_unlocks_too_and_is_never_sent_to_the_shell() {
+fn ctrl_q_is_the_childs_now_and_does_not_unlock() {
     let mut app = with_pane();
     on_a_session(&mut app);
     app.feed(&[Key::Enter]);
     assert!(app.model.pane_locked);
-    app.feed(&[HATCH_ALSO]);
-    assert!(!app.model.pane_locked);
-    assert!(
-        writes(&app).is_empty(),
-        "Ctrl+Space is ours, never the child's"
-    );
+    app.feed(&[wf_tui::input::KeyChord::ctrl(Key::Char('q'))]);
+    assert!(app.model.pane_locked, "Ctrl+Q no longer leaves the pane");
+    assert_eq!(writes(&app), vec![vec![0x11]], "it went to the child");
 }
 
 #[test]
@@ -164,7 +161,10 @@ fn the_hatch_unlocks_and_is_never_sent_to_the_shell() {
     app.feed(&[Key::Enter]);
     app.feed(&[HATCH]);
     assert!(!app.model.pane_locked);
-    assert!(writes(&app).is_empty(), "Ctrl+Q is ours, never the child's");
+    assert!(
+        writes(&app).is_empty(),
+        "Ctrl+Space is ours, never the child's"
+    );
 
     app.feed(&[Key::Down]);
     assert_eq!(
@@ -188,10 +188,7 @@ fn the_footer_says_who_has_the_keyboard() {
     app.feed(&[Key::Enter]);
     let footer = app.screen().last().unwrap().clone();
     assert!(footer.contains("INPUT"), "{footer}");
-    assert!(
-        footer.contains("ctrl+q / ctrl+space back to tree"),
-        "{footer}"
-    );
+    assert!(footer.contains("ctrl+space back to tree"), "{footer}");
     assert!(
         !footer.contains("quit"),
         "no hint for a key the pane owns:\n{footer}"

@@ -13,7 +13,7 @@ use ratatui::termina::event::{
 };
 
 use wf_tui::input::chord::{from_event, from_mouse};
-use wf_tui::input::route::{HATCH, HATCH_ALSO};
+use wf_tui::input::route::HATCH;
 use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Mods, Mouse, MouseKind, Repaint};
 
 fn press(code: KeyCode, mods: Modifiers) -> Option<KeyChord> {
@@ -64,27 +64,24 @@ fn raw_mode_spellings_become_the_key_they_mean() {
         Some(KeyChord::plain(Key::Enter))
     );
     // A bare control byte is a Ctrl chord that lost its flag on the way in.
-    assert_eq!(press(KeyCode::Char('\u{11}'), Modifiers::NONE), Some(HATCH));
+    assert_eq!(
+        press(KeyCode::Char('\u{11}'), Modifiers::NONE),
+        Some(KeyChord::ctrl(Key::Char('q')))
+    );
 }
 
 #[test]
 fn the_hatch_arrives_whichever_way_the_terminal_spells_it() {
-    // termina decodes 0x11 as `q` with Ctrl held; a terminal may also hand
-    // over the bare byte. Either way it has to be the hatch, or a locked pane
-    // traps the keyboard.
-    assert_eq!(press(KeyCode::Char('q'), Modifiers::CONTROL), Some(HATCH));
-    assert_eq!(press(KeyCode::Char('\u{11}'), Modifiers::NONE), Some(HATCH));
+    // termina decodes the NUL byte as a space with Ctrl held; a terminal may
+    // also hand over the bare byte. Either way it has to be the hatch, or a
+    // locked pane traps the keyboard — and neither may be a panic or a letter.
+    assert_eq!(press(KeyCode::Char(' '), Modifiers::CONTROL), Some(HATCH));
+    assert_eq!(press(KeyCode::Char('\0'), Modifiers::NONE), Some(HATCH));
 }
 
 #[test]
-fn ctrl_space_is_the_second_hatch_whichever_way_it_arrives() {
-    // termina decodes the NUL byte as a space with Ctrl held; a terminal may
-    // also hand over the bare byte. Neither may be a panic or a letter.
-    let want = Some(HATCH_ALSO);
-    assert_eq!(press(KeyCode::Char(' '), Modifiers::CONTROL), want);
-    assert_eq!(press(KeyCode::Char('\0'), Modifiers::NONE), want);
-    assert!(wf_tui::input::route::is_hatch(HATCH_ALSO));
-    assert_ne!(HATCH, HATCH_ALSO);
+fn ctrl_q_is_an_ordinary_key_now() {
+    assert_ne!(HATCH, KeyChord::ctrl(Key::Char('q')));
 }
 
 #[test]
@@ -275,7 +272,7 @@ fn no_overlay_eats_the_redraw_key() {
 #[test]
 fn a_locked_pane_keeps_ctrl_l_for_the_child() {
     // In a shell, Ctrl+L means "clear and redraw" to the shell. While the pane
-    // has the keyboard that is whose key it is; Ctrl+Q first is how to mean
+    // has the keyboard that is whose key it is; Ctrl+Space first is how to mean
     // this app instead.
     let mut app = App::new(90, 24);
     app.model.pane = Some(harness::pane("sh"));

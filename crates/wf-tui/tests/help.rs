@@ -116,7 +116,7 @@ fn the_hatch_is_listed_although_no_map_holds_it() {
     let mut app = App::new(90, 30);
     open(&mut app);
     assert!(
-        app.shows("ctrl+q"),
+        app.shows("ctrl+space"),
         "the one key that can never be rebound is the one most worth knowing:\n{}",
         app.dump()
     );
