@@ -52,6 +52,11 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::ToggleIsolated => agent::toggle_isolated(m),
         Action::SetAccount => agent::set_account(m),
         Action::StopDaemon => projects::stop_daemon(m),
+        Action::Reorder => projects::pick_up(m),
+        Action::ReorderUp => projects::shift(m, false),
+        Action::ReorderDown => projects::shift(m, true),
+        Action::ReorderPlace => projects::place(m, fx),
+        Action::ReorderCancel => projects::put_back(m),
         Action::Select(key) => overlay::select(m, key),
     }
     // Selection moves are what push the viewport around, so follow it here as

@@ -1489,6 +1489,21 @@ after that. Saved rows already went within a scan of the file moving.
 CLI could still ask something once per account that nothing in the app can answer — the T3 shape — and if a
 launch ever stops dead on a modal, that is the first place to look.
 
+**M3.16 — Put the projects in the order you want them.** ✔ **DONE 2026-10-05** *(not in the original
+plan; Josh asked for it.)*
+
+| Entry | What was built |
+|---|---|
+| `m` | Picks the project under the cursor up (a conversation under it counts: the cursor jumps to its project). While it is held the arrows move the **project** one place — its conversations go with it — Enter or `m` puts it down, Esc puts the list back as it was. Every other key does nothing until one of those, bar the redraw key; a click does nothing either. The footer reads `MOVING` and the list's title says so. |
+| Where the order lives | In the daemon, and in the saved file: the projects were already written in list order and are read back in it, so nothing new is stored. The client used to show projects in id order; it now shows the daemon's. A project added later starts at the bottom. |
+| On the wire | `OrderProjects` (the whole order, one request, sent on Enter and only if it changed) and `Ordered` (sent to everyone). The move itself is previewed locally, so a held key repeats without waiting on the daemon. A snapshot ends the mode: it is the daemon's whole word on the order. |
+
+**Diverged from the ask.** "A button" became a letter: the list is text and has no buttons, and a bare letter
+is how every other verb here is reached. `m` is not in the footer's short list — `?` has it.
+
+**Not built.** Dragging with the mouse, and moving a conversation between projects. Two windows both holding a
+project at once is last-Enter-wins; neither is told.
+
 ---
 
 ## Seams

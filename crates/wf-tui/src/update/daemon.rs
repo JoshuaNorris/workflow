@@ -45,6 +45,9 @@ pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
 pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
     match event {
         Event::Snapshot { entities } => {
+            // A fresh subscription is the daemon's whole word on the order, and
+            // a held project is a preview of one it has not been told about.
+            m.reordering = None;
             m.world.replace(entities);
             m.rebuild_tree();
             // Every snapshot starts a fresh subscription — a new connection,
@@ -61,6 +64,16 @@ pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
             m.world.upsert(entity);
             m.rebuild_tree();
             pane::follow(m, fx);
+        }
+        Event::Ordered { projects } => {
+            // Somebody moved a project — possibly this client, and then it
+            // is already in this order. Not while this client is holding one
+            // itself: what it is showing is a move not yet placed, and it
+            // sends the whole order when it is.
+            if m.reordering.is_none() {
+                m.world.set_project_order(&projects);
+                m.rebuild_tree();
+            }
         }
         Event::Removed(id) => {
             m.world.remove(id);

@@ -32,6 +32,12 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Rect {
             format!(" sessions {dot} offline "),
             m.theme.style(Role::Warn),
         )
+    } else if m.reordering.is_some() {
+        let dot = m.caps.pick('·', '-');
+        Span::styled(
+            format!(" sessions {dot} moving a project "),
+            m.theme.style(Role::Accent),
+        )
     } else {
         Span::styled(" sessions ", m.theme.style(Role::Accent))
     };

@@ -132,6 +132,61 @@ fn spend_the_claim(project: EntityId, name: &str, ours: usize) -> Confirm {
     )
 }
 
+/// `m`: pick the project the cursor is in up, to move it among the others.
+///
+/// The cursor goes to the project itself, so the row being carried is the one
+/// that is highlighted whichever of its conversations was under it.
+pub fn pick_up(m: &mut Model) {
+    let Some(project) = project_of(m) else {
+        return say(m, "move", "There is no project to move yet.");
+    };
+    let order = m.world.project_order();
+    if order.len() < 2 {
+        return say(
+            m,
+            "move",
+            "There is only one project, so there is no other order to put it in.",
+        );
+    }
+    if let Some(node) = m.tree.find(project.0) {
+        m.tree.reveal(node);
+    }
+    m.reordering = Some(order);
+}
+
+/// An arrow while a project is held: one place up or down the list. At either
+/// end it does nothing and says nothing; the project is already as far as it
+/// goes.
+pub fn shift(m: &mut Model, down: bool) {
+    let Some(project) = project_of(m) else {
+        return;
+    };
+    if m.world.shift_project(project, down) {
+        m.rebuild_tree();
+    }
+}
+
+/// Enter: put it down here. The whole order goes to the daemon in one request,
+/// and only if it is not the one the list started in.
+pub fn place(m: &mut Model, fx: &mut Vec<Effect>) {
+    let Some(before) = m.reordering.take() else {
+        return;
+    };
+    let order = m.world.project_order();
+    if order != before {
+        fx.push(Effect::Send(Request::OrderProjects { order }));
+    }
+}
+
+/// Esc: the list goes back to how it was when the project was picked up.
+pub fn put_back(m: &mut Model) {
+    let Some(before) = m.reordering.take() else {
+        return;
+    };
+    m.world.set_project_order(&before);
+    m.rebuild_tree();
+}
+
 /// Stop the background process, and go with it.
 ///
 /// Leaving as well is not politeness: the app starts a daemon whenever nothing

@@ -65,6 +65,11 @@ const DEFAULT: &[Binding] = &[
     // instead: both end whatever is running, and neither is undone by doing it
     // again, so they are worth having to read before choosing.
     bind(KeyChord::char('a'), Action::AddProject),
+    // Putting the projects in the order you want them. A letter, by the rule
+    // above: no arrow picks a project up. What happens next (arrows, Enter,
+    // Esc) is a mode, handled in `route.rs` rather than bound here, because
+    // those keys already mean something else.
+    bind(KeyChord::char('m'), Action::Reorder),
     // The way out of a host terminal somebody else has confused. `Ctrl+L` is
     // what every shell, pager and editor has meant by "draw that again" for
     // forty years, it is one hand and two fingers, and it is bound to nothing

@@ -14,21 +14,77 @@ use crate::model::tree::{NodeKind, Tree, TreeBuilder};
 
 #[derive(Default)]
 pub struct World {
-    /// By id, which is creation order — the order the tree shows them in.
+    /// By id, for looking one up.
     entities: BTreeMap<EntityId, Entity>,
+    /// The projects, in the order the tree shows them: the daemon's, which is
+    /// the one somebody chose — not creation order, which is only where a new
+    /// one starts.
+    order: Vec<EntityId>,
 }
 
 impl World {
     pub fn replace(&mut self, entities: Vec<Entity>) {
+        self.order = entities
+            .iter()
+            .filter(|e| matches!(e, Entity::Project(_)))
+            .map(Entity::id)
+            .collect();
         self.entities = entities.into_iter().map(|e| (e.id(), e)).collect();
     }
 
     pub fn upsert(&mut self, entity: Entity) {
+        if matches!(entity, Entity::Project(_)) && !self.order.contains(&entity.id()) {
+            self.order.push(entity.id());
+        }
         self.entities.insert(entity.id(), entity);
     }
 
     pub fn remove(&mut self, id: EntityId) {
+        self.order.retain(|p| *p != id);
         self.entities.remove(&id);
+    }
+
+    /// The projects, first to last.
+    pub fn project_order(&self) -> Vec<EntityId> {
+        self.order.clone()
+    }
+
+    /// Show the projects in this order. One not named keeps its place after
+    /// the ones that are, and a name that is not a project here is ignored.
+    pub fn set_project_order(&mut self, order: &[EntityId]) {
+        let mut next: Vec<EntityId> = Vec::with_capacity(self.order.len());
+        for id in order {
+            if self.order.contains(id) && !next.contains(id) {
+                next.push(*id);
+            }
+        }
+        for id in &self.order {
+            if !next.contains(id) {
+                next.push(*id);
+            }
+        }
+        self.order = next;
+    }
+
+    /// Move a project one place up or down the list. False at either end, or
+    /// for something that is not a project.
+    pub fn shift_project(&mut self, id: EntityId, down: bool) -> bool {
+        let Some(at) = self.order.iter().position(|p| *p == id) else {
+            return false;
+        };
+        let to = if down {
+            at + 1
+        } else {
+            match at.checked_sub(1) {
+                Some(to) => to,
+                None => return false,
+            }
+        };
+        if to >= self.order.len() {
+            return false;
+        }
+        self.order.swap(at, to);
+        true
     }
 
     pub fn contains(&self, id: EntityId) -> bool {
@@ -89,10 +145,7 @@ impl World {
     /// checkout and [`World::checkout_of`] still finds it.
     pub fn tree(&self, harness: &'static dyn Harness, offline: bool) -> Tree {
         let mut b = TreeBuilder::new().harness(harness);
-        for project in self.entities.values() {
-            let Entity::Project(p) = project else {
-                continue;
-            };
+        for p in self.order.iter().filter_map(|id| self.project(*id)) {
             // Which account it runs as, beside its name: the same folder name
             // under two accounts is two different lists.
             let label = if p.account.is_empty() {
@@ -248,6 +301,31 @@ mod tests {
             .map(|(_, l)| l)
             .collect();
         assert_eq!(names, ["newest", "middle", "old"]);
+    }
+
+    #[test]
+    fn projects_are_listed_in_the_order_they_were_put_in() {
+        let mut world = World::default();
+        world.replace(vec![project(1, "a"), project(2, "b"), project(3, "c")]);
+        assert!(world.shift_project(EntityId(3), false));
+        assert!(world.shift_project(EntityId(3), false));
+        let names: Vec<_> = labels(&world.tree(harness::BUILTIN, false))
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(names, ["c", "a", "b"]);
+        // The ends are the ends.
+        assert!(!world.shift_project(EntityId(3), false));
+        assert!(!world.shift_project(EntityId(2), true));
+        // A project added later starts at the bottom, wherever the rest are.
+        world.upsert(project(4, "d"));
+        assert_eq!(world.project_order().last(), Some(&EntityId(4)));
+        // And an order that leaves one out does not lose it.
+        world.set_project_order(&[EntityId(2), EntityId(9)]);
+        assert_eq!(
+            world.project_order(),
+            [EntityId(2), EntityId(3), EntityId(1), EntityId(4)]
+        );
     }
 
     #[test]

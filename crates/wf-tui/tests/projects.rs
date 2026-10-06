@@ -497,3 +497,100 @@ fn the_tail_of_a_long_confirmation_is_on_the_screen() {
         "{said}"
     );
 }
+
+/// Two projects, so there is an order to change: `workflow` (id 1) and
+/// `other` (id 4), with the first one's conversation under it.
+fn two_projects() -> App {
+    let mut entities = world();
+    entities.push(Entity::Project(Project {
+        id: EntityId(4),
+        name: "other".into(),
+        path: "C:/code/other".into(),
+        isolated: false,
+        account: String::new(),
+        pinned: false,
+    }));
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 90, 24);
+    app.send(Msg::Daemon(Event::Snapshot { entities }));
+    app.draw();
+    app
+}
+
+fn labels(app: &App) -> Vec<String> {
+    app.model
+        .tree
+        .rows()
+        .iter()
+        .map(|r| r.label.clone())
+        .collect()
+}
+
+#[test]
+fn m_picks_a_project_up_and_the_arrows_move_it_down_the_list() {
+    let mut app = two_projects();
+    assert_eq!(labels(&app), ["workflow", "fix the tree", "other"]);
+
+    app.feed(&[Key::Char('m')]);
+    assert!(app.shows("moving a project"), "{}", app.dump());
+    app.feed(&[Key::Down]);
+    // The project carries its conversations with it, and the cursor stays on it.
+    assert_eq!(labels(&app), ["other", "workflow", "fix the tree"]);
+    assert_eq!(app.selected_label(), "workflow");
+
+    // Past the end it simply stays.
+    app.feed(&[Key::Down]);
+    assert_eq!(labels(&app), ["other", "workflow", "fix the tree"]);
+
+    // Nothing is sent until it is put down.
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+    app.feed(&[Key::Enter]);
+    assert_eq!(
+        requests(&app),
+        [Request::OrderProjects {
+            order: vec![EntityId(4), PROJECT]
+        }]
+    );
+    assert!(!app.shows("moving a project"), "{}", app.dump());
+}
+
+#[test]
+fn escape_puts_the_list_back_the_way_it_was() {
+    let mut app = two_projects();
+    app.feed(&[Key::Char('m'), Key::Down, Key::Esc]);
+    assert_eq!(labels(&app), ["workflow", "fix the tree", "other"]);
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+    // And Esc was only the end of the move, not a quit.
+    assert!(!app.quit_requested());
+}
+
+#[test]
+fn while_a_project_is_held_other_keys_do_nothing() {
+    let mut app = two_projects();
+    app.feed(&[Key::Char('m'), Key::Char('a'), Key::Char('v'), Key::Left]);
+    assert!(app.model.overlays.is_empty(), "{}", app.dump());
+    assert_eq!(labels(&app), ["workflow", "fix the tree", "other"]);
+}
+
+#[test]
+fn a_move_that_changed_nothing_sends_nothing() {
+    let mut app = two_projects();
+    app.feed(&[Key::Char('m'), Key::Down, Key::Up, Key::Enter]);
+    assert!(requests(&app).is_empty(), "{:?}", requests(&app));
+}
+
+#[test]
+fn the_order_the_daemon_announces_is_the_order_shown() {
+    let mut app = two_projects();
+    app.send(Msg::Daemon(Event::Ordered {
+        projects: vec![EntityId(4), PROJECT],
+    }));
+    assert_eq!(labels(&app), ["other", "workflow", "fix the tree"]);
+}
+
+#[test]
+fn with_one_project_there_is_nothing_to_move() {
+    let mut app = app();
+    app.feed(&[Key::Char('m')]);
+    assert!(app.overlay_shows("only one project"), "{}", app.dump());
+}

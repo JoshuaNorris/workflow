@@ -112,6 +112,22 @@ pub fn route(m: &mut Model, chord: KeyChord, fx: &mut Vec<Effect>) -> Route {
         return Route::Pane(chord);
     }
 
+    // A project is held: the arrows, Enter and Esc are about it, and nothing
+    // else gets through. A fold or a quit fired while carrying something is
+    // the surprise a mode is there to prevent. Redraw is the one exception,
+    // for the same reason it is an exception above.
+    if m.reordering.is_some() {
+        let plain = chord.mods.is_none();
+        return match chord.key {
+            Key::Up if plain => Route::Action(Action::ReorderUp),
+            Key::Down if plain => Route::Action(Action::ReorderDown),
+            Key::Enter | Key::Char('m') if plain => Route::Action(Action::ReorderPlace),
+            Key::Esc if plain => Route::Action(Action::ReorderCancel),
+            _ if m.keymap.lookup(chord) == Some(Action::Redraw) => Route::Action(Action::Redraw),
+            _ => Route::Unhandled(chord),
+        };
+    }
+
     match m.keymap.lookup(chord) {
         Some(action) => Route::Action(action),
         None => Route::Unhandled(chord),

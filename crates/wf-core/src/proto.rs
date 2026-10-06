@@ -209,6 +209,13 @@ pub enum Request {
         project: EntityId,
         account: Option<String>,
     },
+    /// Put the projects in this order. Ids it does not know are ignored, and a
+    /// project it does not list keeps its place after the ones it does, so a
+    /// client that has not yet heard of a project somebody else just added
+    /// cannot lose it. Answered, to everyone, with `Ordered`.
+    OrderProjects {
+        order: Vec<EntityId>,
+    },
     /// Stop the daemon and everything it holds.
     ///
     /// Sent by a client that has been rebuilt and found a daemon that has not,
@@ -269,6 +276,7 @@ impl Request {
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),
             Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
+            Request::OrderProjects { .. } => Keep::UntilSent("putting the projects in that order"),
             // Never sent through the link at all: the binary writes this one
             // itself, on its way out, because it has to be on the socket
             // before the process goes. One held and delivered later would stop
@@ -314,6 +322,12 @@ pub enum Event {
     /// put on it, and nobody else's cursor moves.
     Added {
         project: EntityId,
+    },
+    /// The projects are in a new order: every one there is, first to last. Sent
+    /// to everyone when somebody moves one, and the only thing that says so;
+    /// an `Upserted` project keeps the place it already had.
+    Ordered {
+        projects: Vec<EntityId>,
     },
     /// A session's child has gone. Its last screen stays.
     Exited {

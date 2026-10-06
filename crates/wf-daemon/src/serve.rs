@@ -279,6 +279,10 @@ impl Connection {
                 }
                 true
             }
+            Request::OrderProjects { order } => {
+                self.daemon.order_projects(&order);
+                true
+            }
             Request::SetIsolated { project, on } => {
                 if !self.daemon.set_isolated(project, on) {
                     let message = "that project is no longer in the list".to_string();

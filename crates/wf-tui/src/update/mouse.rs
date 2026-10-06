@@ -73,6 +73,11 @@ pub fn mouse(m: &mut Model, event: Mouse, fx: &mut Vec<Effect>) {
     if !m.overlays.is_empty() {
         return;
     }
+    // A project is held, and a click would move the cursor off it: Enter and
+    // Esc are the two ways to be done, and the mouse is neither.
+    if m.reordering.is_some() {
+        return;
+    }
     if let Some(area) = m.layout.pane_viewport.filter(|r| r.contains(at)) {
         on_pane(m, event, at, area, fx);
     } else if let Some(area) = m.layout.tree_viewport.filter(|r| r.contains(at)) {

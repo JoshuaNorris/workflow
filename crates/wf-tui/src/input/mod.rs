@@ -236,6 +236,18 @@ pub enum Action {
     /// Choose which Claude account this project runs as, or give the choice
     /// back to the accounts file.
     SetAccount,
+    /// Pick the selected project up to put it somewhere else in the list. Not
+    /// a thing to do by accident, so it is a mode: while it lasts the arrows
+    /// move the project instead of the cursor, Enter puts it down and Esc puts
+    /// the list back as it was.
+    Reorder,
+    /// What the arrows, Enter and Esc mean while a project is held. Not
+    /// bindable: `route` hands them out itself for as long as the mode lasts,
+    /// and nothing else produces them.
+    ReorderUp,
+    ReorderDown,
+    ReorderPlace,
+    ReorderCancel,
     /// Stop the background process and leave. The one way to end every session
     /// deliberately rather than by closing what they are running in.
     StopDaemon,
@@ -276,6 +288,10 @@ impl Action {
             Action::SetAccount => "choose this project's account",
             Action::ToggleIsolated => "checkouts per task, on or off",
             Action::StopDaemon => "stop everything and quit",
+            Action::Reorder => "reorder projects",
+            Action::ReorderUp | Action::ReorderDown => "move",
+            Action::ReorderPlace => "place",
+            Action::ReorderCancel => "cancel",
             Action::Select(_) => "jump to",
         }
     }

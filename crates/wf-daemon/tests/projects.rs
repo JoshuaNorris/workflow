@@ -716,3 +716,24 @@ fn a_project_on_a_linked_worktree_still_notices_a_rename() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].name, "feat/y", "{found:?}");
 }
+
+#[test]
+fn the_order_projects_were_put_in_survives_the_daemon_restarting() {
+    let at = scratch("order");
+    let first_repo = repo(&at);
+    let second_repo = repo(&at.join("other"));
+    let state = at.join("state.json");
+
+    let first = Daemon::with_store(Arc::new(Json::at(&state)));
+    let a = first.add_project(&first_repo).expect("a project");
+    let b = first.add_project(&second_repo).expect("another");
+    // A project left out of the order keeps its place after the ones named, and
+    // an id nobody has heard of is ignored rather than refused.
+    first.order_projects(&[b, EntityId(999)]);
+    let ids = |d: &Arc<Daemon>| d.projects().into_iter().map(|p| p.id).collect::<Vec<_>>();
+    assert_eq!(ids(&first), [b, a]);
+    drop(first);
+
+    let second = Daemon::with_store(Arc::new(Json::at(&state)));
+    assert_eq!(ids(&second), [b, a], "and it is the order after a restart");
+}

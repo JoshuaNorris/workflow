@@ -24,6 +24,10 @@ use crate::theme::Role;
 const LOCKED_BADGE: &str = " INPUT ";
 const LOCKED_HINT: &str = "back to tree";
 
+/// While a project is held, the same: the arrows and Enter have changed what
+/// they mean, and the footer says so and says nothing else.
+const MOVING_BADGE: &str = " MOVING ";
+
 /// Which actions are worth a hint, in the order they earn one.
 ///
 /// Curated, and deliberately shorter than the keymap. One line cannot hold
@@ -111,6 +115,14 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) {
         let badge = Span::styled(LOCKED_BADGE, m.theme.style(Role::Accent).reversed());
         let hint = (HATCH.name(), LOCKED_HINT);
         (vec![badge, Span::raw("  ")], vec![hint])
+    } else if m.reordering.is_some() {
+        let badge = Span::styled(MOVING_BADGE, m.theme.style(Role::Accent).reversed());
+        let hints = vec![
+            (compact(&["up".to_string(), "down".to_string()], m), "move"),
+            ("enter".to_string(), "place"),
+            ("esc".to_string(), "cancel"),
+        ];
+        (vec![badge, Span::raw("  ")], hints)
     } else {
         let hints = hints(m);
         // Leave the first hint its room before the selection takes any.

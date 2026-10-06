@@ -70,6 +70,10 @@ pub struct Model {
     /// Everything the last frame measured. Where a click or the wheel landed
     /// is decided against this — the frame the user was looking at.
     pub layout: LayoutReport,
+    /// While a project is picked up to be moved: the order the projects were
+    /// in when it was, which is where Esc puts them back. The order being
+    /// shown is the world's own; this is only the way back.
+    pub reordering: Option<Vec<wf_core::proto::EntityId>>,
 }
 
 impl Model {
@@ -94,6 +98,7 @@ impl Model {
             tree_height: 0,
             pane_area: None,
             layout: LayoutReport::default(),
+            reordering: None,
         }
     }
 

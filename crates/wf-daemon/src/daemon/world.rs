@@ -153,6 +153,50 @@ impl Daemon {
         true
     }
 
+    /// Put the projects in this order, and keep it. Only the projects' places
+    /// among themselves change: whatever sits between them in the list stays
+    /// where it is. One a client left out follows the ones it named, in the
+    /// order it already had; one it named that is not there is ignored.
+    ///
+    /// Written down, because the order is a choice somebody made — and said to
+    /// everyone, because nothing else about a project's row changes when it
+    /// moves.
+    pub fn order_projects(&self, order: &[EntityId]) {
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let slots: Vec<usize> = world
+                .entities
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| matches!(e, Entity::Project(_)))
+                .map(|(i, _)| i)
+                .collect();
+            let have: Vec<Entity> = slots.iter().map(|&i| world.entities[i].clone()).collect();
+            let mut next: Vec<Entity> = Vec::with_capacity(have.len());
+            for id in order {
+                if let Some(e) = have.iter().find(|e| e.id() == *id) {
+                    if !next.iter().any(|n| n.id() == *id) {
+                        next.push(e.clone());
+                    }
+                }
+            }
+            for e in &have {
+                if !next.iter().any(|n| n.id() == e.id()) {
+                    next.push(e.clone());
+                }
+            }
+            if next == have {
+                return;
+            }
+            let projects: Vec<EntityId> = next.iter().map(Entity::id).collect();
+            for (slot, entity) in slots.into_iter().zip(next) {
+                world.entities[slot] = entity;
+            }
+            let _ = self.deltas.send(Event::Ordered { projects });
+        }
+        self.persist();
+    }
+
     /// Say what a checkout is called now, because a branch was renamed under
     /// it (L2 M2.4). Written down, so a rename seen once does not have to be
     /// seen again after a restart.
