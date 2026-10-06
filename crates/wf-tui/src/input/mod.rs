@@ -223,6 +223,9 @@ pub enum Action {
     /// Backspace: put the selected conversation away. Its row goes at once and
     /// the daemon moves it out of `--resume`'s list in the background.
     Archive,
+    /// `u`: list the conversations this project has had put away, recent ones
+    /// first, and bring the chosen one back as a row.
+    Unarchive,
     /// Point the app at another folder. It stays pointed at it, restarts
     /// included.
     AddProject,
@@ -283,6 +286,7 @@ impl Action {
             Action::NewTask => "new task",
             Action::Prompt => "say something",
             Action::Archive => "archive",
+            Action::Unarchive => "bring back an archived conversation",
             Action::AddProject => "add a project",
             Action::Forget => "forget this project",
             Action::SetAccount => "choose this project's account",

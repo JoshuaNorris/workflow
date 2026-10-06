@@ -132,6 +132,47 @@ fn spend_the_claim(project: EntityId, name: &str, ours: usize) -> Confirm {
     )
 }
 
+/// `u`: ask which conversations the project the cursor is in has had put away.
+///
+/// The list is the daemon's to give — it is on the disk, where the archive tool
+/// in a terminal adds to it too — so this only asks, and remembers which
+/// project it asked about. [`offer`] is what the answer does.
+pub fn unarchive(m: &mut Model, fx: &mut Vec<Effect>) {
+    let Some(project) = project_of(m) else {
+        return say(m, "bring back", "There is no project here yet.");
+    };
+    m.asked_shelf = Some(project);
+    fx.push(Effect::Send(Request::ListArchived { project }));
+}
+
+/// What the daemon found put away: a list to choose from, or a plain "nothing".
+///
+/// Only the answer to a question this client asked, and only while nothing else
+/// is on screen: a list popping up over whatever the person has since started
+/// doing would be taken for something they did.
+pub fn offer(m: &mut Model, project: EntityId, found: Vec<wf_core::proto::Archived>) {
+    if m.asked_shelf != Some(project) {
+        return;
+    }
+    m.asked_shelf = None;
+    if !m.overlays.is_empty() {
+        return;
+    }
+    if found.is_empty() {
+        let name = m.world.project(project).map(|p| p.name.clone());
+        let what = match name {
+            Some(name) => format!("Nothing has been put away for {name}."),
+            None => "Nothing has been put away for that project.".to_string(),
+        };
+        return say(m, "bring back", what);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    m.overlays
+        .push(Box::new(crate::overlay::Shelf::new(project, found, now)));
+}
+
 /// `m`: pick the project the cursor is in up, to move it among the others.
 ///
 /// The cursor goes to the project itself, so the row being carried is the one

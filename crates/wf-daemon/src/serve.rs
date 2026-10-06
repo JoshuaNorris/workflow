@@ -336,6 +336,42 @@ impl Connection {
                 });
                 true
             }
+            // Reads a directory and the start of every transcript in it, which
+            // is not for the thread that answers everyone else. Answered to
+            // this client alone: it is the one that asked to look.
+            Request::ListArchived { project } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let listed =
+                        tokio::task::spawn_blocking(move || daemon.archived(project)).await;
+                    let event = match listed {
+                        Ok(conversations) => Event::Archived {
+                            project,
+                            conversations,
+                        },
+                        Err(_) => Event::Error {
+                            message: "could not look at what has been put away".to_string(),
+                        },
+                    };
+                    let _ = out.send(event).await;
+                });
+                true
+            }
+            // The row coming back is the news, and every client hears that;
+            // what comes back here is only the case where it could not be.
+            Request::Unarchive { project, id } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let done =
+                        tokio::task::spawn_blocking(move || daemon.unarchive(project, &id)).await;
+                    if let Err(message) = trouble(done) {
+                        let _ = out.send(Event::Error { message }).await;
+                    }
+                });
+                true
+            }
             Request::Reclaim { worktree } => {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();

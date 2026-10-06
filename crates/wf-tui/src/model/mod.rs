@@ -74,6 +74,10 @@ pub struct Model {
     /// in when it was, which is where Esc puts them back. The order being
     /// shown is the world's own; this is only the way back.
     pub reordering: Option<Vec<wf_core::proto::EntityId>>,
+    /// The project whose put-away conversations were asked for and have not
+    /// come yet. What lets the answer be told from one nobody asked this
+    /// client for.
+    pub asked_shelf: Option<wf_core::proto::EntityId>,
 }
 
 impl Model {
@@ -99,6 +103,7 @@ impl Model {
             pane_area: None,
             layout: LayoutReport::default(),
             reordering: None,
+            asked_shelf: None,
         }
     }
 

@@ -237,6 +237,100 @@ pub fn archive_in(config: &Path, folder: &str, id: &str) -> std::io::Result<bool
     Ok(true)
 }
 
+/// One conversation that has been put away.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Shelved {
+    pub id: String,
+    pub title: String,
+    /// When its transcript was last written, in seconds since the epoch.
+    pub updated: u64,
+}
+
+/// The conversations put away for `folder`, most recently written first, at
+/// most `limit` of them.
+///
+/// Reads the same place [`archive_in`] writes, so what the `archive-session`
+/// skill put away is listed with what the app did. One whose title cannot be
+/// found is left out, as in [`list_in`]: a blank row is not something to pick.
+pub fn archived_in(config: &Path, folder: &str, limit: usize) -> Vec<Shelved> {
+    let Some(dir) = dir_under(&config.join("session-archive"), folder) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let updated = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        found.push((id.to_string(), updated, path));
+    }
+    // Newest first, and only the newest are read: a title costs a read of the
+    // whole transcript.
+    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    found
+        .into_iter()
+        .filter_map(|(id, updated, path)| {
+            let bytes = std::fs::read(path).ok()?;
+            let (title, _) = named_title_of(&String::from_utf8_lossy(&bytes))?;
+            Some(Shelved { id, title, updated })
+        })
+        .take(limit)
+        .collect()
+}
+
+/// Bring one conversation back: the reverse of [`archive_in`], the transcript
+/// and the folder of tool output beside it. `Ok(false)` is one the archive
+/// does not hold. Refused, with nothing moved, when the folder `--resume` lists
+/// already has a conversation by that id — two copies are not one to choose
+/// between, and the later lines of either would be lost to a rename over it.
+pub fn unarchive_in(config: &Path, folder: &str, id: &str) -> std::io::Result<bool> {
+    // The id becomes part of a path; nothing that is not one conversation's
+    // name may.
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Ok(false);
+    }
+    let Some(from_dir) = dir_under(&config.join("session-archive"), folder) else {
+        return Ok(false);
+    };
+    let transcript = from_dir.join(format!("{id}.jsonl"));
+    if !transcript.is_file() {
+        return Ok(false);
+    }
+    let to_dir = match transcripts_dir(config, folder) {
+        Some(dir) => dir,
+        None => config.join("projects").join(slug(folder)),
+    };
+    let dst = to_dir.join(format!("{id}.jsonl"));
+    if dst.exists() {
+        return Err(std::io::Error::other(
+            "that conversation is already in the project's list",
+        ));
+    }
+    std::fs::create_dir_all(&to_dir)?;
+    if std::fs::rename(&transcript, &dst).is_err() {
+        std::fs::copy(&transcript, &dst)?;
+        std::fs::remove_file(&transcript)?;
+    }
+    let sidecar = from_dir.join(id);
+    if sidecar.is_dir() {
+        let to = to_dir.join(id);
+        if std::fs::rename(&sidecar, &to).is_err() {
+            copy_dir(&sidecar, &to)?;
+            std::fs::remove_dir_all(&sidecar)?;
+        }
+    }
+    Ok(true)
+}
+
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)?.flatten() {
@@ -254,7 +348,11 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 /// system is indifferent to it: a drive letter is spelled `c:` by one program
 /// and `C:` by another, and one folder must not be two.
 fn transcripts_dir(config: &Path, folder: &str) -> Option<PathBuf> {
-    let projects = config.join("projects");
+    dir_under(&config.join("projects"), folder)
+}
+
+/// The same lookup in any directory that keeps one folder per project.
+fn dir_under(projects: &Path, folder: &str) -> Option<PathBuf> {
     let want = slug(folder);
     let exact = projects.join(&want);
     if exact.is_dir() {
@@ -263,7 +361,7 @@ fn transcripts_dir(config: &Path, folder: &str) -> Option<PathBuf> {
     if !cfg!(windows) {
         return None;
     }
-    std::fs::read_dir(&projects)
+    std::fs::read_dir(projects)
         .ok()?
         .flatten()
         .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(&want))
@@ -511,6 +609,58 @@ mod tests {
             !archive_in(&config, folder, "never-saved").unwrap(),
             "nothing to put away is not an error"
         );
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn put_away_conversations_are_listed_newest_first_and_come_back_whole() {
+        let config = scratch("unarchive");
+        let folder = r"C:\work\app";
+        let put = config.join("session-archive").join(slug(folder));
+        std::fs::create_dir_all(put.join("aaa").join("tool-results")).unwrap();
+        std::fs::write(put.join("aaa.jsonl"), user("first")).unwrap();
+        std::fs::write(put.join("aaa").join("tool-results").join("x"), "out").unwrap();
+        std::fs::write(put.join("bbb.jsonl"), user("second")).unwrap();
+        std::fs::write(put.join("empty.jsonl"), r#"{"type":"mode"}"#).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(put.join("bbb.jsonl"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+
+        let listed = archived_in(&config, folder, 10);
+        let ids: Vec<_> = listed.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["bbb", "aaa"], "newest first, untitled left out");
+        assert_eq!(
+            archived_in(&config, folder, 1).len(),
+            1,
+            "and no more than asked"
+        );
+        assert!(archived_in(&config, r"C:\work\other", 10).is_empty());
+
+        assert!(unarchive_in(&config, folder, "aaa").unwrap());
+        let kept = config.join("projects").join(slug(folder));
+        assert!(kept.join("aaa.jsonl").is_file());
+        assert!(kept.join("aaa").join("tool-results").join("x").is_file());
+        assert!(!put.join("aaa.jsonl").exists() && !put.join("aaa").exists());
+        assert!(put.join("bbb.jsonl").is_file(), "and nothing else moves");
+
+        // Put away again, it is the same file going the other way.
+        assert!(archive_in(&config, folder, "aaa").unwrap());
+        assert!(put.join("aaa.jsonl").is_file());
+
+        assert!(!unarchive_in(&config, folder, "never-kept").unwrap());
+        assert!(
+            !unarchive_in(&config, folder, "..").unwrap(),
+            "an id is not a path"
+        );
+
+        // A copy already in the list is not written over.
+        std::fs::write(kept.join("bbb.jsonl"), "live").unwrap();
+        assert!(unarchive_in(&config, folder, "bbb").is_err());
+        assert!(put.join("bbb.jsonl").is_file());
         let _ = std::fs::remove_dir_all(&config);
     }
 

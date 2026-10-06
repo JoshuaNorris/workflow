@@ -18,6 +18,18 @@ use crate::screen::{Frame, Line};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct EntityId(pub u64);
 
+/// A conversation that has been put away, as a list shows it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Archived {
+    /// The conversation's own id, which `Unarchive` takes back.
+    pub id: String,
+    pub title: String,
+    /// When it was last written to, in seconds since the epoch. That is the
+    /// moment it was put away, give or take: nothing writes to a conversation
+    /// that is not there.
+    pub updated: u64,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Project {
     pub id: EntityId,
@@ -170,6 +182,18 @@ pub enum Request {
     ArchiveAnyway {
         session: EntityId,
     },
+    /// Ask which conversations of a project have been put away, newest first.
+    /// Answered, to the one who asked, with `Archived`.
+    ListArchived {
+        project: EntityId,
+    },
+    /// Bring a put-away conversation back: its transcript goes back where
+    /// `claude --resume` looks, and it is a row of its project again. `id` is
+    /// the conversation's own, as `Archived` gave it.
+    Unarchive {
+        project: EntityId,
+        id: String,
+    },
     /// Put a worktree away: end its sessions, then remove the checkout. Refused
     /// for a worktree we did not create.
     Reclaim {
@@ -271,6 +295,10 @@ impl Request {
             Request::Archive { .. } | Request::ArchiveAnyway { .. } => {
                 Keep::UntilSent("archiving that conversation")
             }
+            // Asked for to be looked at: if the link was down, the person is
+            // still at the screen and presses it again.
+            Request::ListArchived { .. } => Keep::WhileConnected,
+            Request::Unarchive { .. } => Keep::UntilSent("bringing that conversation back"),
             Request::Reclaim { .. } => Keep::UntilSent("putting that checkout away"),
             Request::AddProject { .. } => Keep::UntilSent("adding that project"),
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),
@@ -328,6 +356,12 @@ pub enum Event {
     /// an `Upserted` project keeps the place it already had.
     Ordered {
         projects: Vec<EntityId>,
+    },
+    /// What `ListArchived` found: the project's put-away conversations, most
+    /// recently active first. Empty when there are none.
+    Archived {
+        project: EntityId,
+        conversations: Vec<Archived>,
     },
     /// A session's child has gone. Its last screen stays.
     Exited {

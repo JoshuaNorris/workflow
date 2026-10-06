@@ -9,10 +9,14 @@
 //! ([`Daemon::drop_archived`]).
 
 use wf_agent::conversations;
-use wf_core::proto::{Entity, EntityId};
+use wf_core::proto::{Archived, Entity, EntityId, Project};
 use wf_core::status;
 
 use crate::daemon::Daemon;
+
+/// How many put-away conversations a project offers back: the recent ones. A
+/// longer list is a worse one to choose from, and the older ones stay put away.
+const SHELF: usize = 20;
 
 impl Daemon {
     /// **Put a conversation away, from the row.**
@@ -96,6 +100,58 @@ impl Daemon {
                 "could not archive that conversation ({e}); it is back in the list"
             ))
         })
+    }
+
+    /// **The conversations put away for a project**, most recently written
+    /// first. Read off the disk each time it is asked, because the archive tool
+    /// in a terminal adds to it without telling anyone.
+    pub fn archived(&self, project: EntityId) -> Vec<Archived> {
+        let Some((row, dir)) = self.shelf_of(project) else {
+            return Vec::new();
+        };
+        conversations::archived_in(&dir, &row.path, SHELF)
+            .into_iter()
+            .map(|s| Archived {
+                id: s.id,
+                title: s.title,
+                updated: s.updated,
+            })
+            .collect()
+    }
+
+    /// **Bring a put-away conversation back**, as a row of its project at once
+    /// rather than at the next look at the disk.
+    ///
+    /// The id may be one this daemon hid because a process still had it open
+    /// when it was put away; it is no longer to be hidden, since the person
+    /// has now asked for it by name.
+    pub fn unarchive(&self, project: EntityId, id: &str) -> std::io::Result<()> {
+        let other = |what: &str| std::io::Error::other(what.to_string());
+        let (row, dir) = self
+            .shelf_of(project)
+            .ok_or_else(|| other("that project is no longer in the list"))?;
+        match conversations::unarchive_in(&dir, &row.path, id) {
+            Ok(true) => {}
+            Ok(false) => return Err(other("that conversation is no longer put away")),
+            Err(e) => {
+                return Err(other(&format!(
+                    "could not bring that conversation back ({e}); it is still put away"
+                )))
+            }
+        }
+        self.put_away.lock().expect("put-away lock").remove(id);
+        self.scan_conversations_of(project);
+        Ok(())
+    }
+
+    /// A project's row and the config directory its conversations are kept in.
+    fn shelf_of(&self, project: EntityId) -> Option<(Project, std::path::PathBuf)> {
+        let row = self.project_row_of(project)?;
+        let registry = self.registry();
+        let dir = self
+            .config_dir_of(&row, registry.as_ref())
+            .or_else(conversations::config_dir)?;
+        Some((row, dir))
     }
 
     /// **A finished session whose conversation has been archived goes with it.**

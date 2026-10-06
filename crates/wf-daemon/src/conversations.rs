@@ -148,7 +148,7 @@ impl Daemon {
         }
     }
 
-    fn project_row_of(&self, project: EntityId) -> Option<Project> {
+    pub(crate) fn project_row_of(&self, project: EntityId) -> Option<Project> {
         self.with_world(|entities| {
             entities.iter().find_map(|e| match e {
                 Entity::Project(p) if p.id == project => Some(p.clone()),
@@ -594,6 +594,46 @@ mod tests {
         s.daemon.archive_anyway(row.id).unwrap();
         assert!(!has_row(&s, row.id));
         assert!(!s.transcripts().join("live.jsonl").is_file());
+        s.clean_up();
+    }
+
+    #[test]
+    fn a_put_away_conversation_is_offered_back_and_returns_as_a_row_at_once() {
+        let s = Setup::new("unarchive-action");
+        s.write("aaa", "keep me");
+        s.write("bbb", "archive me");
+        s.daemon.scan_conversations();
+        let row = s
+            .rows()
+            .into_iter()
+            .find(|r| r.name == "archive me")
+            .unwrap();
+        let project = s.daemon.projects()[0].id;
+        assert!(s.daemon.archived(project).is_empty());
+
+        s.daemon.archive(row.id).unwrap();
+        let offered = s.daemon.archived(project);
+        assert_eq!(offered.len(), 1, "{offered:?}");
+        assert_eq!(
+            (offered[0].id.as_str(), offered[0].title.as_str()),
+            ("bbb", "archive me")
+        );
+        assert_eq!(s.rows().len(), 1);
+
+        s.daemon.unarchive(project, "bbb").unwrap();
+        let names: Vec<_> = s.rows().into_iter().map(|r| r.name).collect();
+        assert_eq!(
+            names.len(),
+            2,
+            "it is a row again without waiting: {names:?}"
+        );
+        assert!(names.contains(&"archive me".to_string()));
+        assert!(s.daemon.archived(project).is_empty());
+        s.daemon.scan_conversations();
+        assert_eq!(s.rows().len(), 2, "and it stays");
+
+        // Gone from the shelf in the meantime: said, not guessed at.
+        assert!(s.daemon.unarchive(project, "bbb").is_err());
         s.clean_up();
     }
 

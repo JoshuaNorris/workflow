@@ -14,7 +14,7 @@ use crate::overlay::Confirm;
 /// to replace it rather than pile on.
 const TROUBLE: &str = "that did not work";
 
-use super::pane;
+use super::{pane, projects};
 
 pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
     match event {
@@ -75,6 +75,10 @@ pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
                 m.rebuild_tree();
             }
         }
+        Event::Archived {
+            project,
+            conversations,
+        } => projects::offer(m, project, conversations),
         Event::Removed(id) => {
             m.world.remove(id);
             if m.pane.as_ref().is_some_and(|p| p.session == id) {

@@ -23,6 +23,7 @@ pub mod form;
 pub mod fuzzy;
 pub mod help;
 pub mod jump;
+pub mod shelf;
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -37,6 +38,7 @@ pub use confirm::Confirm;
 pub use form::{Field, Form};
 pub use help::Help;
 pub use jump::Jump;
+pub use shelf::Shelf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OverlayOutcome {

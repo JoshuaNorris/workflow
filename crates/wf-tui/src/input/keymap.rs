@@ -59,6 +59,10 @@ const DEFAULT: &[Binding] = &[
     // cannot do it, and it is undone by `restore`, not by pressing it again —
     // which is why it is one key with no question: nothing is deleted.
     bind(KeyChord::plain(Key::Backspace), Action::Archive),
+    // And the way back. A letter, by the rule below, because nothing else
+    // lists what has been put away; it only opens a list to choose from, so a
+    // mistyped one costs an Esc.
+    bind(KeyChord::char('u'), Action::Unarchive),
     // And the letter M2 adds. Pointing the app at a folder is the first thing
     // anyone does with it and there is no arrow for it, which is the rule
     // below. Forgetting a project and stopping the daemon are in the jump list

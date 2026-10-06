@@ -1504,6 +1504,23 @@ is how every other verb here is reached. `m` is not in the footer's short list �
 **Not built.** Dragging with the mouse, and moving a conversation between projects. Two windows both holding a
 project at once is last-Enter-wins; neither is told.
 
+**M3.17 — Bring a put-away conversation back.** ✔ **DONE 2026-10-05** *(not in the original plan; Josh asked
+for it.)*
+
+| Entry | What was built |
+|---|---|
+| `u` | On a project (or anything under it), asks the daemon what that project has had put away and opens a short list: title, and how long ago it was last written. Up/Down/PageUp/PageDown move, Enter brings the one under the cursor back, Esc closes. No question first — nothing is lost either way, the same reasoning as Backspace. A project with nothing put away gets a one-line panel saying so rather than an empty list. |
+| The list | Read off the archive folder each time it is asked (`wf-agent::conversations::archived_in`), the same place `archive_in` and the `archive-session` skill write, so what either put away is listed together. The 20 most recently written, titled the way live rows are; a transcript with no title is left out. |
+| Coming back | `unarchive_in` moves the transcript and its tool-output folder back where `--resume` looks, and the daemon scans that project at once, so the row is there on the next frame rather than within three seconds. Refused, with nothing moved, if the list already has a conversation by that id. The id is checked to be a plain conversation id before it becomes part of a path. A conversation this daemon had hidden because a process still held it open is no longer hidden once asked for by name. |
+| On the wire | `ListArchived` (answered to the asker alone with `Archived`) and `Unarchive`. The first is dropped if the link is down; the second is held until it is back, like Archive. |
+
+**Diverged from the ask.** "Recently archived" is ordered by when the transcript was **last written**, not when
+it was put away: moving a file keeps its write time and nothing else records the moment, so the two agree
+except for a conversation written to again after being put away. The list says "ago" for that time.
+
+**Not built.** Choosing several at once, searching the list, and putting the cursor on the restored row when it
+returns (it appears in its project's list, but the cursor stays where it was).
+
 ---
 
 ## Seams
