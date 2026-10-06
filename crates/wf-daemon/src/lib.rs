@@ -24,6 +24,7 @@
 //! * [`serve`] — one client connection.
 
 pub mod agent;
+pub mod archiving;
 pub mod console;
 pub mod contain;
 pub mod conversations;

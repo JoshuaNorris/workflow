@@ -227,17 +227,14 @@ impl Daemon {
             }
         }
         let project = &project;
-        let root = self.config_root.lock().expect("config root lock").clone();
-        let account_dir = registry
-            .and_then(|r| r.account(&project.account))
-            .map(|a| a.config_dir.clone());
         let found = {
             let mut cache = self.transcripts.lock().expect("transcripts lock");
-            match root.or(account_dir) {
+            match self.config_dir_of(project, registry) {
                 Some(dir) => conversations::list_in(&dir, &project.path, &mut cache),
                 None => conversations::list(&project.path, &mut cache),
             }
         };
+        let archiving = self.archiving.lock().expect("archiving lock").clone();
         // Ours already: launched here, with this id. Taken as a copy so no lock
         // is held while the rows are changed (the order `agents` is held in is
         // written up on the field).
@@ -267,7 +264,14 @@ impl Daemon {
 
         let mut listed = HashSet::new();
         for f in &found {
-            if launched.contains(&f.id) {
+            if launched.contains(&f.id) || archiving.contains(&f.id) {
+                // A session of ours keeps the name it was started with until a
+                // person renames it; the CLI's own guesses do not rename it.
+                if f.named {
+                    if let Some((id, _)) = owned.iter().find(|(_, uuid)| uuid == &f.id) {
+                        self.rename_session(*id, &f.title);
+                    }
+                }
                 continue;
             }
             // **The same conversation under a second id.** Resuming a
@@ -282,7 +286,6 @@ impl Daemon {
             {
                 continue;
             }
-            listed.insert(f.id.clone());
             // Its own process, or a background job its work was parked in.
             let open = f.pid.into_iter().chain(f.jobs.iter().copied());
             let state = if open.into_iter().any(contain::alive) {
@@ -290,6 +293,23 @@ impl Daemon {
             } else {
                 status::PAST
             };
+            // **Put away, and written again by the process that still has it
+            // open.** Archiving a conversation that is live in a terminal moves
+            // its transcript while the CLI is still there, and the CLI writes
+            // it back at the old path — a row that says "open elsewhere" and
+            // cannot be touched. It stays hidden for as long as that process
+            // lives; once it is gone the stub is listed like any other (and
+            // the archive tool folds it back into the archived copy).
+            {
+                let mut put_away = self.put_away.lock().expect("put-away lock");
+                if put_away.contains(&f.id) {
+                    if state == status::ELSEWHERE {
+                        continue;
+                    }
+                    put_away.remove(&f.id);
+                }
+            }
+            listed.insert(f.id.clone());
             match have.get(&f.id) {
                 Some(&id) => self.touch_session(id, &f.title, state, f.updated),
                 None => {
@@ -318,60 +338,25 @@ impl Daemon {
         for (uuid, id) in have {
             if !listed.contains(&uuid) {
                 self.remove_entity(id);
+                if !launched.contains(&uuid) && !found.iter().any(|f| f.id == uuid) {
+                    self.put_away.lock().expect("put-away lock").insert(uuid);
+                }
             }
         }
     }
 
-    /// **A finished session whose conversation has been archived goes with it.**
-    ///
-    /// A saved conversation's row is dropped by the scan the moment its
-    /// transcript leaves the folder. A session this daemon started is a row of
-    /// a different kind — it has a process, and a last screen — and nothing
-    /// ever told it that the conversation behind it had been put away, so it
-    /// sat there as "stopped" for good. The archive tool will not move a live
-    /// conversation, only queue it for when it exits, so by the time the file
-    /// is gone the session has ended: that is the one case taken here.
-    ///
-    /// **Only one that had a transcript and no longer does.** A task that died
-    /// before saving anything keeps its row, because its last screen is the
-    /// only record of why.
-    fn drop_archived(
+    /// Where this project's conversations are kept: the one a test named, else
+    /// its account's, else `None` for the CLI's own default.
+    pub(crate) fn config_dir_of(
         &self,
-        project: EntityId,
-        owned: &[(EntityId, String)],
-        found: &[conversations::Found],
-    ) {
-        {
-            let mut seen = self.on_disk.lock().expect("on-disk lock");
-            seen.extend(found.iter().map(|f| f.id.clone()));
-        }
-        for (id, uuid) in owned {
-            if found.iter().any(|f| &f.id == uuid) {
-                continue;
-            }
-            let had_one = self.on_disk.lock().expect("on-disk lock").contains(uuid);
-            if had_one && self.is_finished_under(*id, project) {
-                self.end_sessions(&[*id]);
-                self.on_disk.lock().expect("on-disk lock").remove(uuid);
-            }
-        }
-    }
-
-    /// Whether this session has ended and sits under this project, directly or
-    /// in one of its checkouts.
-    fn is_finished_under(&self, session: EntityId, project: EntityId) -> bool {
-        self.with_world(|entities| {
-            let Some(row) = entities.iter().find_map(|e| match e {
-                Entity::Session(s) if s.id == session => Some(s),
-                _ => None,
-            }) else {
-                return false;
-            };
-            let under = row.parent == project
-                || entities.iter().any(
-                    |e| matches!(e, Entity::Worktree(w) if w.id == row.parent && w.project == project),
-                );
-            under && row.status == status::TERMINATED
+        project: &Project,
+        registry: Option<&Registry>,
+    ) -> Option<std::path::PathBuf> {
+        let root = self.config_root.lock().expect("config root lock").clone();
+        root.or_else(|| {
+            registry
+                .and_then(|r| r.account(&project.account))
+                .map(|a| a.config_dir.clone())
         })
     }
 
@@ -536,6 +521,107 @@ mod tests {
             1,
             "and it is forgotten"
         );
+        s.clean_up();
+    }
+
+    #[test]
+    fn archiving_a_saved_row_removes_it_at_once_and_moves_its_transcript() {
+        let s = Setup::new("archive-action");
+        s.write("aaa", "keep me");
+        s.write("bbb", "archive me");
+        s.daemon.scan_conversations();
+        let row = s
+            .rows()
+            .into_iter()
+            .find(|r| r.name == "archive me")
+            .unwrap();
+
+        s.daemon.archive(row.id).unwrap();
+        assert!(!has_row(&s, row.id));
+        assert!(!s.transcripts().join("bbb.jsonl").exists());
+        assert!(s
+            .config
+            .join("session-archive")
+            .join(conversations::slug(&s.folder.display().to_string()))
+            .join("bbb.jsonl")
+            .is_file());
+        s.daemon.scan_conversations();
+        let rows = s.rows();
+        assert_eq!(rows.len(), 1, "and it does not come back: {rows:?}");
+        assert_eq!(rows[0].name, "keep me");
+        s.clean_up();
+    }
+
+    #[test]
+    fn archiving_a_running_session_ends_it_and_moves_its_conversation() {
+        let s = Setup::new("archive-running");
+        let (id, uuid) = started(&s, &steady());
+        s.write(&uuid, "do the thing");
+        s.daemon.scan_conversations();
+
+        s.daemon.archive(id).unwrap();
+        assert!(!has_row(&s, id));
+        assert!(!s.daemon.agents.lock().unwrap().contains_key(&id));
+        assert!(!s.transcripts().join(format!("{uuid}.jsonl")).exists());
+        s.daemon.scan_conversations();
+        assert!(s.rows().is_empty(), "{:?}", s.rows());
+        s.clean_up();
+    }
+
+    #[test]
+    fn archiving_one_open_elsewhere_is_refused_and_its_row_stays() {
+        let s = Setup::new("archive-elsewhere");
+        s.write("live", "somebody has this open");
+        std::fs::create_dir_all(s.config.join("sessions")).unwrap();
+        std::fs::write(
+            s.config.join("sessions").join("1.json"),
+            format!(
+                "{{\"pid\":{},\"sessionId\":\"live\",\"cwd\":\"x\"}}",
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        s.daemon.scan_conversations();
+        let row = s.rows().remove(0);
+        assert!(s.daemon.archive(row.id).is_err());
+        assert!(has_row(&s, row.id));
+        assert!(s.transcripts().join("live.jsonl").is_file());
+
+        // Asked, and the person said archive it anyway.
+        s.daemon.archive_anyway(row.id).unwrap();
+        assert!(!has_row(&s, row.id));
+        assert!(!s.transcripts().join("live.jsonl").is_file());
+        s.clean_up();
+    }
+
+    #[test]
+    fn a_put_away_conversation_its_live_process_writes_again_stays_hidden() {
+        let s = Setup::new("regrown");
+        s.write("live", "archived while open");
+        s.daemon.scan_conversations();
+        assert_eq!(s.rows().len(), 1);
+
+        // Put away by the archive tool: the transcript leaves the folder.
+        let kept = std::fs::read(s.transcripts().join("live.jsonl")).unwrap();
+        std::fs::remove_file(s.transcripts().join("live.jsonl")).unwrap();
+        s.daemon.scan_conversations();
+        assert!(s.rows().is_empty());
+
+        // The CLI, still running, writes it again.
+        std::fs::create_dir_all(s.config.join("sessions")).unwrap();
+        std::fs::write(
+            s.config.join("sessions").join("1.json"),
+            format!("{{\"pid\":{},\"sessionId\":\"live\"}}", std::process::id()),
+        )
+        .unwrap();
+        std::fs::write(s.transcripts().join("live.jsonl"), &kept).unwrap();
+        s.daemon.scan_conversations();
+        assert!(s.rows().is_empty(), "{:?}", s.rows());
+
+        // Once nothing has it open, the file is an ordinary saved conversation.
+        std::fs::remove_file(s.config.join("sessions").join("1.json")).unwrap();
+        s.daemon.scan_conversations();
+        assert_eq!(s.rows().len(), 1);
         s.clean_up();
     }
 
@@ -734,6 +820,25 @@ mod tests {
             has_row(&s, id),
             "its last screen is the only record of why it ended"
         );
+        s.clean_up();
+    }
+
+    #[test]
+    fn renaming_a_running_session_renames_its_row() {
+        let s = Setup::new("renamed-running");
+        let (id, uuid) = started(&s, &steady());
+        s.write(&uuid, "do the thing");
+        s.daemon.scan_conversations();
+        let before = s.rows().into_iter().find(|r| r.id == id).unwrap().name;
+        assert_ne!(before, "A better name");
+
+        let path = s.transcripts().join(format!("{uuid}.jsonl"));
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("\n{\"type\":\"custom-title\",\"customTitle\":\"A better name\"}\n");
+        std::fs::write(&path, text).unwrap();
+        s.daemon.scan_conversations();
+        let after = s.rows().into_iter().find(|r| r.id == id).unwrap().name;
+        assert_eq!(after, "A better name");
         s.clean_up();
     }
 

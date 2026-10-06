@@ -46,6 +46,7 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::Jump => overlay::jump(m),
         Action::NewTask => agent::new_task(m),
         Action::Prompt => agent::prompt(m),
+        Action::Archive => agent::archive(m, fx),
         Action::AddProject => projects::add(m),
         Action::Forget => projects::forget(m),
         Action::ToggleIsolated => agent::toggle_isolated(m),

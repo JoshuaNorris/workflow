@@ -158,6 +158,18 @@ pub enum Request {
     StartAgain {
         session: EntityId,
     },
+    /// Put a conversation away: its row goes at once, whatever is running it
+    /// is ended, and its transcript is moved out of where `claude --resume`
+    /// looks. Nothing is deleted. Refused for one open in another window.
+    Archive {
+        session: EntityId,
+    },
+    /// Put a conversation away even though it is marked open in another
+    /// window. For when that mark is wrong — whatever left it behind is gone,
+    /// or never was a window — and the row cannot otherwise be got rid of.
+    ArchiveAnyway {
+        session: EntityId,
+    },
     /// Put a worktree away: end its sessions, then remove the checkout. Refused
     /// for a worktree we did not create.
     Reclaim {
@@ -249,6 +261,9 @@ impl Request {
             Request::Start { .. } => Keep::UntilSent("starting that agent"),
             Request::Prompt { .. } => Keep::UntilSent("sending that prompt"),
             Request::StartAgain { .. } => Keep::UntilSent("starting that session again"),
+            Request::Archive { .. } | Request::ArchiveAnyway { .. } => {
+                Keep::UntilSent("archiving that conversation")
+            }
             Request::Reclaim { .. } => Keep::UntilSent("putting that checkout away"),
             Request::AddProject { .. } => Keep::UntilSent("adding that project"),
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),

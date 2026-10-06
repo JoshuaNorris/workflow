@@ -1,0 +1,56 @@
+//! `cargo rebuild`: stop a daemon left running, build, start the app.
+//!
+//! This is its own crate because it must not be the thing being replaced. The
+//! daemon outlives the TUI by design, and Windows will not let cargo overwrite
+//! an exe that is running, so a plain `cargo build` after closing the TUI fails
+//! with "failed to remove file ...\wf-daemon.exe (os error 5)". A binary that
+//! is neither the daemon nor the TUI can stop them first.
+
+use std::process::{exit, Command};
+
+/// The programs a build replaces and a person may have left running.
+const RUNNING: [&str; 2] = ["wf-daemon.exe", "wf-tui.exe"];
+
+fn main() {
+    let task = std::env::args().nth(1).unwrap_or_default();
+    match task.as_str() {
+        "rebuild" => {
+            stop_running();
+            run(&["build"]);
+            run(&["run", "-p", "wf-tui"]);
+        }
+        _ => {
+            eprintln!("usage: cargo rebuild   (stop a running daemon, build, start the app)");
+            exit(2);
+        }
+    }
+}
+
+/// Ends any copy left running, and with it the sessions the daemon holds.
+/// Not finding one is the usual case, so the answer is ignored.
+fn stop_running() {
+    for image in RUNNING {
+        let stopped = Command::new("taskkill")
+            .args(["/F", "/IM", image])
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if stopped {
+            println!("stopped {image}");
+        }
+    }
+}
+
+/// Runs cargo with these arguments, and ends this process with its status if
+/// it fails, so a broken build does not go on to start the old app.
+fn run(args: &[&str]) {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = Command::new(cargo).args(args).status();
+    match status {
+        Ok(status) if status.success() => {}
+        Ok(status) => exit(status.code().unwrap_or(1)),
+        Err(err) => {
+            eprintln!("could not run cargo: {err}");
+            exit(1);
+        }
+    }
+}

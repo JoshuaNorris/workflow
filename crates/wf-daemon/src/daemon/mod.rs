@@ -136,6 +136,14 @@ pub struct Daemon {
     /// died before it saved anything has no transcript to lose; one whose
     /// transcript was archived had one and no longer does.
     pub(crate) on_disk: Mutex<HashSet<String>>,
+    /// Conversations being put away right now. Their rows are already gone, and
+    /// their transcripts are still in the folder until the move is done, so
+    /// the scan must not list them again in between.
+    pub(crate) archiving: Mutex<HashSet<String>>,
+    /// Saved conversations whose transcript has gone from the folder — put away
+    /// by something else. If one comes back while a process still has it open,
+    /// that is the CLI writing it again, not a conversation to list.
+    pub(crate) put_away: Mutex<HashSet<String>>,
     /// Where the CLI's config directory is, when it is not where the
     /// environment says. A test's, and nothing else's.
     pub(crate) config_root: Mutex<Option<PathBuf>>,
@@ -187,6 +195,8 @@ impl Daemon {
             transcripts: Mutex::new(Cache::default()),
             watching: AtomicBool::new(false),
             on_disk: Mutex::new(HashSet::new()),
+            archiving: Mutex::new(HashSet::new()),
+            put_away: Mutex::new(HashSet::new()),
             config_root: Mutex::new(None),
             accounts_file: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),
@@ -347,7 +357,6 @@ impl Daemon {
             .get(&id)
             .cloned()
     }
-}
 
     /// The session, waiting a moment for one that is still starting.
     ///
@@ -373,3 +382,4 @@ impl Daemon {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
+}

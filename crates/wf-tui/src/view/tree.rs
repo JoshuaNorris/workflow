@@ -35,10 +35,15 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Rect {
     } else {
         Span::styled(" sessions ", m.theme.style(Role::Accent))
     };
+    let edge = if m.pane_locked {
+        Role::Edge
+    } else {
+        Role::Accent
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_set(m.caps.borders())
-        .border_style(m.theme.style(Role::Edge))
+        .border_style(m.theme.style(edge))
         .title(title);
     let inner = block.inner(area);
 

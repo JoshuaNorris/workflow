@@ -36,6 +36,9 @@ pub struct Found {
     /// The CLI's own id for it — what `--resume` takes.
     pub id: String,
     pub title: String,
+    /// Whether a person gave it that name (`/rename`), as against one the CLI
+    /// made up or the first thing typed.
+    pub named: bool,
     /// When the transcript was last written, in seconds since the epoch.
     pub updated: u64,
     /// The process that has it open, if the CLI's registry names one. Whether
@@ -53,11 +56,14 @@ pub struct Found {
     pub jobs: Vec<u32>,
 }
 
+/// A title, and whether a person chose it.
+type Title = (String, bool);
+
 /// What was worked out about each transcript, and what it was worked out from,
 /// so a file that has not been written to is not read again.
 #[derive(Default)]
 pub struct Cache {
-    seen: HashMap<PathBuf, (SystemTime, u64, Option<String>)>,
+    seen: HashMap<PathBuf, (SystemTime, u64, Option<Title>)>,
 }
 
 /// The directory the CLI keeps its state in: `CLAUDE_CONFIG_DIR`, else `.claude`
@@ -129,13 +135,15 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
             Some((at, size, title)) if *at == modified && *size == len => title.clone(),
             _ => std::fs::read(&path)
                 .ok()
-                .and_then(|bytes| title_of(&String::from_utf8_lossy(&bytes))),
+                .and_then(|bytes| named_title_of(&String::from_utf8_lossy(&bytes))),
         };
         cache
             .seen
             .insert(path.clone(), (modified, len, title.clone()));
         still_there.push(path);
-        let Some(title) = title else { continue };
+        let Some((title, named)) = title else {
+            continue;
+        };
         let own = registry.iter().find(|e| e.id == id);
         found.push(Found {
             pid: own.map(|e| e.pid),
@@ -147,6 +155,7 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
                 .collect(),
             id,
             title,
+            named,
             updated: modified
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
@@ -156,6 +165,74 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
     cache.seen.retain(|path, _| still_there.contains(path));
     found.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
     found
+}
+
+/// Put one conversation away: its transcript, and the folder of tool output
+/// beside it, move out of the CLI's `projects` directory into
+/// `<config dir>/session-archive/<same folder name>/`, where `--resume` never
+/// looks. The same place and the same moves as the `archive-session` skill, so
+/// either can restore what the other put away.
+///
+/// **Nothing is deleted.** If the archive already holds that conversation — it
+/// wrote to its old path again after an earlier archive — the new lines are
+/// appended to the archived copy, same id and later lines, rather than refusing
+/// for ever. `Ok(false)` is a conversation that never saved a transcript: there
+/// is nothing to put away.
+///
+/// The caller is responsible for the conversation not being open: a running
+/// CLI would write the transcript again at the path it was moved from.
+pub fn archive_in(config: &Path, folder: &str, id: &str) -> std::io::Result<bool> {
+    let Some(src_dir) = transcripts_dir(config, folder) else {
+        return Ok(false);
+    };
+    let transcript = src_dir.join(format!("{id}.jsonl"));
+    if !transcript.is_file() {
+        return Ok(false);
+    }
+    let name = src_dir.file_name().unwrap_or_default();
+    let dst_dir = config.join("session-archive").join(name);
+    std::fs::create_dir_all(&dst_dir)?;
+    let dst = dst_dir.join(format!("{id}.jsonl"));
+    let sidecar = src_dir.join(id);
+    if dst.exists() {
+        let mut kept = std::fs::read(&dst)?;
+        if kept.last().is_some_and(|b| *b != b'\n') {
+            kept.push(b'\n');
+        }
+        kept.extend(std::fs::read(&transcript)?);
+        std::fs::write(&dst, kept)?;
+        std::fs::remove_file(&transcript)?;
+        if sidecar.is_dir() {
+            copy_dir(&sidecar, &dst_dir.join(id))?;
+            std::fs::remove_dir_all(&sidecar)?;
+        }
+        return Ok(true);
+    }
+    if std::fs::rename(&transcript, &dst).is_err() {
+        std::fs::copy(&transcript, &dst)?;
+        std::fs::remove_file(&transcript)?;
+    }
+    if sidecar.is_dir() {
+        let to = dst_dir.join(id);
+        if std::fs::rename(&sidecar, &to).is_err() {
+            copy_dir(&sidecar, &to)?;
+            std::fs::remove_dir_all(&sidecar)?;
+        }
+    }
+    Ok(true)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 /// The directory for `folder`, matched without regard to case where the file
@@ -229,6 +306,11 @@ fn registry(config: &Path) -> Vec<Entry> {
 /// What to call a conversation, from its transcript: a name the person gave it,
 /// else the one the CLI made up, else the first thing they typed.
 pub fn title_of(transcript: &str) -> Option<String> {
+    named_title_of(transcript).map(|(title, _)| title)
+}
+
+/// The same, and whether it is a name a person gave.
+pub fn named_title_of(transcript: &str) -> Option<(String, bool)> {
     let mut custom = None;
     let mut generated = None;
     let mut first = None;
@@ -251,7 +333,11 @@ pub fn title_of(transcript: &str) -> Option<String> {
             first = typed(line);
         }
     }
-    custom.or(generated).or(first).map(|t| one_line(&t))
+    let named = custom.is_some();
+    custom
+        .or(generated)
+        .or(first)
+        .map(|t| (one_line(&t), named))
 }
 
 fn string_at(line: &str, key: &str) -> Option<String> {
@@ -365,6 +451,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn archiving_moves_the_transcript_and_its_folder_and_lists_it_no_more() {
+        let config = scratch("archive");
+        let folder = r"C:\work\app";
+        let dir = config.join("projects").join(slug(folder));
+        std::fs::create_dir_all(dir.join("aaa").join("tool-results")).unwrap();
+        std::fs::write(dir.join("aaa.jsonl"), "one\n").unwrap();
+        std::fs::write(dir.join("aaa").join("tool-results").join("x"), "out").unwrap();
+        std::fs::write(dir.join("bbb.jsonl"), "keep\n").unwrap();
+
+        assert!(archive_in(&config, folder, "aaa").unwrap());
+        let put = config.join("session-archive").join(slug(folder));
+        assert!(put.join("aaa.jsonl").is_file());
+        assert!(put.join("aaa").join("tool-results").join("x").is_file());
+        assert!(!dir.join("aaa.jsonl").exists() && !dir.join("aaa").exists());
+        assert!(dir.join("bbb.jsonl").is_file(), "and nothing else moves");
+
+        // It wrote to its old path again: the new lines join the archived ones.
+        std::fs::write(dir.join("aaa.jsonl"), "two\n").unwrap();
+        assert!(archive_in(&config, folder, "aaa").unwrap());
+        assert_eq!(
+            std::fs::read_to_string(put.join("aaa.jsonl")).unwrap(),
+            "one\ntwo\n"
+        );
+
+        assert!(
+            !archive_in(&config, folder, "never-saved").unwrap(),
+            "nothing to put away is not an error"
+        );
+        let _ = std::fs::remove_dir_all(&config);
     }
 
     #[test]

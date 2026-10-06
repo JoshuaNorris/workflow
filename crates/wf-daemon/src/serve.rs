@@ -311,6 +311,27 @@ impl Connection {
                 self.daemon.stop();
                 false
             }
+            // The row goes at once and every client hears that; what comes
+            // back here is only the case where it could not be put away.
+            Request::Archive { session } | Request::ArchiveAnyway { session } => {
+                let anyway = matches!(req, Request::ArchiveAnyway { .. });
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let done = tokio::task::spawn_blocking(move || {
+                        if anyway {
+                            daemon.archive_anyway(session)
+                        } else {
+                            daemon.archive(session)
+                        }
+                    })
+                    .await;
+                    if let Err(message) = trouble(done) {
+                        let _ = out.send(Event::Error { message }).await;
+                    }
+                });
+                true
+            }
             Request::Reclaim { worktree } => {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();

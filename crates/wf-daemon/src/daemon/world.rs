@@ -96,6 +96,20 @@ impl Daemon {
         let _ = self.deltas.send(Event::Upserted(row));
     }
 
+    /// Change what a session's row is called, broadcast only if it differs.
+    pub(crate) fn rename_session(&self, id: EntityId, name: &str) {
+        let mut world = self.world.lock().expect("world lock");
+        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
+            return;
+        };
+        if row.name == name {
+            return;
+        }
+        row.name = name.to_string();
+        let row = Entity::Session(row.clone());
+        let _ = self.deltas.send(Event::Upserted(row));
+    }
+
     /// Say which account a project belongs to, and whether that was somebody's
     /// choice. Written down when it changes: a choice must survive a restart,
     /// and a reading of the file is cheap to take again but saves the first

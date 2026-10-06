@@ -233,3 +233,60 @@ fn the_row_picked_up_follows_it_in() {
     assert_eq!(app.selected_label(), "last week's work");
     assert_eq!(attached(&app), Some(EntityId(9)), "{}", app.dump());
 }
+
+#[test]
+fn backspace_on_a_conversation_archives_it_without_asking() {
+    let mut app = app();
+    app.feed(&[Key::Down, Key::Down, Key::Backspace]);
+    assert_eq!(app.selected_label(), "last week's work");
+    assert!(
+        requests(&app).contains(&Request::Archive { session: SAVED }),
+        "{:?}",
+        requests(&app)
+    );
+    assert!(
+        app.model.overlays.is_empty(),
+        "no question first: {}",
+        app.dump()
+    );
+
+    // A running one is archived the same way; the daemon ends it first.
+    let mut app = self::app();
+    app.feed(&[Key::Down, Key::Backspace]);
+    assert!(
+        requests(&app).contains(&Request::Archive { session: RUNNING }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn backspace_on_one_open_elsewhere_asks_and_on_a_project_does_nothing() {
+    let mut app = app();
+    app.feed(&[Key::Down, Key::Down, Key::Down, Key::Backspace]);
+    assert_eq!(app.selected_label(), "in a terminal");
+    assert!(app.overlay_shows("looks open in another"), "{}", app.dump());
+    assert!(
+        requests(&app)
+            .iter()
+            .all(|r| !matches!(r, Request::Archive { .. } | Request::ArchiveAnyway { .. })),
+        "nothing is sent until they say yes: {:?}",
+        requests(&app)
+    );
+    app.feed(&[Key::Char('y')]);
+    assert!(
+        requests(&app).contains(&Request::ArchiveAnyway { session: ELSEWHERE }),
+        "{:?}",
+        requests(&app)
+    );
+
+    let mut app = self::app();
+    app.feed(&[Key::Backspace]);
+    assert!(
+        requests(&app)
+            .iter()
+            .all(|r| !matches!(r, Request::Archive { .. })),
+        "a project is not a conversation: {:?}",
+        requests(&app)
+    );
+}

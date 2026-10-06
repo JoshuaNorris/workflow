@@ -20,3 +20,8 @@ start-release = "run -p wf-tui --release"
 # `cargo lint` — what has to pass before a commit: clippy over the tests and
 # the binary too, warnings fatal.
 lint = "clippy --all-targets --all-features -- -D warnings"
+
+# `cargo rebuild` — stop a daemon left running, build, then start the app. A
+# plain `cargo build` fails on Windows while wf-daemon.exe is still running,
+# and the daemon is built to outlive the TUI. See crates/xtask.
+rebuild = "run -q -p xtask -- rebuild"

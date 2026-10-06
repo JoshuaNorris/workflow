@@ -220,6 +220,9 @@ pub enum Action {
     NewTask,
     /// Say something to the selected session without taking its pane.
     Prompt,
+    /// Backspace: put the selected conversation away. Its row goes at once and
+    /// the daemon moves it out of `--resume`'s list in the background.
+    Archive,
     /// Point the app at another folder. It stays pointed at it, restarts
     /// included.
     AddProject,
@@ -267,6 +270,7 @@ impl Action {
             Action::Jump => "jump to",
             Action::NewTask => "new task",
             Action::Prompt => "say something",
+            Action::Archive => "archive",
             Action::AddProject => "add a project",
             Action::Forget => "forget this project",
             Action::SetAccount => "choose this project's account",

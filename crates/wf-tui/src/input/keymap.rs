@@ -55,6 +55,10 @@ const DEFAULT: &[Binding] = &[
     // happens behind `/`.
     bind(KeyChord::char('n'), Action::NewTask),
     bind(KeyChord::char('p'), Action::Prompt),
+    // Backspace puts a conversation away. Not a letter, so mistyping a name
+    // cannot do it, and it is undone by `restore`, not by pressing it again —
+    // which is why it is one key with no question: nothing is deleted.
+    bind(KeyChord::plain(Key::Backspace), Action::Archive),
     // And the letter M2 adds. Pointing the app at a folder is the first thing
     // anyone does with it and there is no arrow for it, which is the rule
     // below. Forgetting a project and stopping the daemon are in the jump list

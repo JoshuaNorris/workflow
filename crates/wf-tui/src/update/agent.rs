@@ -79,6 +79,26 @@ pub fn pick_up(m: &mut Model, fx: &mut Vec<Effect>) -> bool {
     }
 }
 
+/// Backspace on a conversation: put it away. No question first — nothing is
+/// deleted, and the row going at once is the point. Anything but a
+/// conversation is left alone, so the key cannot remove a project by accident.
+/// One open in another window is explained rather than attempted, the same
+/// answer picking it up gives.
+pub fn archive(m: &mut Model, fx: &mut Vec<Effect>) {
+    let Some(session) = selected(m, NodeKind::Session) else {
+        return;
+    };
+    if m.selected_session_status() == Some(ELSEWHERE) {
+        m.overlays.push(Box::new(Confirm::ask(
+            "open elsewhere",
+            "That conversation looks open in another window. Archive it anyway?",
+            Effect::Send(Request::ArchiveAnyway { session }),
+        )));
+        return;
+    }
+    fx.push(Effect::Send(Request::Archive { session }));
+}
+
 /// Choose the Claude account the project runs as. The accounts file decides
 /// until somebody does, and a blank answer gives the decision back to it.
 pub fn set_account(m: &mut Model) {
