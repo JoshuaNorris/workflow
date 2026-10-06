@@ -44,7 +44,7 @@ pub struct Found {
     /// The process that has it open, if the CLI's registry names one. Whether
     /// that process is still there is for the caller to ask; this layer holds
     /// no handle to a process and the registry keeps stale entries.
-    pub pid: Option<u32>,
+    pub pid: Option<Proc>,
     /// The conversation this one was parked from, when the registry says the
     /// CLI moved another conversation's work into a background job and this is
     /// that job. It is the same conversation continuing under a new id — resuming
@@ -53,7 +53,22 @@ pub struct Found {
     /// The pids of background jobs the CLI parked this conversation's work in.
     /// A conversation with one running is open somewhere even when its own
     /// process is the one that has gone.
-    pub jobs: Vec<u32>,
+    pub jobs: Vec<Proc>,
+}
+
+/// A process the CLI's registry names: its id, and when it started.
+///
+/// **The id alone is not the process.** An entry the CLI never got to delete
+/// (a window closed hard, a crash) keeps naming an id that the system then
+/// hands to some unrelated program. The start time is what tells the two
+/// apart, and the CLI writes it for exactly that reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: u32,
+    /// The process's creation time as the CLI recorded it (on Windows, a
+    /// `FILETIME`). `None` when the entry has none, which is then taken on the
+    /// id's word.
+    pub start: Option<u64>,
 }
 
 /// A title, and whether a person chose it.
@@ -146,12 +161,12 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
         };
         let own = registry.iter().find(|e| e.id == id);
         found.push(Found {
-            pid: own.map(|e| e.pid),
+            pid: own.map(Entry::proc),
             parked_from: own.and_then(parent_of).map(|p| p.id.clone()),
             jobs: registry
                 .iter()
                 .filter(|e| parent_of(e).is_some_and(|p| p.id == id))
-                .map(|e| e.pid)
+                .map(Entry::proc)
                 .collect(),
             id,
             title,
@@ -259,10 +274,22 @@ fn transcripts_dir(config: &Path, folder: &str) -> Option<PathBuf> {
 struct Entry {
     id: String,
     pid: u32,
+    /// `procStart`: when that process started, so a reused id is not mistaken
+    /// for it.
+    start: Option<u64>,
     /// Set on a background job: its id.
     job: Option<String>,
     /// Set on a process that parked its work in a background job: that job's id.
     parked_job: Option<String>,
+}
+
+impl Entry {
+    fn proc(&self) -> Proc {
+        Proc {
+            pid: self.pid,
+            start: self.start,
+        }
+    }
 }
 
 /// Every process the CLI's registry says is open, and what it says about each.
@@ -296,6 +323,8 @@ fn registry(config: &Path) -> Vec<Entry> {
         all.push(Entry {
             id: id.to_string(),
             pid,
+            // Written as a string of digits.
+            start: text_of("procStart").and_then(|s| s.parse().ok()),
             job: text_of("jobId"),
             parked_job: text_of("parkedJobId"),
         });
@@ -504,7 +533,7 @@ mod tests {
         let mut cache = Cache::default();
         let mut now: Vec<_> = list_in(&config, folder, &mut cache)
             .into_iter()
-            .map(|f| (f.id, f.title, f.pid))
+            .map(|f| (f.id, f.title, f.pid.map(|p| p.pid)))
             .collect();
         now.sort();
         assert_eq!(
@@ -550,7 +579,10 @@ mod tests {
         let get = |id: &str| all.iter().find(|f| f.id == id).expect("listed").clone();
         assert_eq!(get("child").parked_from.as_deref(), Some("parent"));
         assert_eq!(get("parent").parked_from, None);
-        assert_eq!(get("parent").jobs, [20]);
+        assert_eq!(
+            get("parent").jobs.iter().map(|p| p.pid).collect::<Vec<_>>(),
+            [20]
+        );
         assert_eq!(get("other").parked_from, None);
         assert!(get("other").jobs.is_empty());
         let _ = std::fs::remove_dir_all(&config);

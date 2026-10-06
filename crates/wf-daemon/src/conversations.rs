@@ -288,7 +288,10 @@ impl Daemon {
             }
             // Its own process, or a background job its work was parked in.
             let open = f.pid.into_iter().chain(f.jobs.iter().copied());
-            let state = if open.into_iter().any(contain::alive) {
+            let state = if open
+                .into_iter()
+                .any(|p| contain::is_process(p.pid, p.start))
+            {
                 status::ELSEWHERE
             } else {
                 status::PAST
@@ -591,6 +594,50 @@ mod tests {
         s.daemon.archive_anyway(row.id).unwrap();
         assert!(!has_row(&s, row.id));
         assert!(!s.transcripts().join("live.jsonl").is_file());
+        s.clean_up();
+    }
+
+    /// The creation time of this very process, as the CLI would have recorded it.
+    #[cfg(windows)]
+    fn own_start() -> u64 {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut created, mut a, mut b, mut c) = (zero, zero, zero, zero);
+        // SAFETY: the pseudo-handle for this process needs no closing, and the
+        // four out-parameters are live locals.
+        let ok =
+            unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut a, &mut b, &mut c) };
+        assert_ne!(ok, 0);
+        u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_entry_whose_id_now_belongs_to_another_program_is_not_open_elsewhere() {
+        let s = Setup::new("reused-id");
+        s.write("live", "closed hard last week");
+        std::fs::create_dir_all(s.config.join("sessions")).unwrap();
+        let entry = |start: u64| {
+            format!(
+                "{{\"pid\":{},\"sessionId\":\"live\",\"procStart\":\"{start}\"}}",
+                std::process::id()
+            )
+        };
+        let path = s.config.join("sessions").join("1.json");
+
+        // The id is running, but it was started long after the entry says.
+        std::fs::write(&path, entry(1)).unwrap();
+        s.daemon.scan_conversations();
+        assert_eq!(s.rows()[0].status, status::PAST);
+
+        // The same id and the start time it really has: genuinely open.
+        std::fs::write(&path, entry(own_start())).unwrap();
+        s.daemon.scan_conversations();
+        assert_eq!(s.rows()[0].status, status::ELSEWHERE);
         s.clean_up();
     }
 

@@ -188,6 +188,16 @@ impl Hold {
     }
 }
 
+/// Whether the process a registry entry names is still there: running, and
+/// the same one — started when the entry says, not some later program that was
+/// handed the id. Without a start time, running is all that can be asked.
+///
+/// Only Windows checks the time: it is the one place the CLI writes a creation
+/// time this can be compared with, and the one where ids come round fast.
+pub fn is_process(pid: u32, start: Option<u64>) -> bool {
+    Inner::is_process(pid, start)
+}
+
 /// Whether a process is still running. **Nothing in the daemon's own logic may
 /// depend on this** — it exists so the containment test can ask about a
 /// grandchild it never spawned itself, which is the only way to prove the

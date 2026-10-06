@@ -65,6 +65,10 @@ impl Inner {
         unsafe { libc::killpg(group, signal) };
     }
 
+    pub fn is_process(pid: u32, _start: Option<u64>) -> bool {
+        Self::alive(pid)
+    }
+
     pub fn alive(pid: u32) -> bool {
         // SAFETY: signal 0 delivers nothing and only asks whether the
         // process is there.

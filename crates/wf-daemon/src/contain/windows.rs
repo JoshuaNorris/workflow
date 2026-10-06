@@ -289,6 +289,35 @@ impl Inner {
         counts.ActiveProcesses
     }
 
+    pub fn is_process(pid: u32, start: Option<u64>) -> bool {
+        // SAFETY: plain Win32 on a pid; the handle is closed before
+        // returning and nothing is read unless the call succeeded.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let running = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
+            let same = match start {
+                None => true,
+                Some(start) => {
+                    let zero = FILETIME {
+                        dwLowDateTime: 0,
+                        dwHighDateTime: 0,
+                    };
+                    let (mut created, mut a, mut b, mut c) = (zero, zero, zero, zero);
+                    GetProcessTimes(handle, &mut created, &mut a, &mut b, &mut c) != 0
+                        && (u64::from(created.dwHighDateTime) << 32
+                            | u64::from(created.dwLowDateTime))
+                            == start
+                }
+            };
+            CloseHandle(handle);
+            running && same
+        }
+    }
+
     pub fn alive(pid: u32) -> bool {
         // SAFETY: plain Win32 on a pid; the handle is closed before
         // returning and nothing is read unless the call succeeded.
