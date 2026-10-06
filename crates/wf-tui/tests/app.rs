@@ -42,6 +42,7 @@ async fn it_draws_before_anything_happens_and_leaves_when_asked() {
     let (tx, mut rx) = mpsc::channel(8);
     tx.send(Msg::Key(Key::Down.into())).await.unwrap();
     tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
+    tx.send(Msg::Key(Key::Char('y').into())).await.unwrap();
 
     let mut app = app();
     run(&mut app, &mut terminal, &mut rx, &mut no_modes)
@@ -79,6 +80,7 @@ async fn a_burst_of_messages_all_land_before_it_quits() {
         tx.send(Msg::Key(Key::Down.into())).await.unwrap();
     }
     tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
+    tx.send(Msg::Key(Key::Char('y').into())).await.unwrap();
 
     let mut app = app();
     run(&mut app, &mut terminal, &mut rx, &mut no_modes)
@@ -345,6 +347,7 @@ async fn the_loop_carries_a_repaint_out_and_draws_in_the_same_turn() {
         .await
         .unwrap();
     tx.send(Msg::Key(Key::Esc.into())).await.unwrap();
+    tx.send(Msg::Key(Key::Char('y').into())).await.unwrap();
 
     let seen = RefCell::new(Vec::new());
     let mut modes = |_: &mut TestBackend, how| {

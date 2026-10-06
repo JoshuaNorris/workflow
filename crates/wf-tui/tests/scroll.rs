@@ -124,7 +124,7 @@ fn esc_goes_back_to_live_before_it_quits() {
     assert!(!app.shows("lines back"));
     assert!(app.line_containing("esc").contains("quit"));
 
-    app.feed(&[Key::Esc]);
+    app.feed(&[Key::Esc, Key::Char('y')]);
     assert!(app.quit_requested());
 }
 

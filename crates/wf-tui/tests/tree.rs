@@ -103,7 +103,22 @@ fn esc_is_the_only_way_out() {
     assert!(!app.quit_requested());
 
     app.feed(&[Key::Esc]);
+    assert!(!app.quit_requested(), "Esc asks first");
+    assert!(app.shows("Quit?"));
+    app.feed(&[Key::Char('y')]);
     assert!(app.quit_requested());
+}
+
+#[test]
+fn esc_asks_before_quitting_and_can_be_backed_out_of() {
+    for back_out in [Key::Esc, Key::Enter, Key::Char('n')] {
+        let mut app = App::new(90, 24);
+        app.feed(&[Key::Esc]);
+        assert!(app.shows("Quit?"));
+        app.feed(&[back_out]);
+        assert!(!app.shows("Quit?"), "{back_out:?} closes the question");
+        assert!(!app.quit_requested(), "{back_out:?} does not quit");
+    }
 }
 
 #[test]

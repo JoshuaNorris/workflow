@@ -1521,6 +1521,15 @@ except for a conversation written to again after being put away. The list says "
 **Not built.** Choosing several at once, searching the list, and putting the cursor on the restored row when it
 returns (it appears in its project's list, but the cursor stays where it was).
 
+**M3.18 — Esc asks before it quits.** ✔ **DONE 2026-10-05** *(not in the original plan; Josh asked for it.)*
+
+| Entry | What was built |
+|---|---|
+| Esc on the tree | Opens a small "quit" question instead of leaving. `y` quits; Esc, Enter and `n` close it and leave the app running. Enter is not yes, for the same reason as the put-away question: it is the key people press to get through a dialog. |
+| Unchanged | Esc on a scrolled-back pane still goes to the live screen, and in an overlay or while carrying a project it still does that thing's own job; only the Esc that would have quit asks. `stop everything and quit` is a separate path and still asks its own question. |
+
+**Diverged from the ask.** None; the question reuses the existing confirmation panel rather than a new overlay. Tests that fed Esc and waited for the loop to end now send `y` as well.
+
 ---
 
 ## Seams

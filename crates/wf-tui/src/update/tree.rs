@@ -8,6 +8,7 @@
 use crate::input::Action;
 use crate::model::Model;
 use crate::msg::{Effect, Repaint};
+use crate::overlay::Confirm;
 
 use super::{agent, overlay, pane, projects};
 
@@ -32,9 +33,15 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         // Esc on a pane scrolled back is "take me back", not "quit": the wheel
         // puts people in history without their deciding to, and an app that
         // exits on the key they reach for to get out of it is a trap.
+        // And when it is "quit", it asks first: the key is also the one people
+        // press to dismiss things, so one stray Esc should not end the app.
         Action::Quit => {
             if !pane::to_live(m) {
-                fx.push(Effect::Quit);
+                m.overlays.push(Box::new(Confirm::ask(
+                    "quit",
+                    "Quit? Anything running in the background keeps running.",
+                    Effect::Quit,
+                )));
             }
         }
         // The loop owns the terminal, so all this can do is say so. The same
