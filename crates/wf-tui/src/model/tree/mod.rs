@@ -178,22 +178,30 @@ impl Tree {
 
     pub fn select_next(&mut self) {
         let i = self.selected_index();
-        if i + 1 < self.rows.len() {
-            self.selected = self.rows[i + 1].id;
+        let after = self.rows.get(i + 1..).unwrap_or_default();
+        if let Some(row) = after.iter().find(|r| r.kind != NodeKind::Divider) {
+            self.selected = row.id;
         }
     }
 
     pub fn select_prev(&mut self) {
         let i = self.selected_index();
-        if i > 0 {
-            self.selected = self.rows[i - 1].id;
+        if let Some(row) = self.rows[..i]
+            .iter()
+            .rev()
+            .find(|r| r.kind != NodeKind::Divider)
+        {
+            self.selected = row.id;
         }
     }
 
-    /// Select the `index`th visible row, if there is one.
+    /// Select the `index`th visible row, if there is one. The divider is a
+    /// row to draw, not a place to stand, so a click on it does nothing.
     pub fn select_row(&mut self, index: usize) {
         if let Some(row) = self.rows.get(index) {
-            self.selected = row.id;
+            if row.kind != NodeKind::Divider {
+                self.selected = row.id;
+            }
         }
     }
 
@@ -321,7 +329,16 @@ impl Tree {
         let max_scroll = self.rows.len().saturating_sub(height);
         self.scroll = self.scroll.saturating_add_signed(delta).min(max_scroll);
         let last = (self.scroll + height).min(self.rows.len()) - 1;
-        let selected = self.selected_index().clamp(self.scroll, last);
+        let mut selected = self.selected_index().clamp(self.scroll, last);
+        if self.rows[selected].kind == NodeKind::Divider {
+            // Never stranded on the line: the row after it, or the one before
+            // when the line is the last thing there is.
+            selected = if selected + 1 < self.rows.len() {
+                selected + 1
+            } else {
+                selected - 1
+            };
+        }
         self.selected = self.rows[selected].id;
     }
 

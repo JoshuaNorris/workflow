@@ -17,6 +17,10 @@ pub enum NodeKind {
     Project,
     Worktree,
     Session,
+    /// The line between the projects that want attention and the ones that
+    /// do not. It takes a row so the scroll and the click maths stay in rows,
+    /// but it is never somewhere the cursor can be.
+    Divider,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +102,11 @@ impl TreeBuilder {
     pub fn session(&mut self, parent: NodeId, label: &str, status: StatusId) -> NodeId {
         let key = self.nodes.len() as u64;
         self.keyed(key, Some(parent), NodeKind::Session, label, Some(status))
+    }
+
+    /// The line between two groups of projects, as a root of its own.
+    pub fn divider(&mut self) -> NodeId {
+        self.keyed(u64::MAX, None, NodeKind::Divider, "", None)
     }
 
     /// Any node, with a key of the caller's choosing. A node without a parent

@@ -173,6 +173,7 @@ fn selection_spans(m: &Model, room: usize) -> Vec<Span<'static>> {
         NodeKind::Project => "project",
         NodeKind::Worktree => "worktree",
         NodeKind::Session => "session",
+        NodeKind::Divider => return Vec::new(),
     };
     let status = row.status.map(|id| m.harness.status(id));
     let fixed = kind.chars().count()

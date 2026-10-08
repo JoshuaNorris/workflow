@@ -68,23 +68,50 @@ impl World {
 
     /// Move a project one place up or down the list. False at either end, or
     /// for something that is not a project.
-    pub fn shift_project(&mut self, id: EntityId, down: bool) -> bool {
+    ///
+    /// "Place" means among the projects on its side of the line: the next one
+    /// in the same group. Swapping with a neighbour across the line would
+    /// change nothing anyone can see, because the sessions decide the side.
+    pub fn shift_project(
+        &mut self,
+        id: EntityId,
+        down: bool,
+        harness: &'static dyn Harness,
+        offline: bool,
+    ) -> bool {
         let Some(at) = self.order.iter().position(|p| *p == id) else {
             return false;
         };
+        let group = self.is_active(id, harness, offline);
+        let same = |i: &usize| self.is_active(self.order[*i], harness, offline) == group;
         let to = if down {
-            at + 1
+            (at + 1..self.order.len()).find(same)
         } else {
-            match at.checked_sub(1) {
-                Some(to) => to,
-                None => return false,
-            }
+            (0..at).rev().find(same)
         };
-        if to >= self.order.len() {
+        let Some(to) = to else {
             return false;
-        }
-        self.order.swap(at, to);
+        };
+        let moved = self.order.remove(at);
+        self.order.insert(to, moved);
         true
+    }
+
+    /// Whether this project has a session that is not waiting, as the tree
+    /// would draw it. Those projects sit above the line; a project with no
+    /// sessions, or only waiting ones, sits below it.
+    pub fn is_active(
+        &self,
+        project: EntityId,
+        harness: &'static dyn Harness,
+        offline: bool,
+    ) -> bool {
+        self.entities.values().any(|e| match e {
+            Entity::Session(s) if self.belongs_to(s.parent, project) => {
+                self.status_of(harness, s, offline) != crate::harness::WAITING
+            }
+            _ => false,
+        })
     }
 
     pub fn contains(&self, id: EntityId) -> bool {
@@ -153,32 +180,58 @@ impl World {
     /// checkout and [`World::checkout_of`] still finds it.
     pub fn tree(&self, harness: &'static dyn Harness, offline: bool) -> Tree {
         let mut b = TreeBuilder::new().harness(harness);
-        for p in self.order.iter().filter_map(|id| self.project(*id)) {
-            // Which account it runs as, beside its name: the same folder name
-            // under two accounts is two different lists.
-            let label = if p.account.is_empty() {
-                p.name.clone()
-            } else {
-                format!("{} ({})", p.name, p.account)
-            };
-            let node = b.keyed(p.id.0, None, NodeKind::Project, &label, None);
-            let mut sessions: Vec<&Session> = self
-                .entities
-                .values()
-                .filter_map(|e| match e {
-                    Entity::Session(s) if self.belongs_to(s.parent, p.id) => Some(s),
-                    _ => None,
-                })
-                .collect();
-            // Most recently moved first; ties are the newer row, which is the
-            // order a person started them in, backwards. `updated` is 0 for a
-            // row nobody dated, and those sink below ones somebody did.
-            sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
-            for s in sessions {
-                self.session_row(&mut b, harness, s, node, offline);
-            }
+        // Above the line: a project with a session that is not waiting. Below
+        // it: no sessions, or only waiting ones. Each side keeps the order the
+        // projects were put in, and the line is only drawn when both sides
+        // have something on them.
+        let (active, idle): (Vec<&Project>, Vec<&Project>) = self
+            .order
+            .iter()
+            .filter_map(|id| self.project(*id))
+            .partition(|p| self.is_active(p.id, harness, offline));
+        for p in &active {
+            self.project_rows(&mut b, harness, p, offline);
+        }
+        if !active.is_empty() && !idle.is_empty() {
+            b.divider();
+        }
+        for p in &idle {
+            self.project_rows(&mut b, harness, p, offline);
         }
         b.build()
+    }
+
+    /// A project and, under it, its conversations.
+    fn project_rows(
+        &self,
+        b: &mut TreeBuilder,
+        harness: &'static dyn Harness,
+        p: &Project,
+        offline: bool,
+    ) {
+        // Which account it runs as, beside its name: the same folder name
+        // under two accounts is two different lists.
+        let label = if p.account.is_empty() {
+            p.name.clone()
+        } else {
+            format!("{} ({})", p.name, p.account)
+        };
+        let node = b.keyed(p.id.0, None, NodeKind::Project, &label, None);
+        let mut sessions: Vec<&Session> = self
+            .entities
+            .values()
+            .filter_map(|e| match e {
+                Entity::Session(s) if self.belongs_to(s.parent, p.id) => Some(s),
+                _ => None,
+            })
+            .collect();
+        // Most recently moved first; ties are the newer row, which is the
+        // order a person started them in, backwards. `updated` is 0 for a
+        // row nobody dated, and those sink below ones somebody did.
+        sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
+        for s in sessions {
+            self.session_row(b, harness, s, node, offline);
+        }
     }
 
     /// Whether something's parent is this project, or a checkout of it.
@@ -194,15 +247,21 @@ impl World {
         node: crate::model::tree::NodeId,
         offline: bool,
     ) {
-        let status = if offline {
+        let status = self.status_of(harness, s, offline);
+        let row = b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
+        b.launched_with(row, s.permission_mode.as_deref());
+    }
+
+    /// What the tree draws for this session: the one answer both the dot and
+    /// the side of the line are read from.
+    fn status_of(&self, harness: &'static dyn Harness, s: &Session, offline: bool) -> StatusId {
+        if offline {
             harness.disconnected().id
         } else if s.waiting && covers(&s.status) {
             crate::harness::WAITING
         } else {
             resolve(harness, &s.status)
-        };
-        let row = b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
-        b.launched_with(row, s.permission_mode.as_deref());
+        }
     }
 }
 
@@ -329,16 +388,16 @@ mod tests {
     fn projects_are_listed_in_the_order_they_were_put_in() {
         let mut world = World::default();
         world.replace(vec![project(1, "a"), project(2, "b"), project(3, "c")]);
-        assert!(world.shift_project(EntityId(3), false));
-        assert!(world.shift_project(EntityId(3), false));
+        assert!(world.shift_project(EntityId(3), false, harness::BUILTIN, false));
+        assert!(world.shift_project(EntityId(3), false, harness::BUILTIN, false));
         let names: Vec<_> = labels(&world.tree(harness::BUILTIN, false))
             .into_iter()
             .map(|(_, l)| l)
             .collect();
         assert_eq!(names, ["c", "a", "b"]);
         // The ends are the ends.
-        assert!(!world.shift_project(EntityId(3), false));
-        assert!(!world.shift_project(EntityId(2), true));
+        assert!(!world.shift_project(EntityId(3), false, harness::BUILTIN, false));
+        assert!(!world.shift_project(EntityId(2), true, harness::BUILTIN, false));
         // A project added later starts at the bottom, wherever the rest are.
         world.upsert(project(4, "d"));
         assert_eq!(world.project_order().last(), Some(&EntityId(4)));

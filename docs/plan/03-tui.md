@@ -1541,6 +1541,16 @@ returns (it appears in its project's list, but the cursor stays where it was).
 
 **Diverged from the ask.** None. The mark is a flag drawn by the client rather than a new status the daemon sends, so the status machine is untouched and the rule for what it covers lives in one place.
 
+**M3.20 — Split the sessions panel at a line.** ✔ **DONE 2026-10-08** *(not in the original plan; Josh asked for it.)*
+
+| Entry | What was built |
+|---|---|
+| The line | Projects with at least one session that is not waiting (as the tree draws it) sit above a horizontal rule; projects with no sessions, or only waiting ones, sit below. A project crosses by itself when its sessions change. With nothing on one side there is no rule. |
+| Order | Each side keeps the order set with `m`. `m` and the arrows move a project among the projects on its own side (the next one in the same group), since the sessions decide which side it is on. |
+| The cursor | Up/Down step over the rule and a click on it does nothing. It is a row in the tree so scrolling and clicking stay in rows, but never a place the cursor can be. |
+
+**Diverged from the ask.** "Half" is not a 50/50 split: the rule sits where the two groups meet and each side takes the room it needs, so neither half is padded or forced to scroll while the other is empty. The offline view counts every session as disconnected, so everything sits above the line until the link is back.
+
 ---
 
 ## Seams

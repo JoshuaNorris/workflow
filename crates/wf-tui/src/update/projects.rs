@@ -202,7 +202,9 @@ pub fn shift(m: &mut Model, down: bool) {
     let Some(project) = project_of(m) else {
         return;
     };
-    if m.world.shift_project(project, down) {
+    if m.world
+        .shift_project(project, down, m.harness, m.link.is_down())
+    {
         m.rebuild_tree();
     }
 }

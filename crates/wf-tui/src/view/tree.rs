@@ -131,6 +131,10 @@ const ENOUGH_BADGE: usize = 8;
 
 fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     let theme = &m.theme;
+    if row.kind == NodeKind::Divider {
+        let rule = m.caps.pick('─', '-').to_string().repeat(width as usize);
+        return Line::styled(rule, theme.style(Role::Dim));
+    }
     // indent + twisty + dot + space
     let gutter = row.depth as usize * 2 + 4;
     let mut badges = badges(row, m);
@@ -258,5 +262,6 @@ fn label_style(row: &Row, theme: &Theme, is_selected: bool) -> Style {
         NodeKind::Project => theme.style(Role::Text).add_modifier(Modifier::BOLD),
         NodeKind::Worktree => theme.style(Role::Muted),
         NodeKind::Session => theme.style(Role::Text),
+        NodeKind::Divider => theme.style(Role::Dim),
     }
 }

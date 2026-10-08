@@ -499,18 +499,36 @@ fn the_tail_of_a_long_confirmation_is_on_the_screen() {
     );
 }
 
-/// Two projects, so there is an order to change: `workflow` (id 1) and
-/// `other` (id 4), with the first one's conversation under it.
-fn two_projects() -> App {
-    let mut entities = world();
-    entities.push(Entity::Project(Project {
-        id: EntityId(4),
-        name: "other".into(),
-        path: "C:/code/other".into(),
+/// A session in `parent`, in the given state.
+fn session_in(id: u64, parent: EntityId, name: &str, status: &str, waiting: bool) -> Entity {
+    Entity::Session(Session {
+        id: EntityId(id),
+        parent,
+        name: name.into(),
+        status: status.into(),
+        permission_mode: None,
+        waiting,
+        updated: 0,
+    })
+}
+
+fn project_named(id: u64, name: &str) -> Entity {
+    Entity::Project(Project {
+        id: EntityId(id),
+        name: name.into(),
+        path: format!("C:/code/{name}"),
         isolated: false,
         account: String::new(),
         pinned: false,
-    }));
+    })
+}
+
+/// Two projects, so there is an order to change: `workflow` (id 1) and
+/// `other` (id 4), each with a running conversation so both are above the line.
+fn two_projects() -> App {
+    let mut entities = world();
+    entities.push(project_named(4, "other"));
+    entities.push(session_in(5, EntityId(4), "second", "running", false));
     let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
     let mut app = App::with_model(model, 90, 24);
     app.send(Msg::Daemon(Event::Snapshot { entities }));
@@ -530,18 +548,27 @@ fn labels(app: &App) -> Vec<String> {
 #[test]
 fn m_picks_a_project_up_and_the_arrows_move_it_down_the_list() {
     let mut app = two_projects();
-    assert_eq!(labels(&app), ["workflow", "fix the tree", "other"]);
+    assert_eq!(
+        labels(&app),
+        ["workflow", "fix the tree", "other", "second"]
+    );
 
     app.feed(&[Key::Char('m')]);
     assert!(app.shows("moving a project"), "{}", app.dump());
     app.feed(&[Key::Down]);
     // The project carries its conversations with it, and the cursor stays on it.
-    assert_eq!(labels(&app), ["other", "workflow", "fix the tree"]);
+    assert_eq!(
+        labels(&app),
+        ["other", "second", "workflow", "fix the tree"]
+    );
     assert_eq!(app.selected_label(), "workflow");
 
     // Past the end it simply stays.
     app.feed(&[Key::Down]);
-    assert_eq!(labels(&app), ["other", "workflow", "fix the tree"]);
+    assert_eq!(
+        labels(&app),
+        ["other", "second", "workflow", "fix the tree"]
+    );
 
     // Nothing is sent until it is put down.
     assert!(requests(&app).is_empty(), "{:?}", requests(&app));
@@ -559,7 +586,10 @@ fn m_picks_a_project_up_and_the_arrows_move_it_down_the_list() {
 fn escape_puts_the_list_back_the_way_it_was() {
     let mut app = two_projects();
     app.feed(&[Key::Char('m'), Key::Down, Key::Esc]);
-    assert_eq!(labels(&app), ["workflow", "fix the tree", "other"]);
+    assert_eq!(
+        labels(&app),
+        ["workflow", "fix the tree", "other", "second"]
+    );
     assert!(requests(&app).is_empty(), "{:?}", requests(&app));
     // And Esc was only the end of the move, not a quit.
     assert!(!app.quit_requested());
@@ -570,7 +600,10 @@ fn while_a_project_is_held_other_keys_do_nothing() {
     let mut app = two_projects();
     app.feed(&[Key::Char('m'), Key::Char('a'), Key::Char('v'), Key::Left]);
     assert!(app.model.overlays.is_empty(), "{}", app.dump());
-    assert_eq!(labels(&app), ["workflow", "fix the tree", "other"]);
+    assert_eq!(
+        labels(&app),
+        ["workflow", "fix the tree", "other", "second"]
+    );
 }
 
 #[test]
@@ -586,7 +619,10 @@ fn the_order_the_daemon_announces_is_the_order_shown() {
     app.send(Msg::Daemon(Event::Ordered {
         projects: vec![EntityId(4), PROJECT],
     }));
-    assert_eq!(labels(&app), ["other", "workflow", "fix the tree"]);
+    assert_eq!(
+        labels(&app),
+        ["other", "second", "workflow", "fix the tree"]
+    );
 }
 
 #[test]
@@ -594,4 +630,78 @@ fn with_one_project_there_is_nothing_to_move() {
     let mut app = app();
     app.feed(&[Key::Char('m')]);
     assert!(app.overlay_shows("only one project"), "{}", app.dump());
+}
+
+/// Three projects: `busy` running, `parked` with only a waiting session, and
+/// `empty` with nothing at all.
+fn busy_parked_empty() -> App {
+    app_showing(vec![
+        project_named(1, "busy"),
+        session_in(2, EntityId(1), "working", "running", false),
+        project_named(3, "parked"),
+        session_in(4, EntityId(3), "later", "finished", true),
+        project_named(5, "empty"),
+    ])
+}
+
+#[test]
+fn projects_with_live_sessions_sit_above_the_line_and_the_rest_below() {
+    let app = busy_parked_empty();
+    assert_eq!(
+        labels(&app),
+        ["busy", "working", "", "parked", "later", "empty"],
+        "{}",
+        app.dump()
+    );
+}
+
+#[test]
+fn the_cursor_steps_over_the_line() {
+    let mut app = busy_parked_empty();
+    app.feed(&[Key::Down, Key::Down]);
+    assert_eq!(app.selected_label(), "parked", "{}", app.dump());
+    app.feed(&[Key::Up]);
+    assert_eq!(app.selected_label(), "working", "{}", app.dump());
+}
+
+#[test]
+fn with_everything_on_one_side_there_is_no_line() {
+    let app = app_showing(vec![project_named(1, "a"), project_named(2, "b")]);
+    assert_eq!(labels(&app), ["a", "b"]);
+}
+
+#[test]
+fn waking_the_last_waiting_session_moves_the_project_above_the_line() {
+    let mut app = busy_parked_empty();
+    app.send(Msg::Daemon(Event::Upserted(session_in(
+        4,
+        EntityId(3),
+        "later",
+        "running",
+        false,
+    ))));
+    assert_eq!(
+        labels(&app),
+        ["busy", "working", "parked", "later", "", "empty"],
+        "{}",
+        app.dump()
+    );
+}
+
+#[test]
+fn a_moved_project_stays_on_its_own_side_of_the_line() {
+    let mut app = app_showing(vec![
+        project_named(1, "busy"),
+        session_in(2, EntityId(1), "working", "running", false),
+        project_named(3, "empty"),
+        project_named(4, "also empty"),
+    ]);
+    // `empty` swaps with `also empty`, not with `busy` across the line.
+    app.feed(&[Key::Down, Key::Down, Key::Char('m'), Key::Down, Key::Enter]);
+    assert_eq!(
+        labels(&app),
+        ["busy", "working", "", "also empty", "empty"],
+        "{}",
+        app.dump()
+    );
 }
