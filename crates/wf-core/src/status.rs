@@ -35,6 +35,10 @@ pub const FINISHED: &str = "finished";
 pub const FAILED: &str = "failed";
 /// The process has gone.
 pub const TERMINATED: &str = "terminated";
+/// Marked by a person as waiting on something outside the app. Never sent by
+/// the daemon as a status: the row carries a flag, and the client draws this
+/// in place of the quiet states the flag covers.
+pub const WAITING: &str = "waiting";
 /// A conversation with nothing running: it is on disk and can be picked up.
 pub const PAST: &str = "saved";
 /// A conversation that is running in another window, which this app can list

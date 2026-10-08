@@ -48,6 +48,7 @@ fn session(id: EntityId, name: &str, status: &str) -> Entity {
         name: name.into(),
         status: status.into(),
         permission_mode: None,
+        waiting: false,
         // The list is newest first, so the earlier row is dated later: these
         // tests read "first" and "second" top to bottom.
         updated: 100 - id.0,

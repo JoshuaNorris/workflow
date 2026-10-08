@@ -279,6 +279,13 @@ impl Connection {
                 }
                 true
             }
+            Request::SetWaiting { session, on } => {
+                if !self.daemon.set_waiting(session, on) {
+                    let message = "that session is no longer there".to_string();
+                    return self.out.send(Event::Error { message }).await.is_ok();
+                }
+                true
+            }
             Request::OrderProjects { order } => {
                 self.daemon.order_projects(&order);
                 true

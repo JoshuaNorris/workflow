@@ -120,6 +120,14 @@ impl World {
         self.worktree(*parent)
     }
 
+    /// Whether this session carries the waiting mark, whatever it is drawn as.
+    pub fn is_waiting(&self, session: EntityId) -> bool {
+        matches!(
+            self.entities.get(&session),
+            Some(Entity::Session(Session { waiting: true, .. }))
+        )
+    }
+
     /// How many checkouts under this project this app cut, and so may put
     /// away. What the forget confirmation needs to know before it can offer
     /// anything: a project with none keeps the dialog it has always had.
@@ -188,12 +196,25 @@ impl World {
     ) {
         let status = if offline {
             harness.disconnected().id
+        } else if s.waiting && covers(&s.status) {
+            crate::harness::WAITING
         } else {
             resolve(harness, &s.status)
         };
         let row = b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
         b.launched_with(row, s.permission_mode.as_deref());
     }
+}
+
+/// The states a waiting mark paints over: the quiet ones. A session that is
+/// running, broken, asking for something, or gone says so instead, because
+/// hiding any of those behind a mark set earlier would hide the news.
+fn covers(status: &str) -> bool {
+    use wf_core::status;
+    matches!(
+        status,
+        status::FRESH | status::FINISHED | status::FINISHED_UNREAD | status::STALLED
+    )
 }
 
 /// The wire carries a status as a string; the harness's table holds
@@ -241,6 +262,7 @@ mod tests {
             name: name.into(),
             status: status.into(),
             permission_mode: None,
+            waiting: false,
             updated: 0,
         })
     }

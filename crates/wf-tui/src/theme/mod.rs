@@ -37,6 +37,9 @@ pub enum Role {
     /// Finished and *not yet seen*. Wants a human; must not be the colour a
     /// terminal teaches you to ignore (D4).
     Done,
+    /// Parked by the person: waiting on something outside the app. Purple, a
+    /// hue none of the status colours use.
+    Wait,
     /// Something is degraded but not broken.
     Warn,
     /// Something wants you now.
@@ -176,6 +179,7 @@ impl Theme {
             Role::Muted => p.muted,
             Role::Dim => p.dim,
             Role::Done => p.done,
+            Role::Wait => p.wait,
             Role::Warn => p.warn,
             Role::Err => p.err,
             Role::Edge => p.edge,

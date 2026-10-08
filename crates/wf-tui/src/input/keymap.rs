@@ -63,6 +63,10 @@ const DEFAULT: &[Binding] = &[
     // lists what has been put away; it only opens a list to choose from, so a
     // mistyped one costs an Esc.
     bind(KeyChord::char('u'), Action::Unarchive),
+    // Parking a session as waiting. A letter, by the rule below: no arrow says
+    // "I am waiting on this". It only flips a mark on the row under the cursor
+    // and `w` again flips it back, so a mistyped one costs one more press.
+    bind(KeyChord::char('w'), Action::Waiting),
     // And the letter M2 adds. Pointing the app at a folder is the first thing
     // anyone does with it and there is no arrow for it, which is the rule
     // below. Forgetting a project and stopping the daemon are in the jump list

@@ -73,8 +73,30 @@ impl Daemon {
             return;
         }
         row.status = status.to_string();
+        // Working again is the end of waiting: the mark said "nothing is
+        // happening here", and that stopped being true.
+        if status == wf_core::status::RUNNING {
+            row.waiting = false;
+        }
         let row = Entity::Session(row.clone());
         let _ = self.deltas.send(Event::Upserted(row));
+    }
+
+    /// Mark a session as waiting on something outside the app, or clear it.
+    /// Kept on the row, so it lasts as long as the daemon does and a client
+    /// that reconnects hears it with the snapshot. False for a row that is
+    /// not a session.
+    pub fn set_waiting(&self, id: EntityId, on: bool) -> bool {
+        let mut world = self.world.lock().expect("world lock");
+        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
+            return false;
+        };
+        if row.waiting != on {
+            row.waiting = on;
+            let row = Entity::Session(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+        }
+        true
     }
 
     /// Bring a conversation's row up to date with what is on disk: what it is
@@ -322,4 +344,54 @@ impl Daemon {
 /// when the daemon does.
 fn outlives_us(entity: &Entity) -> bool {
     matches!(entity, Entity::Project(_) | Entity::Worktree(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::Daemon;
+    use std::sync::Arc;
+    use wf_core::proto::Session;
+    use wf_core::status;
+
+    fn with_session(daemon: &Arc<Daemon>) -> EntityId {
+        daemon.insert_entity(|id| {
+            Entity::Session(Session {
+                id,
+                parent: EntityId(0),
+                name: "s".into(),
+                status: status::FINISHED_UNREAD.into(),
+                permission_mode: None,
+                updated: 0,
+                waiting: false,
+            })
+        })
+    }
+
+    fn waiting(daemon: &Arc<Daemon>, id: EntityId) -> bool {
+        daemon.with_world(|rows| {
+            rows.iter()
+                .any(|e| matches!(e, Entity::Session(s) if s.id == id && s.waiting))
+        })
+    }
+
+    #[test]
+    fn the_mark_is_kept_until_the_session_starts_working_again() {
+        let daemon = Daemon::new();
+        let id = with_session(&daemon);
+        assert!(daemon.set_waiting(id, true));
+        assert!(waiting(&daemon, id));
+
+        // Other news does not take it off; working again does.
+        daemon.set_status(id, status::FINISHED);
+        assert!(waiting(&daemon, id));
+        daemon.set_status(id, status::RUNNING);
+        assert!(!waiting(&daemon, id));
+    }
+
+    #[test]
+    fn marking_something_that_is_not_a_session_says_so() {
+        let daemon = Daemon::new();
+        assert!(!daemon.set_waiting(EntityId(404), true));
+    }
 }

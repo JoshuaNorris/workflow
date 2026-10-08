@@ -226,6 +226,9 @@ pub enum Action {
     /// `u`: list the conversations this project has had put away, recent ones
     /// first, and bring the chosen one back as a row.
     Unarchive,
+    /// `w`: mark the selected session as waiting on something outside the app,
+    /// or take the mark off again.
+    Waiting,
     /// Point the app at another folder. It stays pointed at it, restarts
     /// included.
     AddProject,
@@ -287,6 +290,7 @@ impl Action {
             Action::Prompt => "say something",
             Action::Archive => "archive",
             Action::Unarchive => "bring back an archived conversation",
+            Action::Waiting => "mark as waiting",
             Action::AddProject => "add a project",
             Action::Forget => "forget this project",
             Action::SetAccount => "choose this project's account",

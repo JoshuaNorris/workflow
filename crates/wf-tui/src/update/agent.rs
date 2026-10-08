@@ -11,7 +11,7 @@
 
 use wf_core::proto::{EntityId, Request};
 
-use crate::harness::{ELSEWHERE, PAST, RECLAIM, START_AGAIN};
+use crate::harness::{has_a_screen, ELSEWHERE, PAST, RECLAIM, START_AGAIN};
 use crate::model::tree::{NodeId, NodeKind};
 use crate::model::Model;
 use crate::msg::Effect;
@@ -97,6 +97,20 @@ pub fn archive(m: &mut Model, fx: &mut Vec<Effect>) {
         return;
     }
     fx.push(Effect::Send(Request::Archive { session }));
+}
+
+/// `w`: mark the selected conversation as waiting, or clear the mark. Anything
+/// but a live conversation is left alone: a saved one has nothing running to
+/// wait on, and a project is not a conversation.
+pub fn toggle_waiting(m: &mut Model, fx: &mut Vec<Effect>) {
+    let Some(session) = selected(m, NodeKind::Session) else {
+        return;
+    };
+    if !has_a_screen(m.selected_session_status()) {
+        return;
+    }
+    let on = !m.world.is_waiting(session);
+    fx.push(Effect::Send(Request::SetWaiting { session, on }));
 }
 
 /// Choose the Claude account the project runs as. The accounts file decides

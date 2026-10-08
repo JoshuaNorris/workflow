@@ -323,6 +323,7 @@ impl Daemon {
                             name: f.title.clone(),
                             status: state.to_string(),
                             permission_mode: None,
+                            waiting: false,
                             updated: f.updated,
                         })
                     });

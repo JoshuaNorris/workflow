@@ -55,6 +55,7 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::Prompt => agent::prompt(m),
         Action::Archive => agent::archive(m, fx),
         Action::Unarchive => projects::unarchive(m, fx),
+        Action::Waiting => agent::toggle_waiting(m, fx),
         Action::AddProject => projects::add(m),
         Action::Forget => projects::forget(m),
         Action::ToggleIsolated => agent::toggle_isolated(m),

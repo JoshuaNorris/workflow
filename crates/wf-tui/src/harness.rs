@@ -182,6 +182,7 @@ pub const FINISHED: StatusId = status::FINISHED;
 pub const FAILED: StatusId = status::FAILED;
 pub const TERMINATED: StatusId = status::TERMINATED;
 pub const DISCONNECTED: StatusId = status::DISCONNECTED;
+pub const WAITING: StatusId = status::WAITING;
 pub const FRESH: StatusId = status::FRESH;
 pub const PAST: StatusId = status::PAST;
 pub const ELSEWHERE: StatusId = status::ELSEWHERE;
@@ -247,6 +248,19 @@ const CLAUDE_CODE_STATUSES: &[StatusKind] = &[
         glyph: Glyph {
             unicode: '◐',
             ascii: '>',
+        },
+    },
+    StatusKind {
+        // Between "done" and "done, seen": it is the person's own mark, so it
+        // is not news, but it is a session they said they are coming back to,
+        // which is more than a finished one nobody cares about.
+        id: WAITING,
+        label: "waiting",
+        rank: 2,
+        role: Role::Wait,
+        glyph: Glyph {
+            unicode: '●',
+            ascii: '~',
         },
     },
     StatusKind {

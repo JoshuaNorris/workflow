@@ -1530,6 +1530,17 @@ returns (it appears in its project's list, but the cursor stays where it was).
 
 **Diverged from the ask.** None; the question reuses the existing confirmation panel rather than a new overlay. Tests that fed Esc and waited for the loop to end now send `y` as well.
 
+**M3.19 — Mark a session as waiting.** ✔ **DONE 2026-10-08** *(not in the original plan; Josh asked for it.)*
+
+| Entry | What was built |
+|---|---|
+| `w` on a session | Marks it as waiting on something outside the app; `w` again clears it. Only a live conversation can be marked: a saved one has nothing running to wait on, and a project is not a conversation. |
+| The circle | Purple, its own colour, ranked just under "done". It is drawn over the quiet states only (fresh, done, done-seen, gone quiet). Running, needs you, broken and stopped keep their own circle, so a mark set earlier cannot hide bad news. |
+| Auto-clear | The daemon drops the mark when the session starts working again. |
+| Where it lives | A flag on the session's row, held by the daemon, so it outlasts closing the app and reaches a reconnecting client with the snapshot. It is not written to disk, like the rest of a session: a daemon restart ends the sessions anyway. |
+
+**Diverged from the ask.** None. The mark is a flag drawn by the client rather than a new status the daemon sends, so the status machine is untouched and the rule for what it covers lives in one place.
+
 ---
 
 ## Seams

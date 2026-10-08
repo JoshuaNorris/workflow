@@ -43,6 +43,7 @@ fn world() -> Vec<Entity> {
             name: "fix the tree".into(),
             status: "running".into(),
             permission_mode: None,
+            waiting: false,
             updated: 0,
         }),
     ]

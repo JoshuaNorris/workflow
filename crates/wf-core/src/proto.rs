@@ -87,6 +87,12 @@ pub struct Session {
     /// for the same reason as the rest.
     #[serde(default)]
     pub updated: u64,
+    /// Whether somebody marked this one as waiting on something outside the
+    /// app. The daemon holds it and drops it when the session starts working
+    /// again; what it looks like, and what outranks it, is the client's to
+    /// decide. A default on the wire for the same reason as the rest.
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -194,6 +200,13 @@ pub enum Request {
         project: EntityId,
         id: String,
     },
+    /// Mark a session as waiting on something outside the app, or take the mark
+    /// off. The daemon also takes it off by itself when the session starts
+    /// working again.
+    SetWaiting {
+        session: EntityId,
+        on: bool,
+    },
     /// Put a worktree away: end its sessions, then remove the checkout. Refused
     /// for a worktree we did not create.
     Reclaim {
@@ -299,6 +312,7 @@ impl Request {
             // still at the screen and presses it again.
             Request::ListArchived { .. } => Keep::WhileConnected,
             Request::Unarchive { .. } => Keep::UntilSent("bringing that conversation back"),
+            Request::SetWaiting { .. } => Keep::UntilSent("marking that session as waiting"),
             Request::Reclaim { .. } => Keep::UntilSent("putting that checkout away"),
             Request::AddProject { .. } => Keep::UntilSent("adding that project"),
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),

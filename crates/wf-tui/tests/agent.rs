@@ -61,6 +61,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             name: "fix the tree".into(),
             status: "running".into(),
             permission_mode: Some("acceptEdits".into()),
+            waiting: false,
             updated: 0,
         }),
         Entity::Session(Session {
@@ -69,6 +70,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             name: "read the plan".into(),
             status: "fresh".into(),
             permission_mode: None,
+            waiting: false,
             updated: 0,
         }),
         Entity::Session(Session {
@@ -77,6 +79,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             name: "tidy the notes".into(),
             status: "fresh".into(),
             permission_mode: None,
+            waiting: false,
             updated: 0,
         }),
     ]
@@ -321,6 +324,7 @@ fn the_session_this_client_started_is_the_one_it_ends_up_on() {
         name: "the new one".into(),
         status: "fresh".into(),
         permission_mode: None,
+        waiting: false,
         updated: 0,
     }))));
     app.draw();
@@ -411,6 +415,7 @@ fn a_session_in_auto_mode_says_so() {
                 name: "fix the tree".into(),
                 status: "running".into(),
                 permission_mode: Some("auto".into()),
+                waiting: false,
                 updated: 0,
             }),
         ],
@@ -500,6 +505,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 name: "fix the tree".into(),
                 status: "running".into(),
                 permission_mode: Some("someUnheardOfMode".into()),
+                waiting: false,
                 updated: 0,
             }),
         ],
