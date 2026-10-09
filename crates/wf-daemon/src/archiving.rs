@@ -82,6 +82,7 @@ impl Daemon {
             .expect("archiving lock")
             .insert(uuid.clone());
         self.remove_entity(session);
+        self.forget_waiting(&uuid);
         // Ends it if it is running, and waits for it to have gone.
         self.end_sessions(&[session]);
 

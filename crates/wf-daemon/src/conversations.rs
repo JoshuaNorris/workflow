@@ -316,6 +316,7 @@ impl Daemon {
             match have.get(&f.id) {
                 Some(&id) => self.touch_session(id, &f.title, state, f.updated),
                 None => {
+                    let waiting = self.waiting.lock().expect("waiting lock").contains(&f.id);
                     let id = self.insert(|id| {
                         Entity::Session(SessionRow {
                             id,
@@ -323,7 +324,7 @@ impl Daemon {
                             name: f.title.clone(),
                             status: state.to_string(),
                             permission_mode: None,
-                            waiting: false,
+                            waiting,
                             updated: f.updated,
                         })
                     });
@@ -343,6 +344,7 @@ impl Daemon {
             if !listed.contains(&uuid) {
                 self.remove_entity(id);
                 if !launched.contains(&uuid) && !found.iter().any(|f| f.id == uuid) {
+                    self.forget_waiting(&uuid);
                     self.put_away.lock().expect("put-away lock").insert(uuid);
                 }
             }

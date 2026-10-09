@@ -11,7 +11,7 @@
 
 use wf_core::proto::{EntityId, Request};
 
-use crate::harness::{has_a_screen, ELSEWHERE, PAST, RECLAIM, START_AGAIN};
+use crate::harness::{ELSEWHERE, PAST, RECLAIM, START_AGAIN};
 use crate::model::tree::{NodeId, NodeKind};
 use crate::model::Model;
 use crate::msg::Effect;
@@ -106,7 +106,9 @@ pub fn toggle_waiting(m: &mut Model, fx: &mut Vec<Effect>) {
     let Some(session) = selected(m, NodeKind::Session) else {
         return;
     };
-    if !has_a_screen(m.selected_session_status()) {
+    // A saved conversation can be marked (that is what a marked one is after
+    // a restart); one open in another window is not ours to say anything about.
+    if m.selected_session_status() == Some(ELSEWHERE) {
         return;
     }
     let on = !m.world.is_waiting(session);

@@ -272,7 +272,7 @@ fn covers(status: &str) -> bool {
     use wf_core::status;
     matches!(
         status,
-        status::FRESH | status::FINISHED | status::FINISHED_UNREAD | status::STALLED
+        status::FRESH | status::FINISHED | status::FINISHED_UNREAD | status::STALLED | status::PAST
     )
 }
 

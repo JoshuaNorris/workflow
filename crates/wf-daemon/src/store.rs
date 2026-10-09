@@ -58,6 +58,11 @@ pub struct Saved {
     pub projects: Vec<Project>,
     #[serde(default)]
     pub worktrees: Vec<Worktree>,
+    /// The conversations marked as waiting, by the CLI's id for them. Sessions
+    /// are not kept, but the mark is a choice somebody made about a
+    /// conversation, which is on disk and comes back as a row.
+    #[serde(default)]
+    pub waiting: Vec<String>,
 }
 
 impl Saved {
@@ -68,6 +73,7 @@ impl Saved {
             next_id,
             projects: Vec::new(),
             worktrees: Vec::new(),
+            waiting: Vec::new(),
         };
         for entity in entities {
             match entity {
@@ -321,6 +327,7 @@ mod tests {
             next_id: 9,
             projects: vec![project(1, "workflow")],
             worktrees: vec![worktree(2, 1, true)],
+            waiting: vec!["0a1b".into()],
         }
     }
 

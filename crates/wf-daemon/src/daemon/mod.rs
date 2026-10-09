@@ -144,6 +144,10 @@ pub struct Daemon {
     /// by something else. If one comes back while a process still has it open,
     /// that is the CLI writing it again, not a conversation to list.
     pub(crate) put_away: Mutex<HashSet<String>>,
+    /// Conversations marked as waiting, by the CLI's id. Written down, so the
+    /// mark is still there when the conversation comes back as a row after a
+    /// restart. A leaf lock: taken for a moment, never across another.
+    pub(crate) waiting: Mutex<HashSet<String>>,
     /// Where the CLI's config directory is, when it is not where the
     /// environment says. A test's, and nothing else's.
     pub(crate) config_root: Mutex<Option<PathBuf>>,
@@ -168,6 +172,7 @@ impl Daemon {
     /// one fact that cannot be worked out again later.
     pub fn with_store(store: Arc<dyn Store>) -> Arc<Daemon> {
         let saved = store.load();
+        let waiting: HashSet<String> = saved.waiting.iter().cloned().collect();
         let mut world = World {
             entities: Vec::new(),
             next_id: saved.next_id,
@@ -197,6 +202,7 @@ impl Daemon {
             on_disk: Mutex::new(HashSet::new()),
             archiving: Mutex::new(HashSet::new()),
             put_away: Mutex::new(HashSet::new()),
+            waiting: Mutex::new(waiting),
             config_root: Mutex::new(None),
             accounts_file: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),

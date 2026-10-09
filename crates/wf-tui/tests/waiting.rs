@@ -130,10 +130,56 @@ fn a_session_that_needs_you_or_is_broken_keeps_its_own_circle() {
 }
 
 #[test]
-fn only_a_live_conversation_can_be_marked() {
+fn a_project_cannot_be_marked() {
     let mut app = app();
-    // On the project, then on a conversation that is only saved on disk.
     app.feed(&[Key::Char('w')]);
+    let marks: Vec<_> = requests(&app)
+        .into_iter()
+        .filter(|r| matches!(r, Request::SetWaiting { .. }))
+        .collect();
+    assert_eq!(marks, [], "{}", app.dump());
+}
+
+#[test]
+fn a_saved_conversation_can_be_marked_and_shows_it() {
+    // What a marked conversation is after the app has been closed and opened
+    // again: saved on disk, with the mark kept.
+    let mut app = app();
+    app.feed(&[Key::Down, Key::Down, Key::Char('w')]);
+    let marks: Vec<_> = requests(&app)
+        .into_iter()
+        .filter(|r| matches!(r, Request::SetWaiting { .. }))
+        .collect();
+    assert_eq!(
+        marks,
+        [Request::SetWaiting {
+            session: SAVED,
+            on: true
+        }]
+    );
+
+    app.send(Msg::Daemon(Event::Upserted(row(
+        SAVED,
+        "saved one",
+        status::PAST,
+        true,
+        200,
+    ))));
+    app.draw();
+    assert_eq!(status_of(&app, "saved one"), Some(ids::WAITING));
+}
+
+#[test]
+fn a_conversation_open_in_another_window_cannot_be_marked() {
+    let mut app = app();
+    app.send(Msg::Daemon(Event::Upserted(row(
+        SAVED,
+        "saved one",
+        status::ELSEWHERE,
+        false,
+        200,
+    ))));
+    app.draw();
     app.feed(&[Key::Down, Key::Down, Key::Char('w')]);
     let marks: Vec<_> = requests(&app)
         .into_iter()

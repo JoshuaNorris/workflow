@@ -65,37 +65,88 @@ impl Daemon {
     /// Say a session is in a new state. Broadcast only when it really changed,
     /// so a client is woken by news rather than by repetition.
     pub(crate) fn set_status(&self, id: EntityId, status: &str) {
-        let mut world = self.world.lock().expect("world lock");
-        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
+        let cleared = {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return;
+            };
+            if row.status == status {
+                return;
+            }
+            row.status = status.to_string();
+            // Working again is the end of waiting: the mark said "nothing is
+            // happening here", and that stopped being true.
+            let cleared = status == wf_core::status::RUNNING && row.waiting;
+            if cleared {
+                row.waiting = false;
+            }
+            let row = Entity::Session(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+            cleared
+        };
+        if cleared {
+            self.remember_waiting(id, false);
+        }
+    }
+
+    /// The conversation a session row stands for: the one this daemon launched
+    /// for it, or the one it found on disk. None for anything that is not a
+    /// conversation.
+    fn conversation_of(&self, id: EntityId) -> Option<String> {
+        let launched = self
+            .agents
+            .lock()
+            .expect("agents lock")
+            .get(&id)
+            .map(|a| a.uuid.clone());
+        launched.or_else(|| self.past_of(id).map(|p| p.uuid))
+    }
+
+    /// Write the mark down against the conversation, so it outlives the daemon.
+    /// Nothing is written when it already says that.
+    fn remember_waiting(&self, id: EntityId, on: bool) {
+        let Some(uuid) = self.conversation_of(id) else {
             return;
         };
-        if row.status == status {
-            return;
+        let changed = {
+            let mut set = self.waiting.lock().expect("waiting lock");
+            if on {
+                set.insert(uuid)
+            } else {
+                set.remove(&uuid)
+            }
+        };
+        if changed {
+            self.persist();
         }
-        row.status = status.to_string();
-        // Working again is the end of waiting: the mark said "nothing is
-        // happening here", and that stopped being true.
-        if status == wf_core::status::RUNNING {
-            row.waiting = false;
+    }
+
+    /// A conversation that has gone, with the mark it carried.
+    pub(crate) fn forget_waiting(&self, uuid: &str) {
+        if self.waiting.lock().expect("waiting lock").remove(uuid) {
+            self.persist();
         }
-        let row = Entity::Session(row.clone());
-        let _ = self.deltas.send(Event::Upserted(row));
     }
 
     /// Mark a session as waiting on something outside the app, or clear it.
-    /// Kept on the row, so it lasts as long as the daemon does and a client
-    /// that reconnects hears it with the snapshot. False for a row that is
-    /// not a session.
+    /// Kept on the row, so a client that reconnects hears it with the
+    /// snapshot, and written down against the conversation, so it is still
+    /// there after a restart. False for a row that is not a session.
     pub fn set_waiting(&self, id: EntityId, on: bool) -> bool {
-        let mut world = self.world.lock().expect("world lock");
-        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
-            return false;
-        };
-        if row.waiting != on {
-            row.waiting = on;
-            let row = Entity::Session(row.clone());
-            let _ = self.deltas.send(Event::Upserted(row));
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return false;
+            };
+            if row.waiting != on {
+                row.waiting = on;
+                let row = Entity::Session(row.clone());
+                let _ = self.deltas.send(Event::Upserted(row));
+            }
         }
+        self.remember_waiting(id, on);
         true
     }
 
@@ -335,6 +386,15 @@ impl Daemon {
             let world = self.world.lock().expect("world lock");
             Saved::of(world.next_id, &world.entities)
         };
+        let mut saved = saved;
+        saved.waiting = self
+            .waiting
+            .lock()
+            .expect("waiting lock")
+            .iter()
+            .cloned()
+            .collect();
+        saved.waiting.sort();
         self.store.save(&saved);
     }
 }
@@ -387,6 +447,69 @@ mod tests {
         assert!(waiting(&daemon, id));
         daemon.set_status(id, status::RUNNING);
         assert!(!waiting(&daemon, id));
+    }
+
+    /// A daemon on a store in its own folder, with one saved conversation.
+    fn conversation(store: &std::sync::Arc<crate::store::Json>) -> (Arc<Daemon>, EntityId) {
+        let daemon = Daemon::with_store(store.clone());
+        let id = with_session(&daemon);
+        daemon.past.lock().unwrap().insert(
+            id,
+            crate::conversations::Past {
+                uuid: "abc-123".into(),
+                harness: wf_agent::harness::CLAUDE_CODE,
+            },
+        );
+        (daemon, id)
+    }
+
+    fn store(name: &str) -> std::sync::Arc<crate::store::Json> {
+        let dir = std::env::temp_dir().join(format!("wf-waiting-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::sync::Arc::new(crate::store::Json::at(dir.join("state.json")))
+    }
+
+    #[test]
+    fn the_mark_on_a_conversation_survives_a_restart() {
+        let store = store("survives");
+        let (daemon, id) = conversation(&store);
+        daemon.set_waiting(id, true);
+
+        let next = Daemon::with_store(store.clone());
+        assert!(next.waiting.lock().unwrap().contains("abc-123"));
+    }
+
+    #[test]
+    fn taking_the_mark_off_survives_a_restart_too() {
+        let store = store("off");
+        let (daemon, id) = conversation(&store);
+        daemon.set_waiting(id, true);
+        daemon.set_waiting(id, false);
+
+        let next = Daemon::with_store(store.clone());
+        assert!(next.waiting.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn working_again_takes_the_kept_mark_off() {
+        let store = store("working");
+        let (daemon, id) = conversation(&store);
+        daemon.set_waiting(id, true);
+        daemon.set_status(id, status::RUNNING);
+
+        let next = Daemon::with_store(store.clone());
+        assert!(next.waiting.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_conversation_that_goes_takes_its_mark_with_it() {
+        let store = store("gone");
+        let (daemon, id) = conversation(&store);
+        daemon.set_waiting(id, true);
+        daemon.forget_waiting("abc-123");
+
+        let next = Daemon::with_store(store.clone());
+        assert!(next.waiting.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -1537,9 +1537,12 @@ returns (it appears in its project's list, but the cursor stays where it was).
 | `w` on a session | Marks it as waiting on something outside the app; `w` again clears it. Only a live conversation can be marked: a saved one has nothing running to wait on, and a project is not a conversation. |
 | The circle | Purple, its own colour, ranked just under "done". It is drawn over the quiet states only (fresh, done, done-seen, gone quiet). Running, needs you, broken and stopped keep their own circle, so a mark set earlier cannot hide bad news. |
 | Auto-clear | The daemon drops the mark when the session starts working again. |
-| Where it lives | A flag on the session's row, held by the daemon, so it outlasts closing the app and reaches a reconnecting client with the snapshot. It is not written to disk, like the rest of a session: a daemon restart ends the sessions anyway. |
+| Where it lives | A flag on the session's row, held by the daemon, so it outlasts closing the app and reaches a reconnecting client with the snapshot. |
+| Across a restart | *(added 2026-10-09)* The mark is also written to the state file against the conversation's own id, so a daemon restart keeps it: the conversation comes back from disk as a saved row and is marked again. It comes off when the conversation starts working, when `w` clears it, or when the conversation is archived. |
 
-**Diverged from the ask.** None. The mark is a flag drawn by the client rather than a new status the daemon sends, so the status machine is untouched and the rule for what it covers lives in one place.
+**Diverged from the ask.** None at first. The mark is a flag drawn by the client rather than a new status the daemon sends, so the status machine is untouched and the rule for what it covers lives in one place.
+
+**Revised 2026-10-09.** The first version was not written to disk ("a restart ends the sessions anyway"), and Josh found it forgot every mark on restart. Keeping it meant reversing the rule that only live conversations can be marked: after a restart a marked conversation is a saved one, so `w` now works on saved rows too and the purple circle covers them. A conversation open in another window still cannot be marked.
 
 **M3.20 — Split the sessions panel at a line.** ✔ **DONE 2026-10-08** *(not in the original plan; Josh asked for it.)*
 
