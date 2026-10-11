@@ -6,6 +6,7 @@
 
 use wf_core::proto::{Event, Request};
 
+use crate::hosts::ids::{host_of, HostNo};
 use crate::model::{Link, Model};
 use crate::msg::{Effect, LinkEvent};
 use crate::overlay::Confirm;
@@ -42,18 +43,50 @@ pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
     m.rebuild_tree();
 }
 
-pub fn event(m: &mut Model, event: Event, fx: &mut Vec<Effect>) {
+/// The connection to another machine's daemon came up or went down (M3.21).
+///
+/// Its own function because almost nothing here is the local link's: a host's
+/// link subscribes for itself, so `Up` asks for nothing, and `Down` takes the
+/// keyboard back only from a pane showing that host's session — a machine
+/// across the network going away is no reason to stop typing into this one.
+pub fn host_link(m: &mut Model, host: HostNo, event: LinkEvent) {
+    match event {
+        LinkEvent::Up => m.world.set_host_link(host, Link::Up),
+        LinkEvent::Down(reason) => {
+            if m.pane
+                .as_ref()
+                .is_some_and(|p| host_of(p.session.0) == host)
+            {
+                m.pane_locked = false;
+            }
+            m.world.set_host_link(host, Link::Down(reason));
+        }
+        LinkEvent::Failed(message) => {
+            trouble(m, message);
+            return;
+        }
+    }
+    m.rebuild_tree();
+}
+
+/// What a daemon said. `host` is which one: [`crate::hosts::ids::LOCAL`] for
+/// this machine's, which is every event there is without a hosts file. A
+/// host's events arrive with their ids already tagged.
+pub fn event(m: &mut Model, host: HostNo, event: Event, fx: &mut Vec<Effect>) {
     match event {
         Event::Snapshot { entities } => {
             // A fresh subscription is the daemon's whole word on the order, and
             // a held project is a preview of one it has not been told about.
             m.reordering = None;
-            m.world.replace(entities);
+            m.world.replace_host(host, entities);
             m.rebuild_tree();
             // Every snapshot starts a fresh subscription — a new connection,
             // or a client that fell behind — so a pane that is still in the
-            // world is attached again, and one that is not is let go.
+            // world is attached again, and one that is not is let go. Only a
+            // pane on the daemon that sent it: another daemon's snapshot says
+            // nothing about this one's sessions.
             match &m.pane {
+                Some(p) if host_of(p.session.0) != host => {}
                 Some(p) if m.world.contains(p.session) => pane::attach(m, fx),
                 Some(_) => drop_pane(m),
                 None => {}

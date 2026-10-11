@@ -22,6 +22,8 @@
 //! * [`console`] — which pseudoconsole is behind them, on Windows.
 //! * [`daemon`] — the world: entities, sessions, and the stream of changes.
 //! * [`serve`] — one client connection.
+//! * [`relay`] — the daemon's socket on stdin and stdout, for the app on
+//!   another machine, which reaches it over ssh (M3.21).
 
 pub mod agent;
 pub mod archiving;

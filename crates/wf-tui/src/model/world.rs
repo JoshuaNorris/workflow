@@ -10,7 +10,17 @@ use std::collections::BTreeMap;
 use wf_core::proto::{Entity, EntityId, Project, Session, Worktree};
 
 use crate::harness::{Harness, StatusId};
+use crate::hosts::ids::{host_of, tag, HostNo, LOCAL};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
+use crate::model::Link;
+
+/// A machine other than this one whose projects are listed (M3.21): what the
+/// list calls it, and where its connection stands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct HostLine {
+    pub name: String,
+    pub link: Link,
+}
 
 #[derive(Default)]
 pub struct World {
@@ -18,25 +28,88 @@ pub struct World {
     entities: BTreeMap<EntityId, Entity>,
     /// The projects, in the order the tree shows them: the daemon's, which is
     /// the one somebody chose — not creation order, which is only where a new
-    /// one starts.
+    /// one starts. With other machines in the list, this machine's projects
+    /// come first and each host's follow, each in its own daemon's order:
+    /// nothing could keep an order that interleaves two machines.
     order: Vec<EntityId>,
+    /// The other machines, by number. Empty without a hosts file, and then
+    /// nothing below behaves any differently from before there were hosts.
+    hosts: BTreeMap<HostNo, HostLine>,
 }
 
 impl World {
-    pub fn replace(&mut self, entities: Vec<Entity>) {
-        self.order = entities
+    /// Name the other machines. Each starts out connecting.
+    pub fn set_hosts(&mut self, names: &[String]) {
+        self.hosts = names
             .iter()
-            .filter(|e| matches!(e, Entity::Project(_)))
-            .map(Entity::id)
+            .enumerate()
+            .map(|(i, name)| {
+                (
+                    crate::hosts::ids::host_number(i),
+                    HostLine {
+                        name: name.clone(),
+                        link: Link::Connecting,
+                    },
+                )
+            })
             .collect();
-        self.entities = entities.into_iter().map(|e| (e.id(), e)).collect();
+    }
+
+    pub fn host(&self, host: HostNo) -> Option<&HostLine> {
+        self.hosts.get(&host)
+    }
+
+    /// The other machines' names, in the file's order.
+    pub fn host_names(&self) -> Vec<String> {
+        self.hosts.values().map(|h| h.name.clone()).collect()
+    }
+
+    pub fn set_host_link(&mut self, host: HostNo, link: Link) {
+        if let Some(line) = self.hosts.get_mut(&host) {
+            line.link = link;
+        }
+    }
+
+    /// This machine's daemon's whole word on what exists.
+    pub fn replace(&mut self, entities: Vec<Entity>) {
+        self.replace_host(LOCAL, entities);
+    }
+
+    /// One daemon's whole word on what exists — that daemon's rows, and only
+    /// those: a host's snapshot says nothing about this machine's projects.
+    pub fn replace_host(&mut self, host: HostNo, entities: Vec<Entity>) {
+        self.entities.retain(|id, _| host_of(id.0) != host);
+        self.order.retain(|id| host_of(id.0) != host);
+        for e in entities {
+            if matches!(e, Entity::Project(_)) && !self.order.contains(&e.id()) {
+                self.order.push(e.id());
+            }
+            self.entities.insert(e.id(), e);
+        }
+        self.group();
     }
 
     pub fn upsert(&mut self, entity: Entity) {
         if matches!(entity, Entity::Project(_)) && !self.order.contains(&entity.id()) {
             self.order.push(entity.id());
+            self.group();
         }
         self.entities.insert(entity.id(), entity);
+    }
+
+    /// This machine's projects first, then each host's, without changing the
+    /// order within any one of them. Nothing to do without hosts.
+    fn group(&mut self) {
+        self.order.sort_by_key(|id| host_of(id.0));
+    }
+
+    /// Whether this entity's daemon is not answering. This machine's says so
+    /// through `offline`, which the model holds; a host's through its line.
+    fn unreachable(&self, id: EntityId, offline: bool) -> bool {
+        match host_of(id.0) {
+            LOCAL => offline,
+            host => self.hosts.get(&host).is_some_and(|h| h.link.is_down()),
+        }
     }
 
     pub fn remove(&mut self, id: EntityId) {
@@ -64,6 +137,7 @@ impl World {
             }
         }
         self.order = next;
+        self.group();
     }
 
     /// Move a project one place up or down the list. False at either end, or
@@ -83,7 +157,13 @@ impl World {
             return false;
         };
         let group = self.is_active(id, harness, offline);
-        let same = |i: &usize| self.is_active(self.order[*i], harness, offline) == group;
+        // And on the same machine: each daemon keeps its own projects' order,
+        // and none of them can keep one placed among another machine's.
+        let host = host_of(id.0);
+        let same = |i: &usize| {
+            host_of(self.order[*i].0) == host
+                && self.is_active(self.order[*i], harness, offline) == group
+        };
         let to = if down {
             (at + 1..self.order.len()).find(same)
         } else {
@@ -192,13 +272,45 @@ impl World {
         for p in &active {
             self.project_rows(&mut b, harness, p, offline);
         }
-        if !active.is_empty() && !idle.is_empty() {
+        let missing = self.hosts_without_projects();
+        if !active.is_empty() && (!idle.is_empty() || !missing.is_empty()) {
             b.divider();
         }
         for p in &idle {
             self.project_rows(&mut b, harness, p, offline);
         }
+        for (host, line) in missing {
+            Self::placeholder(&mut b, host, line);
+        }
         b.build()
+    }
+
+    /// The other machines with no projects in the list: one that has not
+    /// answered since the app opened, or answered with none.
+    fn hosts_without_projects(&self) -> Vec<(HostNo, &HostLine)> {
+        self.hosts
+            .iter()
+            .filter(|(host, _)| !self.order.iter().any(|id| host_of(id.0) == **host))
+            .map(|(host, line)| (*host, line))
+            .collect()
+    }
+
+    /// A row for such a machine, so it is never simply missing from the list.
+    /// It says where its connection stands, and sits below the line.
+    fn placeholder(b: &mut TreeBuilder, host: HostNo, line: &HostLine) {
+        let state = match line.link {
+            Link::Connecting => "connecting",
+            Link::Up => "no projects",
+            Link::Down(_) => "unreachable",
+        };
+        let label = format!("@{} ({state})", line.name);
+        b.keyed(
+            tag(EntityId(0), host).0,
+            None,
+            NodeKind::Project,
+            &label,
+            None,
+        );
     }
 
     /// A project and, under it, its conversations.
@@ -211,11 +323,19 @@ impl World {
     ) {
         // Which account it runs as, beside its name: the same folder name
         // under two accounts is two different lists.
-        let label = if p.account.is_empty() {
+        let mut label = if p.account.is_empty() {
             p.name.clone()
         } else {
             format!("{} ({})", p.name, p.account)
         };
+        // A project on another machine says which, quietly, and says so when
+        // that machine is not answering.
+        if let Some(line) = self.hosts.get(&host_of(p.id.0)) {
+            label.push_str(&format!(" @{}", line.name));
+            if line.link.is_down() {
+                label.push_str(" (unreachable)");
+            }
+        }
         let node = b.keyed(p.id.0, None, NodeKind::Project, &label, None);
         let mut sessions: Vec<&Session> = self
             .entities
@@ -255,7 +375,7 @@ impl World {
     /// What the tree draws for this session: the one answer both the dot and
     /// the side of the line are read from.
     fn status_of(&self, harness: &'static dyn Harness, s: &Session, offline: bool) -> StatusId {
-        if offline {
+        if self.unreachable(s.id, offline) {
             harness.disconnected().id
         } else if s.waiting && covers(&s.status) {
             crate::harness::WAITING
@@ -425,5 +545,108 @@ mod tests {
             world.tree(harness::BUILTIN, false).rows()[1].status,
             Some(harness::FRESH)
         );
+    }
+
+    // -- other machines (M3.21) ---------------------------------------------
+
+    /// An entity from host 1, as its link delivers it.
+    fn remote(entity: Entity) -> Entity {
+        match crate::hosts::ids::tag_event(Event::Upserted(entity), 1) {
+            Event::Upserted(e) => e,
+            _ => unreachable!(),
+        }
+    }
+
+    use wf_core::proto::Event;
+
+    fn with_a_host() -> World {
+        let mut world = World::default();
+        world.set_hosts(&["box".to_string()]);
+        world.set_host_link(1, Link::Up);
+        world.replace(vec![project(1, "here"), session(2, 1, "local", "running")]);
+        world.replace_host(
+            1,
+            vec![
+                remote(project(1, "there")),
+                remote(session(2, 1, "far", "running")),
+            ],
+        );
+        world
+    }
+
+    #[test]
+    fn each_daemon_s_snapshot_replaces_its_own_rows_and_no_others() {
+        let mut world = with_a_host();
+        let names = |w: &World| -> Vec<String> {
+            labels(&w.tree(harness::BUILTIN, false))
+                .into_iter()
+                .map(|(_, l)| l)
+                .collect()
+        };
+        assert_eq!(names(&world), ["here", "local", "there @box", "far"]);
+        // This machine's daemon reconnecting says nothing about the host's.
+        // Its project has no session now, so it sits below the line, and the
+        // host's, still running, above it.
+        world.replace(vec![project(1, "here")]);
+        assert_eq!(names(&world), ["there @box", "far", "", "here"]);
+    }
+
+    #[test]
+    fn a_host_that_stops_answering_greys_its_own_sessions_only() {
+        let mut world = with_a_host();
+        world.set_host_link(1, Link::Down("Connection timed out".into()));
+        let tree = world.tree(harness::BUILTIN, false);
+        let row = |name: &str| {
+            tree.rows()
+                .iter()
+                .find(|r| r.label.starts_with(name))
+                .cloned()
+                .unwrap_or_else(|| panic!("no row {name}: {:?}", labels(&tree)))
+        };
+        assert_eq!(row("far").status, Some(harness::DISCONNECTED));
+        assert_ne!(row("local").status, Some(harness::DISCONNECTED));
+        assert_eq!(row("there").label, "there @box (unreachable)");
+        // And this machine going offline greys only this machine's.
+        world.set_host_link(1, Link::Up);
+        let tree = world.tree(harness::BUILTIN, true);
+        let far = tree.rows().iter().find(|r| r.label == "far").unwrap();
+        assert_ne!(far.status, Some(harness::DISCONNECTED));
+    }
+
+    #[test]
+    fn a_host_with_nothing_listed_has_a_row_saying_where_it_stands() {
+        let mut world = World::default();
+        world.set_hosts(&["box".to_string()]);
+        world.replace(vec![project(1, "here")]);
+        let names: Vec<String> = labels(&world.tree(harness::BUILTIN, false))
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(names, ["here", "@box (connecting)"]);
+        world.set_host_link(1, Link::Down("no route".into()));
+        let tree = world.tree(harness::BUILTIN, false);
+        assert_eq!(tree.rows()[1].label, "@box (unreachable)");
+    }
+
+    #[test]
+    fn a_project_moves_only_among_its_own_machine_s() {
+        let mut world = World::default();
+        world.set_hosts(&["box".to_string()]);
+        world.replace(vec![project(1, "a"), project(2, "b")]);
+        world.replace_host(1, vec![remote(project(1, "c")), remote(project(2, "d"))]);
+        let c = crate::hosts::ids::tag(EntityId(1), 1);
+        let d = crate::hosts::ids::tag(EntityId(2), 1);
+        // Up from the top of its own machine's projects goes nowhere, though
+        // a project of this machine's is right above it.
+        assert!(!world.shift_project(c, false, harness::BUILTIN, false));
+        assert!(world.shift_project(d, false, harness::BUILTIN, false));
+        assert_eq!(
+            world.project_order(),
+            [EntityId(1), EntityId(2), d, c],
+            "this machine's first, then the host's in its new order"
+        );
+        // A local project added later still comes before the host's.
+        world.upsert(project(3, "e"));
+        assert_eq!(world.project_order()[2], EntityId(3));
     }
 }

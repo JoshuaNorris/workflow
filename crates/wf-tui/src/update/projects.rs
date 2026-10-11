@@ -24,16 +24,24 @@ use crate::overlay::{Confirm, Field, Form};
 
 /// `a`: point the app at a folder.
 pub fn add(m: &mut Model) {
-    let form = Form::new(
-        "add a project",
-        vec![Field::new("folder — a path on this machine")],
-        |values| {
-            let typed = values.first().map(|p| unquote(p)).unwrap_or_default();
-            let path = here(&typed, std::env::current_dir().ok());
-            // Nothing typed, nothing sent.
-            (!path.is_empty()).then_some(Effect::Send(Request::AddProject { path }))
-        },
-    );
+    // With other machines in the list, a folder on one of them is typed after
+    // its name — `merger-box:/home/josh/thing` — and is that machine's path to
+    // resolve: this one must never make it absolute against its own folder.
+    let hosts = m.world.host_names();
+    let label = match hosts.first() {
+        None => "folder — a path on this machine".to_string(),
+        Some(first) => format!("folder — a path on this machine, or {first}:/path there"),
+    };
+    let form = Form::new("add a project", vec![Field::new(label)], move |values| {
+        let typed = values.first().map(|p| unquote(p)).unwrap_or_default();
+        let path = if crate::hosts::split_path(&hosts, &typed).is_some() {
+            typed
+        } else {
+            here(&typed, std::env::current_dir().ok())
+        };
+        // Nothing typed, nothing sent.
+        (!path.is_empty()).then_some(Effect::Send(Request::AddProject { path }))
+    });
     m.overlays.push(Box::new(form));
 }
 

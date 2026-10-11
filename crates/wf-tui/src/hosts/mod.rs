@@ -1,0 +1,266 @@
+//! Other machines whose projects this app lists beside its own (M3.21).
+//!
+//! **No file, no hosts, and the app is exactly what it was**: `main` builds
+//! the one link it always built and none of this is consulted again. With a
+//! file, each host is one more connection, opened over ssh to a relay beside
+//! that host's own daemon, and the daemon there is never started, stopped or
+//! replaced from here.
+//!
+//! * [`ids`] — the host's number in the top byte of every id it sends, so two
+//!   daemons' ids never meet in one list.
+//! * [`route`] — which connection a request goes down.
+//! * [`remote`] — one connection to one host, kept up over ssh.
+//!
+//! The file is read once, at startup. It is `hosts.json` in the data directory
+//! (`WORKFLOW_DATA_DIR`, else `%LOCALAPPDATA%\workflow` on Windows and
+//! `~/.local/share/workflow` elsewhere), and it is a list:
+//!
+//! ```json
+//! [{ "name": "merger-box", "ssh": "merger-box", "forward": [3000, 8080] }]
+//! ```
+//!
+//! `name` is what the list calls it and what a folder on it is typed after
+//! (`merger-box:/home/josh/thing`); `ssh` is what ssh is told to connect to,
+//! usually an alias from `~/.ssh/config`; `forward` is the ports opened on this
+//! machine's loopback to the same port on the host's, for as long as the
+//! connection is up; `relay` is the command run there, and defaults to
+//! [`DEFAULT_RELAY`].
+
+pub mod ids;
+pub mod remote;
+pub mod route;
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+pub use ids::HostNo;
+
+/// What is run on the host when nothing says otherwise: the daemon binary
+/// where the box's setup puts it, asked to relay. A path rather than a bare
+/// name, because the shell ssh runs a command in is not a login shell and
+/// `~/.local/bin` is usually only on the path of one.
+pub const DEFAULT_RELAY: &str = "~/.local/bin/wf-daemon relay";
+
+/// The most hosts a file may name. The top byte of an id carries the host,
+/// 0 is this machine, and the top of the range is left for rows that are no
+/// host's (the line between the two halves of the list is `u64::MAX`).
+pub const MAX_HOSTS: usize = 200;
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Host {
+    pub name: String,
+    pub ssh: String,
+    #[serde(default)]
+    pub forward: Vec<u16>,
+    #[serde(default = "default_relay")]
+    pub relay: String,
+}
+
+fn default_relay() -> String {
+    DEFAULT_RELAY.to_string()
+}
+
+impl Host {
+    /// The ssh command line that reaches this host's daemon.
+    ///
+    /// `BatchMode` makes a prompt a failure rather than a hang — nobody is at
+    /// a prompt this app could show. `ConnectTimeout` bounds an attempt at a
+    /// machine that is not there, and the two `ServerAlive` options are what
+    /// notice a connection that went away without saying so (a network
+    /// pulled): three unanswered keepalives five seconds apart and ssh gives
+    /// up, the link hears its stdout close, and the host reads unreachable.
+    pub fn command(&self) -> (String, Vec<String>) {
+        let mut args: Vec<String> = [
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=3",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        for port in &self.forward {
+            args.push("-L".into());
+            args.push(format!("{port}:127.0.0.1:{port}"));
+        }
+        args.push(self.ssh.clone());
+        args.push(self.relay.clone());
+        ("ssh".into(), args)
+    }
+}
+
+/// Where the hosts file is looked for.
+pub fn file() -> PathBuf {
+    wf_core::dirs::data_dir().join("hosts.json")
+}
+
+/// The hosts, or why the file could not be used.
+///
+/// A missing file is no hosts and no complaint: that is how almost every
+/// machine runs. A file that is there and wrong is no hosts **and** a sentence
+/// for the person, because a host that silently is not in the list looks like
+/// a host that is down.
+pub fn load(path: &Path) -> Result<Vec<Host>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{} could not be read: {e}", path.display())),
+    };
+    parse(&text).map_err(|why| format!("{} was not used: {why}", path.display()))
+}
+
+/// The file's contents, checked.
+pub fn parse(text: &str) -> Result<Vec<Host>, String> {
+    // A byte-order mark is what PowerShell writes, and not the person's fault.
+    let text = text.trim_start_matches('\u{feff}');
+    let hosts: Vec<Host> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if hosts.len() > MAX_HOSTS {
+        return Err(format!(
+            "it names {} hosts; {MAX_HOSTS} is the most",
+            hosts.len()
+        ));
+    }
+    for (i, host) in hosts.iter().enumerate() {
+        if host.name.trim().is_empty() {
+            return Err(format!("host {} has no name", i + 1));
+        }
+        // The name is what a folder on it is typed after, before a colon.
+        if host.name.contains(':') || host.name.chars().any(char::is_whitespace) {
+            return Err(format!(
+                "{:?}: a name may not hold a colon or a space",
+                host.name
+            ));
+        }
+        // A one-letter name would read as a Windows drive: `c:\code`.
+        if host.name.chars().count() == 1 {
+            return Err(format!(
+                "{:?}: a name needs more than one letter",
+                host.name
+            ));
+        }
+        // ssh takes an argument starting with `-` as an option, and this one
+        // goes on its command line.
+        if host.ssh.trim().is_empty() || host.ssh.starts_with('-') {
+            return Err(format!("{:?}: `ssh` must name a host", host.name));
+        }
+        if host.relay.trim().is_empty() {
+            return Err(format!("{:?}: `relay` is empty", host.name));
+        }
+        if hosts[..i].iter().any(|h| h.name == host.name) {
+            return Err(format!("{:?} is named twice", host.name));
+        }
+    }
+    Ok(hosts)
+}
+
+/// Where the app's requests go: this machine's link alone, exactly as before
+/// there were hosts, when the file names none — and otherwise a [`route::Router`]
+/// over it and one link per host, with the hosts named in the model so the
+/// list can show them before they answer.
+///
+/// A file that could not be used is said in a panel, and the app runs as if
+/// there were none.
+pub fn outbox(
+    model: &mut crate::Model,
+    local: crate::link::LinkOutbox,
+    app: &tokio::sync::mpsc::Sender<crate::Msg>,
+) -> Box<dyn crate::link::Outbox> {
+    let hosts = match load(&file()) {
+        Ok(hosts) => hosts,
+        Err(why) => {
+            let panel = crate::overlay::Confirm::say("other machines", why);
+            model.overlays.push(Box::new(panel));
+            Vec::new()
+        }
+    };
+    if hosts.is_empty() {
+        return Box::new(local);
+    }
+    let names: Vec<String> = hosts.iter().map(|h| h.name.clone()).collect();
+    model.world.set_hosts(&names);
+    model.rebuild_tree();
+    Box::new(route::Router::new(
+        Box::new(local),
+        remote::spawn_all(&hosts, app),
+    ))
+}
+
+/// A path typed as `host:/where`, for a host in `names`: which host, and the
+/// path on it. Anything else — including `C:\code`, whose "host" is one
+/// letter — is a path on this machine.
+pub fn split_path<'a>(names: &[String], typed: &'a str) -> Option<(HostNo, &'a str)> {
+    let (name, rest) = typed.split_once(':')?;
+    let at = names.iter().position(|n| n == name)?;
+    Some((ids::host_number(at), rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brief_s_file_reads_with_the_default_relay() {
+        let hosts =
+            parse(r#"[{ "name": "merger-box", "ssh": "merger-box", "forward": [3000, 8080] }]"#)
+                .unwrap();
+        assert_eq!(
+            hosts,
+            [Host {
+                name: "merger-box".into(),
+                ssh: "merger-box".into(),
+                forward: vec![3000, 8080],
+                relay: DEFAULT_RELAY.into(),
+            }]
+        );
+        let (program, args) = hosts[0].command();
+        assert_eq!(program, "ssh");
+        assert!(args.contains(&"BatchMode=yes".to_string()), "{args:?}");
+        assert!(
+            args.contains(&"3000:127.0.0.1:3000".to_string()),
+            "{args:?}"
+        );
+        assert_eq!(
+            &args[args.len() - 2..],
+            ["merger-box".to_string(), DEFAULT_RELAY.to_string()]
+        );
+    }
+
+    #[test]
+    fn a_missing_file_is_no_hosts_and_no_complaint() {
+        let nowhere = std::env::temp_dir().join(format!("wf-no-hosts-{}", std::process::id()));
+        assert_eq!(load(&nowhere.join("hosts.json")), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_wrong_file_is_refused_with_a_reason() {
+        assert!(parse("{").is_err());
+        assert!(parse(r#"[{ "name": "", "ssh": "x" }]"#).is_err());
+        assert!(parse(r#"[{ "name": "a:b", "ssh": "x" }]"#).is_err());
+        assert!(parse(r#"[{ "name": "c", "ssh": "x" }]"#).is_err());
+        assert!(parse(r#"[{ "name": "box", "ssh": "-oProxyCommand=x" }]"#).is_err());
+        assert!(
+            parse(r#"[{ "name": "box", "ssh": "x" }, { "name": "box", "ssh": "y" }]"#).is_err()
+        );
+        assert!(parse(r#"[{ "name": "box", "ssh": "x", "typo": 1 }]"#).is_err());
+        assert_eq!(parse("\u{feff}[]"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_path_names_a_host_only_by_a_name_in_the_file() {
+        let names = vec!["merger-box".to_string()];
+        assert_eq!(
+            split_path(&names, "merger-box:/home/josh/app"),
+            Some((ids::host_number(0), "/home/josh/app"))
+        );
+        assert_eq!(split_path(&names, r"C:\code\app"), None);
+        assert_eq!(split_path(&names, "other:/x"), None);
+        assert_eq!(split_path(&names, "/home/josh"), None);
+    }
+}
