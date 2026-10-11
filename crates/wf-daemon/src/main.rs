@@ -96,14 +96,21 @@ async fn main() -> ExitCode {
 
 /// Pump this machine's daemon socket to stdin and stdout until either closes.
 /// Why nothing answered goes to stderr, which the app on the other end shows.
+///
+/// **It leaves with `process::exit`, not by returning.** tokio reads stdin with
+/// a blocking read on a thread of its own that nothing can cancel, and a
+/// runtime being dropped waits for it — so a relay whose daemon went away
+/// would otherwise sit until its client next wrote something, and the client
+/// would go on believing it was connected.
 async fn relay(name: &str) -> ExitCode {
-    match wf_daemon::relay::relay(name, tokio::io::stdin(), tokio::io::stdout()).await {
-        Ok(()) => ExitCode::SUCCESS,
+    let code = match wf_daemon::relay::relay(name, tokio::io::stdin(), tokio::io::stdout()).await {
+        Ok(()) => 0,
         Err(e) => {
             eprintln!("wf-daemon relay: {e}");
-            ExitCode::FAILURE
+            1
         }
-    }
+    };
+    std::process::exit(code)
 }
 
 /// Take a loopback port for agents to report on, and start listening.

@@ -6,7 +6,7 @@
 
 use wf_core::proto::{Event, Request};
 
-use crate::hosts::ids::{host_of, HostNo};
+use crate::hosts::ids::{host_of, HostNo, LOCAL};
 use crate::model::{Link, Model};
 use crate::msg::{Effect, LinkEvent};
 use crate::overlay::Confirm;
@@ -26,8 +26,14 @@ pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
         }
         LinkEvent::Down(reason) => {
             // Nothing to type into: keys would go nowhere, and a lock that
-            // swallows them says the opposite.
-            m.pane_locked = false;
+            // swallows them says the opposite. Unless the pane is showing
+            // another machine's session, whose daemon is still there.
+            if m.pane
+                .as_ref()
+                .is_none_or(|p| host_of(p.session.0) == LOCAL)
+            {
+                m.pane_locked = false;
+            }
             m.link = Link::Down(reason);
         }
         // Held for the link to come back, and it did not. Nothing about the

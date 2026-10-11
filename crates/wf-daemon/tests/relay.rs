@@ -87,6 +87,46 @@ async fn the_relay_is_a_connection_to_the_daemon_on_stdin_and_stdout() {
     let _ = served.await;
 }
 
+/// The daemon going away is the end of the relay too, while its client is
+/// still there and saying nothing — which is how the client hears it.
+#[tokio::test]
+async fn the_relay_ends_when_the_daemon_does() {
+    let instance = format!("relay-gone-{}", std::process::id());
+    let listener = transport::bind(&transport::address(&instance)).expect("bind");
+    let daemon: Arc<Daemon> = Daemon::new();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let served = tokio::spawn(run(listener, daemon, async {
+        let _ = stopped.await;
+    }));
+
+    let mut child = relay(&instance).spawn().expect("the relay starts");
+    // Held open and silent for the whole test.
+    let mut to = child.stdin.take().unwrap();
+    let mut from = child.stdout.take().unwrap();
+    codec::write(
+        &mut to,
+        &Request::Hello {
+            fingerprint: WIRE_FINGERPRINT,
+        },
+    )
+    .await
+    .unwrap();
+    let hello = timeout(PATIENCE, codec::read::<_, Event>(&mut from))
+        .await
+        .expect("an answer in time")
+        .unwrap();
+    assert!(matches!(hello, Some(Event::Welcome { .. })), "{hello:?}");
+
+    let _ = stop.send(());
+    let _ = served.await;
+    let status = timeout(PATIENCE, child.wait())
+        .await
+        .expect("the relay ends with its daemon, though its client is still there")
+        .unwrap();
+    assert!(status.success(), "{status:?}");
+    drop(to);
+}
+
 #[tokio::test]
 async fn with_no_daemon_the_relay_says_so_on_stderr_and_fails() {
     let instance = format!("relay-nobody-{}", std::process::id());
