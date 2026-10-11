@@ -288,7 +288,10 @@ Nothing from the original list. The last of it was answered while Layer 4 was be
 - ~~**Pipe DACL at M2.1, not M2.6.**~~ **Done at M3.5**, where the transport was built: the pipe
   names this user and nobody else. It was half a day and it was a data-exposure hole; deferring it
   to M2.6 would only have risked forgetting it.
-- **No remote/ssh sessions in v1.** A yes would need a third transport designed now.
+- ~~**No remote/ssh sessions in v1.** A yes would need a third transport designed now.~~ **Reversed
+  at M3.21 (2026-10-11)**, for `merger-app` on a rented Linux box: the transport turned out to be the
+  existing wire over an ssh child's stdin and stdout, to a `wf-daemon relay` beside the host's daemon,
+  with the app keeping one link per machine. See M3.21 in [03-tui.md](03-tui.md).
 - **Daemon does not outlive logoff.** Matches nebula.
 - **Ship the pinned ConPTY redistributable** (~4 MB, `conpty.dll` + `OpenConsole.exe`) beside the
   binary. Saying no means VT fidelity varies silently by the user's Windows build. *(L1 D2b)*
