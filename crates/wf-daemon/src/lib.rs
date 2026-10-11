@@ -33,6 +33,7 @@ pub mod lifecycle;
 pub mod projects;
 pub mod reap;
 pub mod reconcile;
+pub mod relay;
 pub mod restart;
 pub mod serve;
 pub mod session;
