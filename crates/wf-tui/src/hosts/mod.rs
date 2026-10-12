@@ -23,7 +23,8 @@
 //! (`merger-box:/home/josh/thing`); `ssh` is what ssh is told to connect to,
 //! usually an alias from `~/.ssh/config`; `forward` is the ports opened on this
 //! machine's loopback to the same port on the host's, for as long as the
-//! connection is up; `relay` is the command run there, and defaults to
+//! connection is up — or, written `"8008:8080"`, this machine's 8008 to the
+//! host's 8080; `relay` is the command run there, and defaults to
 //! [`DEFAULT_RELAY`].
 
 pub mod ids;
@@ -53,13 +54,56 @@ pub struct Host {
     pub name: String,
     pub ssh: String,
     #[serde(default)]
-    pub forward: Vec<u16>,
+    pub forward: Vec<Forward>,
     #[serde(default = "default_relay")]
     pub relay: String,
 }
 
 fn default_relay() -> String {
     DEFAULT_RELAY.to_string()
+}
+
+/// One port opened on this machine's loopback to a port on the host's. A
+/// number is the same port at both ends; `"8008:8080"` is this machine's 8008
+/// to the host's 8080, for when the number is already taken here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
+#[serde(try_from = "PortOrPair")]
+pub struct Forward {
+    pub local: u16,
+    pub remote: u16,
+}
+
+impl From<u16> for Forward {
+    fn from(port: u16) -> Self {
+        Forward {
+            local: port,
+            remote: port,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PortOrPair {
+    Port(u16),
+    Pair(String),
+}
+
+impl TryFrom<PortOrPair> for Forward {
+    type Error = String;
+
+    fn try_from(value: PortOrPair) -> Result<Self, String> {
+        let pair = match value {
+            PortOrPair::Port(port) => return Ok(port.into()),
+            PortOrPair::Pair(pair) => pair,
+        };
+        let bad = || format!("{pair:?}: a forward is a port or \"local:remote\"");
+        let (local, remote) = pair.split_once(':').ok_or_else(bad)?;
+        Ok(Forward {
+            local: local.trim().parse().map_err(|_| bad())?,
+            remote: remote.trim().parse().map_err(|_| bad())?,
+        })
+    }
 }
 
 impl Host {
@@ -86,9 +130,9 @@ impl Host {
         .into_iter()
         .map(String::from)
         .collect();
-        for port in &self.forward {
+        for Forward { local, remote } in &self.forward {
             args.push("-L".into());
-            args.push(format!("{port}:127.0.0.1:{port}"));
+            args.push(format!("{local}:127.0.0.1:{remote}"));
         }
         args.push(self.ssh.clone());
         args.push(self.relay.clone());
@@ -215,7 +259,7 @@ mod tests {
             [Host {
                 name: "merger-box".into(),
                 ssh: "merger-box".into(),
-                forward: vec![3000, 8080],
+                forward: vec![3000.into(), 8080.into()],
                 relay: DEFAULT_RELAY.into(),
             }]
         );
@@ -230,6 +274,28 @@ mod tests {
             &args[args.len() - 2..],
             ["merger-box".to_string(), DEFAULT_RELAY.to_string()]
         );
+    }
+
+    #[test]
+    fn a_forward_can_open_a_different_port_here_than_on_the_host() {
+        let hosts = parse(
+            r#"[{ "name": "merger-box", "ssh": "merger-box", "forward": [3000, "8008:8080"] }]"#,
+        )
+        .unwrap();
+        let (_, args) = hosts[0].command();
+        assert!(
+            args.contains(&"3000:127.0.0.1:3000".to_string()),
+            "{args:?}"
+        );
+        assert!(
+            args.contains(&"8008:127.0.0.1:8080".to_string()),
+            "{args:?}"
+        );
+        assert!(!args.iter().any(|a| a.starts_with("8080:")), "{args:?}");
+
+        assert!(parse(r#"[{ "name": "box", "ssh": "x", "forward": ["8008"] }]"#).is_err());
+        assert!(parse(r#"[{ "name": "box", "ssh": "x", "forward": ["8008:http"] }]"#).is_err());
+        assert!(parse(r#"[{ "name": "box", "ssh": "x", "forward": ["99999:80"] }]"#).is_err());
     }
 
     #[test]
