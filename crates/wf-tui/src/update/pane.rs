@@ -30,7 +30,9 @@ const FETCH_MAX: u64 = 1000;
 /// the last one up would put a different conversation's screen beside the
 /// row's name, and Enter would then type into it.
 pub fn follow(m: &mut Model, fx: &mut Vec<Effect>) {
-    if m.link != Link::Up || m.tree.is_empty() {
+    // Only while the daemon that owns the row is there: attaching is a
+    // request to it.
+    if m.tree.is_empty() || *m.selected_link() != Link::Up {
         return;
     }
     let selected = m.tree.selected();
@@ -164,7 +166,7 @@ pub fn history(m: &mut Model, epoch: u32, from: u64, lines: Vec<Line>, fx: &mut 
 /// Ask for the history in view that has not arrived, and some above it —
 /// once. Nothing while following the live screen, which needs none.
 fn fetch(m: &mut Model, fx: &mut Vec<Effect>) {
-    if m.link.is_down() {
+    if m.pane_link().is_down() {
         return;
     }
     let Some(pane) = &mut m.pane else { return };

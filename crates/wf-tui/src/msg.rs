@@ -8,6 +8,7 @@
 
 use wf_core::proto::{Event, Request};
 
+use crate::hosts::HostNo;
 use crate::input::{KeyChord, Mouse};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -25,6 +26,12 @@ pub enum Msg {
     Link(LinkEvent),
     /// Something the daemon said: the tree, a change to it, a screen frame.
     Daemon(Event),
+    /// The same two, from a daemon on another machine (M3.21): its link came
+    /// up or went down, or it said something — with every id in it already
+    /// carrying the host's number, so the rest of the app can key it like any
+    /// other.
+    HostLink(HostNo, LinkEvent),
+    HostDaemon(HostNo, Event),
     /// A panic somewhere in the app, already reported and already off the
     /// screen (T21). Carries nothing: what happened is in
     /// [`crate::crash`], and this is only how the loop is woken up to read

@@ -112,14 +112,19 @@ async fn app() -> io::Result<()> {
     let caps = Caps::detect();
     // Empty until the daemon's snapshot arrives; the pane says what it is
     // waiting for meanwhile.
-    let model = Model::new(
+    let mut model = Model::new(
         TreeBuilder::new().build(),
         Theme::resolve(pref, detected, caps),
         caps,
     );
     let address = link::address();
-    let outbox = link::spawn(address.clone(), tx);
-    let mut app = App::new(model).with_outbox(Box::new(outbox));
+    let outbox = link::spawn(address.clone(), tx.clone());
+    // This machine's link alone without a hosts file; with one, a link per
+    // other machine beside it (M3.21).
+    let outbox = wf_tui::hosts::outbox(&mut model, outbox, &tx);
+    // The links hold their own; this one was only lent.
+    drop(tx);
+    let mut app = App::new(model).with_outbox(outbox);
     // The loop's way of putting the host terminal back the way the app needs
     // it, for the redraw key and for a resize (T12). It is a callback because
     // these sequences belong here, with the terminal library (D1).

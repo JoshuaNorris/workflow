@@ -17,7 +17,12 @@ path = "src/main.rs"
 
 [dependencies]
 ratatui.workspace = true
-tokio = { workspace = true, features = ["net", "io-util"] }
+# `process` is the ssh child a host on another machine is reached through
+# (M3.21).
+tokio = { workspace = true, features = ["net", "io-util", "process"] }
+# The hosts file, which a person writes (M3.21).
+serde.workspace = true
+serde_json.workspace = true
 unicode-width.workspace = true
 wf-core.workspace = true
 
@@ -30,7 +35,7 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 # `run` is driven end to end in tests/app.rs; that needs a runtime to drive it.
-tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
+tokio = { workspace = true, features = ["net", "io-util", "process", "test-util"] }
 # The daemon's emulator, so a test can write escape sequences and have the pane
 # receive the frames the daemon would send for them.
 wf-screen.workspace = true

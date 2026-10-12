@@ -24,14 +24,15 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::{self, Sender, UnboundedReceiver, UnboundedSender};
 
 use wf_core::codec;
 use wf_core::proto::{Event, Keep, Request};
-use wf_core::transport::{self, ClientStream};
+use wf_core::transport;
 use wf_core::WIRE_FINGERPRINT;
 
+use crate::hosts::ids::{self, HostNo, LOCAL};
 use crate::launch;
 use crate::msg::{LinkEvent, Msg};
 
@@ -58,6 +59,12 @@ pub trait Outbox {
 /// The outbox the real app uses: a channel into the link task.
 pub struct LinkOutbox(UnboundedSender<Request>);
 
+impl LinkOutbox {
+    pub(crate) fn new(tx: UnboundedSender<Request>) -> LinkOutbox {
+        LinkOutbox(tx)
+    }
+}
+
 impl Outbox for LinkOutbox {
     /// Never blocks and never fails loudly. The only way this fails at all is
     /// with the link task gone, which happens once, as the app exits; what
@@ -69,7 +76,7 @@ impl Outbox for LinkOutbox {
 }
 
 /// A deliberate action waiting for the link to come back.
-struct Held {
+pub(crate) struct Held {
     req: Request,
     /// What to call it if it never gets sent.
     what: &'static str,
@@ -78,7 +85,7 @@ struct Held {
 
 /// Keep `req` for the next connection, or let it go — whichever the wire says
 /// it is.
-fn hold(held: &mut Vec<Held>, req: Request) {
+pub(crate) fn hold(held: &mut Vec<Held>, req: Request) {
     if let Keep::UntilSent(what) = req.keep() {
         held.push(Held {
             req,
@@ -93,19 +100,39 @@ fn hold(held: &mut Vec<Held>, req: Request) {
 /// Ridden on the retry clock rather than given a timer of its own, so it is
 /// never more than one [`RETRY`] late — which against [`HOLD`] is noise, and
 /// one fewer thing in a `select!` that has to stay cancel-safe.
-fn given_up(held: &mut Vec<Held>, now: Instant) -> Vec<Msg> {
+pub(crate) fn given_up(held: &mut Vec<Held>, now: Instant, host: HostNo) -> Vec<Msg> {
     let mut said = Vec::new();
     held.retain(|h| {
         if now.duration_since(h.since) < HOLD {
             return true;
         }
-        said.push(Msg::Link(LinkEvent::Failed(format!(
-            "{} never reached the background process",
-            h.what
-        ))));
+        said.push(link_msg(
+            host,
+            LinkEvent::Failed(format!("{} never reached the background process", h.what)),
+        ));
         false
     });
     said
+}
+
+/// What the app hears about a link: this machine's in the words it always
+/// used, a host's with the host's number on it.
+pub(crate) fn link_msg(host: HostNo, event: LinkEvent) -> Msg {
+    if host == LOCAL {
+        Msg::Link(event)
+    } else {
+        Msg::HostLink(host, event)
+    }
+}
+
+/// What the app hears a daemon say: this machine's as it was said, a host's
+/// with every id in it tagged with the host (see [`ids`]).
+fn daemon_msg(host: HostNo, event: Event) -> Msg {
+    if host == LOCAL {
+        Msg::Daemon(event)
+    } else {
+        Msg::HostDaemon(host, ids::tag_event(event, host))
+    }
 }
 
 /// Start keeping a connection to the daemon at `address`.
@@ -129,7 +156,7 @@ async fn run(address: String, app: Sender<Msg>, mut requests: UnboundedReceiver<
     let mut held: Vec<Held> = Vec::new();
     loop {
         let reason = match transport::connect(&address).await {
-            Ok(stream) => match connected(stream, &app, &mut requests, &mut held).await {
+            Ok(stream) => match connected(stream, LOCAL, &app, &mut requests, &mut held).await {
                 Ended::AppGone => return,
                 Ended::Lost(reason) => {
                     replaced = false;
@@ -180,7 +207,7 @@ async fn run(address: String, app: Sender<Msg>, mut requests: UnboundedReceiver<
                 },
             }
         }
-        for msg in given_up(&mut held, Instant::now()) {
+        for msg in given_up(&mut held, Instant::now(), LOCAL) {
             if app.send(msg).await.is_err() {
                 return;
             }
@@ -188,7 +215,7 @@ async fn run(address: String, app: Sender<Msg>, mut requests: UnboundedReceiver<
     }
 }
 
-enum Ended {
+pub(crate) enum Ended {
     /// The app has stopped listening; so does the link.
     AppGone,
     Lost(String),
@@ -208,12 +235,18 @@ pub async fn shutdown(address: &str) -> io::Result<()> {
     stream.shutdown().await
 }
 
-async fn connected(
-    stream: ClientStream,
+/// One connection, from the handshake until it ends: this machine's socket,
+/// or a host's relay on the stdin and stdout of an ssh child.
+pub(crate) async fn connected<S>(
+    stream: S,
+    host: HostNo,
     app: &Sender<Msg>,
     requests: &mut UnboundedReceiver<Request>,
     held: &mut Vec<Held>,
-) -> Ended {
+) -> Ended
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
     let (mut r, mut w) = tokio::io::split(stream);
     let hello = Request::Hello {
         fingerprint: WIRE_FINGERPRINT,
@@ -239,7 +272,7 @@ async fn connected(
         }
     });
 
-    let ended = relay(&mut w, &mut events, app, requests, held).await;
+    let ended = relay(&mut w, host, &mut events, app, requests, held).await;
     reader.abort();
     let _ = w.shutdown().await;
     ended
@@ -247,6 +280,7 @@ async fn connected(
 
 async fn relay(
     w: &mut (impl tokio::io::AsyncWrite + Unpin),
+    host: HostNo,
     events: &mut mpsc::Receiver<Result<Event, String>>,
     app: &Sender<Msg>,
     requests: &mut UnboundedReceiver<Request>,
@@ -275,7 +309,15 @@ async fn relay(
         }
         held.remove(0);
     }
-    if app.send(Msg::Link(LinkEvent::Up)).await.is_err() {
+    // A host's link subscribes for itself. On this machine the app asks, on
+    // hearing `Up`; a request with no id in it would not know which of the
+    // links to go down.
+    if host != LOCAL {
+        if let Err(e) = codec::write(w, &Request::Subscribe).await {
+            return Ended::Lost(lost_reason(&e));
+        }
+    }
+    if app.send(link_msg(host, LinkEvent::Up)).await.is_err() {
         return Ended::AppGone;
     }
 
@@ -283,7 +325,7 @@ async fn relay(
         tokio::select! {
             event = events.recv() => match event {
                 Some(Ok(event)) => {
-                    if app.send(Msg::Daemon(event)).await.is_err() {
+                    if app.send(daemon_msg(host, event)).await.is_err() {
                         return Ended::AppGone;
                     }
                 }
@@ -316,7 +358,7 @@ fn unreachable_reason(e: &io::Error) -> String {
     }
 }
 
-fn lost_reason(e: &io::Error) -> String {
+pub(crate) fn lost_reason(e: &io::Error) -> String {
     match e.kind() {
         io::ErrorKind::UnexpectedEof
         | io::ErrorKind::BrokenPipe
@@ -385,7 +427,15 @@ mod tests {
 
         let mut wire = Vec::new();
         let mut held = Vec::new();
-        relay(&mut wire, &mut events, &app, &mut requests, &mut held).await;
+        relay(
+            &mut wire,
+            LOCAL,
+            &mut events,
+            &app,
+            &mut requests,
+            &mut held,
+        )
+        .await;
         on_the_wire(&wire).await
     }
 
@@ -435,7 +485,7 @@ mod tests {
     #[tokio::test]
     async fn a_held_action_the_link_never_came_back_for_is_reported_as_not_done() {
         let mut held = held_for(HOLD + Duration::from_millis(1));
-        let said = given_up(&mut held, Instant::now());
+        let said = given_up(&mut held, Instant::now(), LOCAL);
         assert!(held.is_empty(), "it is not held for ever");
         let [Msg::Link(LinkEvent::Failed(message))] = said.as_slice() else {
             panic!("expected one failure, got {said:?}");
@@ -449,7 +499,7 @@ mod tests {
     #[tokio::test]
     async fn one_that_has_only_just_been_asked_for_is_still_waiting() {
         let mut held = held_for(Duration::ZERO);
-        assert!(given_up(&mut held, Instant::now()).is_empty());
+        assert!(given_up(&mut held, Instant::now(), LOCAL).is_empty());
         assert_eq!(held.len(), 1);
     }
 }

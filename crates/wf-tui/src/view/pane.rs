@@ -46,9 +46,14 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
     // old news, and whether the child is still alive is exactly what nobody
     // can say while the daemon is not answering. Both outrank the harness,
     // which is describing a session we may no longer be hearing from.
-    let notice = if m.link.is_down() {
+    let notice = if m.pane_link().is_down() {
         let dot = m.caps.pick('·', '-');
-        Some(format!(" daemon lost {dot} reconnecting "))
+        Some(
+            match m.pane.as_ref().and_then(|p| pane_host(m, p.session.0)) {
+                Some(host) => format!(" {host} lost {dot} reconnecting "),
+                None => format!(" daemon lost {dot} reconnecting "),
+            },
+        )
     } else {
         pane.exited
             .map(|code| match code {
@@ -78,7 +83,7 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let live = pane.exited.is_none() && !m.link.is_down();
+    let live = pane.exited.is_none() && !m.pane_link().is_down();
     let widget = ScreenWidget::new(&pane.screen)
         .show_cursor(live)
         .top(pane.view_top());
@@ -112,7 +117,45 @@ fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let dots = if m.caps.unicode { "…" } else { "..." };
-    let (lines, role): (Vec<String>, Role) = match &m.link {
+    // The daemon that owns the row under the cursor: this machine's, or
+    // another machine's by name (M3.21).
+    let (lines, role): (Vec<String>, Role) = match (m.selected_link(), m.selected_host()) {
+        (Link::Connecting, Some(host)) => (vec![format!("connecting to {host}{dots}")], Role::Dim),
+        (Link::Down(reason), Some(host)) => (
+            vec![
+                format!("{host} unreachable: {reason}"),
+                String::new(),
+                format!("retrying{dots}"),
+            ],
+            Role::Warn,
+        ),
+        (link, _) => idle(m, link, dots),
+    };
+    let text: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    frame.render_widget(
+        Paragraph::new(text)
+            .style(m.theme.style(role))
+            .wrap(ratatui::widgets::Wrap { trim: false }),
+        inner,
+    );
+    Drawn {
+        inner,
+        cursor: None,
+    }
+}
+
+/// The name of the other machine a session keyed `key` is on, or `None` for
+/// this machine's.
+fn pane_host(m: &Model, key: u64) -> Option<&str> {
+    m.world
+        .host(crate::hosts::ids::host_of(key))
+        .map(|h| h.name.as_str())
+}
+
+/// What an empty pane says about this machine's daemon, or about a host that
+/// is up.
+fn idle(m: &Model, link: &Link, dots: &str) -> (Vec<String>, Role) {
+    match link {
         Link::Connecting => (vec![format!("connecting to the daemon{dots}")], Role::Dim),
         Link::Up => match m.selected_session_status() {
             Some(crate::harness::PAST) => (
@@ -145,16 +188,5 @@ fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
             ],
             Role::Warn,
         ),
-    };
-    let text: Vec<Line> = lines.into_iter().map(Line::from).collect();
-    frame.render_widget(
-        Paragraph::new(text)
-            .style(m.theme.style(role))
-            .wrap(ratatui::widgets::Wrap { trim: false }),
-        inner,
-    );
-    Drawn {
-        inner,
-        cursor: None,
     }
 }

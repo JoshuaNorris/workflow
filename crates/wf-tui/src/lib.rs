@@ -22,6 +22,7 @@
 //!   widget that draws it.
 //! * [`launch`] — starting the background process when nothing answers.
 //! * [`link`] — the connection to the daemon, kept up on a task of its own.
+//! * [`hosts`] — other machines' daemons, each one more link (M3.21).
 //! * [`pacer`] — how often a frame is allowed.
 //! * [`app`] — the loop that joins them, generic over the backend.
 //! * [`crash`] — where a panic on any thread is noticed, so the loop can stop.
@@ -30,6 +31,7 @@
 pub mod app;
 pub mod crash;
 pub mod harness;
+pub mod hosts;
 pub mod input;
 pub mod launch;
 pub mod link;

@@ -93,7 +93,7 @@ fn on_pane(m: &mut Model, event: Mouse, at: Position, area: Rect, fx: &mut Vec<E
         MouseKind::WheelDown => false,
         MouseKind::Click => return click_on_pane(m, event.mods, at, area, fx),
     };
-    let online = !m.link.is_down();
+    let online = !m.pane_link().is_down();
     let Some(p) = &mut m.pane else { return };
     // A child that has gone, or cannot be reached, is told nothing; its last
     // screen can still be scrolled.
@@ -156,7 +156,7 @@ fn on_pane(m: &mut Model, event: Mouse, at: Position, area: Rect, fx: &mut Vec<E
 /// an ordinary click, and the child did the ordinary thing. Nothing of ours
 /// reads `mods`; it exists so the report can be true.
 fn click_on_pane(m: &mut Model, mods: Mods, at: Position, area: Rect, fx: &mut Vec<Effect>) {
-    if m.link.is_down() {
+    if m.pane_link().is_down() {
         return;
     }
     // A child that has gone is told nothing, as for the wheel.

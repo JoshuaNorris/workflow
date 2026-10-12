@@ -22,6 +22,13 @@ use wf_daemon::{agents, bind_error, log, reap, reconcile, run, Daemon, Shell};
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let name = transport::address(&transport::instance());
+    // `wf-daemon relay`: not a daemon at all, but a client of the one already
+    // serving here, on stdin and stdout — what the app on another machine
+    // dials over ssh (M3.21). Before anything else, because it must not bind,
+    // start sessions or touch the store.
+    if std::env::args().nth(1).as_deref() == Some("relay") {
+        return relay(&name).await;
+    }
     let listener = match transport::bind(&name) {
         Ok(listener) => listener,
         Err(e) => {
@@ -85,6 +92,25 @@ async fn main() -> ExitCode {
     .await;
     log(format_args!("stopped"));
     ExitCode::SUCCESS
+}
+
+/// Pump this machine's daemon socket to stdin and stdout until either closes.
+/// Why nothing answered goes to stderr, which the app on the other end shows.
+///
+/// **It leaves with `process::exit`, not by returning.** tokio reads stdin with
+/// a blocking read on a thread of its own that nothing can cancel, and a
+/// runtime being dropped waits for it — so a relay whose daemon went away
+/// would otherwise sit until its client next wrote something, and the client
+/// would go on believing it was connected.
+async fn relay(name: &str) -> ExitCode {
+    let code = match wf_daemon::relay::relay(name, tokio::io::stdin(), tokio::io::stdout()).await {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("wf-daemon relay: {e}");
+            1
+        }
+    };
+    std::process::exit(code)
 }
 
 /// Take a loopback port for agents to report on, and start listening.

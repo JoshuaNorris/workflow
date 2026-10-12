@@ -27,7 +27,8 @@ portable-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wf-agent.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "signal"] }
+# `io-std` is the relay (M3.21): the socket on stdin and stdout.
+tokio = { workspace = true, features = ["net", "io-util", "io-std", "signal"] }
 wf-core.workspace = true
 wf-screen.workspace = true
 
@@ -40,7 +41,8 @@ windows-sys.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["net", "io-util", "signal", "test-util"] }
+# `process` and `io-std` drive the relay binary over its stdin and stdout.
+tokio = { workspace = true, features = ["net", "io-util", "io-std", "process", "signal", "test-util"] }
 # Tests read the settings file an agent was launched with, the way the agent
 # itself would.
 serde_json.workspace = true

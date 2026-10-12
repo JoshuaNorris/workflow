@@ -1554,6 +1554,95 @@ returns (it appears in its project's list, but the cursor stays where it was).
 
 **Diverged from the ask.** "Half" is not a 50/50 split: the rule sits where the two groups meet and each side takes the room it needs, so neither half is padded or forced to scroll while the other is empty. The offline view counts every session as disconnected, so everything sits above the line until the link is back.
 
+**M3.21 — Projects on another machine.** ✔ **BUILT 2026-10-11, not yet run against the box** *(not in
+the original plan, and it reverses the overview's "no remote/ssh sessions in v1"; the brief is
+`merger-app/tasks/11-dev-server/workflow-handoff.md`, 2026-10-07. Built on branch `remote-projects`
+in the worktree `Workflow-remote` by an agent while Josh was away, on his word that the brief was
+approved to build. Not merged.)*
+
+**Gate 1 — what will be different for the person using it.** The app opens as it does today and the
+list shows the projects on this laptop. If a second machine is named in a small settings file, the
+projects that live on that machine appear in the same list, with the machine's name beside them, and
+everything about them works as it does for a local one: opening a conversation, typing and pasting,
+starting a task, the coloured marks, waiting, archiving and bringing back. If that machine cannot be
+reached, its projects say so and keep their last known rows, and the reason (the machine refused the
+key, timed out, is running different code) is shown where the screen would be; the local projects do
+not notice. When it comes back, so do they. With no settings file the app is exactly what it was.
+Opening the app is also what opens the browser ports the settings file lists for that machine.
+
+Where this differs from the brief, one sentence each:
+
+- **A project cannot be moved in between projects of another machine** with `m`: each machine
+  keeps its own order and the list shows this laptop's first, then each machine's, because the order
+  is saved by the machine that owns the project and neither machine knows about the other's.
+- **A machine that has never answered since the app opened shows one placeholder row** with its name
+  and its state, because there is no saved copy of its projects on the laptop to show instead.
+- **Adding a folder on the other machine is typed as `merger-box:/home/josh/thing`** in the existing
+  form, rather than a second question asking which machine, because it keeps the form one field and
+  the prefix is how ssh already names a path on another machine.
+- **Federating in the daemon was not chosen**: the app already sends every request through one
+  replaceable outbox and receives everything on one channel, so many connections in the app is a
+  router plus an id prefix, where a proxying daemon would be a second hop on every screen and an id
+  remapping inside the process that holds the sessions.
+
+**Plan (technical)** — written before the build; what changed on the way is under *As built*.
+
+| Piece | Where | What |
+|---|---|---|
+| Hosts file | `wf-tui::hosts` | `hosts.json` in `WORKFLOW_DATA_DIR` (`%LOCALAPPDATA%\workflow\hosts.json` by default). A list of `{ name, ssh, forward, relay }`; a `forward` entry is a port (the same at both ends) or `"local:remote"` (added 2026-10-12, so this machine's 8080 could stay free while the box's 8080 is reached on 8008). Missing file: no hosts, and `main` wires the single link exactly as before (the router is not even built). Unreadable file: no hosts, and a panel says why. |
+| Ids | `wf-tui::hosts::ids` | A remote daemon's ids get the host's number (1–200) in the top byte; local ids are untouched (top byte 0, which the daemon's counter never leaves). Every `Event` is tagged on the way in and every `Request` untagged on the way out, by exhaustive matches, so a new wire message does not compile until it has been mapped. |
+| Router | `wf-tui::hosts::route` | An `Outbox` that sends each request to the link that owns its ids. `OrderProjects` is split per host; `AddProject` goes to the host its `name:` prefix names; an `Attach` on another host first detaches the pane's old session on its own host (the daemon detaches only within a connection). |
+| Remote link | `wf-tui::hosts::remote`, `wf-tui::link` | The link's handshake/relay/hold code made generic over the stream and told which host it serves. A remote link dials `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -L p:127.0.0.1:p … <alias> <relay>` with stdin/stdout as the stream; subscribes for itself after the handshake; never launches or replaces a daemon; a lost or failed connection is reported with ssh's last stderr line; a different wire is "built from different code; rebuild on <host>". Retries every 3 s rather than 750 ms. |
+| Relay | `wf-daemon relay` | A subcommand: connect to this user's daemon socket and pump stdin/stdout both ways until either closes. Nothing else: no bind, no store. Says on stderr, and exits 1, when no daemon answers. |
+| Model | `model::world`, `update::daemon` | `Msg::HostLink(host, LinkEvent)` and `Msg::HostDaemon(host, Event)`. A host's snapshot replaces only that host's entities; the world keeps each host's link state, draws that host's sessions as disconnected while it is down, marks its projects `@name` and `(unreachable)`, and keeps projects grouped by host. Every place that asked "is the link down" about the pane now asks about the pane's own host. |
+| Add form | `update::projects` | With hosts configured, the field says `or host:/path`, and a `host:` path is not resolved against this machine's working directory. |
+
+Tests: the id mapping and router as unit tests; the world's per-host replace, grouping and
+unreachable marks; the relay binary end to end against a daemon (`wf-daemon` tests); and the app
+driving a local daemon and a second "remote" daemon at once, the second reached through a real child
+process running `wf-daemon relay`, with the remote one stopped and restarted while the local one is
+untouched.
+
+**As built.** The plan above held; these are the differences and the things it did not say.
+
+| Entry | What was built |
+|---|---|
+| Setting it up | Write `%LOCALAPPDATA%\workflow\hosts.json` (or `hosts.json` in `WORKFLOW_DATA_DIR`): `[{ "name": "merger-box", "ssh": "merger-box", "forward": [3000, 8080, 54321, 54323, 8800] }]`. `relay` may be added to override the command run on the host; it defaults to `~/.local/bin/wf-daemon relay`, a path rather than a bare name because ssh's command shell is not a login shell. Unknown keys, a name with a colon or a space, a one-letter name (it would read as a drive), an `ssh` starting with `-`, a repeated name, or more than 200 hosts: the file is refused and a panel titled "other machines" says why. |
+| On the host | `wf-daemon relay` must be runnable as the `relay` command over ssh, from the same commit as the laptop's build (the handshake refuses anything else, by name). It connects to `transport::address(WORKFLOW_INSTANCE or "default")` — `$XDG_RUNTIME_DIR/workflow/default.sock` — so the ssh session must have the same `XDG_RUNTIME_DIR` as the `systemd --user` service. |
+| The relay ends with its daemon | Found by the end-to-end test, not foreseen: tokio reads stdin on a thread nothing can cancel, so a relay whose daemon went away hung until its client next wrote, and the laptop went on believing the host was up. It leaves with `process::exit` now, and a test holds the client open and silent while the daemon stops. |
+| A host's link going down | Takes the keyboard only from a pane on that host. **And this machine's link going down no longer takes it from a pane on a host** — the one change to this machine's behaviour, and it can only happen with a hosts file. |
+| What the list says | A host's project is `name @host`, and `name @host (unreachable)` while it is down; a host with nothing listed is one row, `@host (connecting)`, `(unreachable)` or `(no projects)`, below the line. The empty pane on a host's row says `connecting to <host>…` or `<host> unreachable: <ssh's or the relay's last line>`; a pane on a host's session that loses it says `<host> lost · reconnecting` on its border. The tree's `offline` title is still this machine's daemon alone. |
+| Tests | Unit: the file, the id tag both ways, the router (including the cross-host detach), ssh's stderr filtering, a missing program said by name, and the world's per-host replace, grouping, unreachable marks and placeholder. `wf-daemon/tests/relay.rs`: the real relay binary against a daemon — handshake and snapshot, its end when the client leaves, its end when the daemon leaves, and its words when there is no daemon. `wf-tui/tests/remote.rs`: the app on two daemons, the second through the relay as a child process (ssh left out of the command line), typing into the host's shell, the host stopped and brought back with this machine's link and session untouched. The daemon-building helpers `launch.rs` had are shared from `tests/support/daemon_bin.rs` for it. |
+
+**Not done.**
+
+- **The live run** the brief's "done means" asks for — the laptop against the real box, a conversation
+  run to a finish there, a multi-line paste, a worktree cut, archive and restore, the Wi-Fi pulled and
+  restored. The box's daemon was not installed yet. Nothing in this entry has touched real ssh.
+- **Everything daemon-side on Linux** the brief lists as "should just work and must be watched
+  working" (trust, the worktree cut, hooks and `--settings` merging, paste, resize, the quit prompt).
+  No agent has still been launched on Linux; nothing here changed the daemon apart from the relay.
+- **`cargo test` and `cargo lint` on Linux** were not run: only `cargo clippy --target
+  x86_64-unknown-linux-gnu --all-targets --all-features -- -D warnings` from Windows, which
+  type-checks and lints the Linux build, and is clean. CI's ubuntu leg will run the tests on push.
+- A host's last-known projects are not saved on the laptop, so a host that is down when the app opens
+  is one placeholder row rather than its projects marked unreachable.
+- Notifications from a host's sessions (the brief's later item).
+
+**Calls for Josh to confirm** (each taken the conservative way so the build could go on):
+
+1. **Order across machines.** This laptop's projects always come before a host's, and `m` moves a
+   project only among its own machine's. Interleaving would need the laptop to save an order of its
+   own, beside the daemons'.
+2. **The host mark.** `@merger-box` beside each of its projects, rather than nothing. The brief allowed
+   either.
+3. **Adding a folder there** is the same form with `merger-box:/path`, not a second question.
+4. **Retry every 3 s** for a host, against 750 ms for this machine, and ssh's keepalive at 5 s × 3, so
+   a pulled network reads unreachable within about 15 s.
+5. **A port already in use on the laptop** (say a local dev server on 3000) is ssh's warning and the
+   connection goes on without that forward; `ExitOnForwardFailure` was left off so a busy port cannot
+   take the whole host away. Nothing in the app says which forwards failed.
+
 ---
 
 ## Seams

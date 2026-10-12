@@ -123,7 +123,49 @@ impl Model {
             .rows()
             .get(self.tree.selected_index())
             .is_some_and(|row| row.kind == tree::NodeKind::Session);
-        on_session && !self.link.is_down() && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
+        on_session
+            && !self.pane_link().is_down()
+            && self.pane.as_ref().is_some_and(|p| p.exited.is_none())
+    }
+
+    /// Where the connection stands to the daemon that owns the row keyed
+    /// `key`: this machine's, unless the key carries another machine's number
+    /// (M3.21). Anything that is no machine's row — the line between the two
+    /// halves of the list — is this machine's, which is what it always was.
+    pub fn link_for(&self, key: u64) -> &Link {
+        match crate::hosts::ids::host_of(key) {
+            crate::hosts::ids::LOCAL => &self.link,
+            host => self.world.host(host).map_or(&self.link, |h| &h.link),
+        }
+    }
+
+    /// Where the connection stands to the daemon holding the pane's session —
+    /// the one keys, scrolling and clicks in the pane go to.
+    pub fn pane_link(&self) -> &Link {
+        match &self.pane {
+            Some(p) => self.link_for(p.session.0),
+            None => &self.link,
+        }
+    }
+
+    /// The same, for the row under the cursor.
+    pub fn selected_link(&self) -> &Link {
+        if self.tree.is_empty() {
+            return &self.link;
+        }
+        self.link_for(self.tree.node(self.tree.selected()).key)
+    }
+
+    /// The other machine the row under the cursor belongs to, by name, or
+    /// `None` on this machine's.
+    pub fn selected_host(&self) -> Option<&str> {
+        if self.tree.is_empty() {
+            return None;
+        }
+        let key = self.tree.node(self.tree.selected()).key;
+        self.world
+            .host(crate::hosts::ids::host_of(key))
+            .map(|h| h.name.as_str())
     }
 
     /// What the key that goes into a conversation is called, read out of the
