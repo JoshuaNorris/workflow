@@ -98,6 +98,14 @@ pub const AUTO: &str = "auto";
 /// something else has to say so deliberately rather than by forgetting.
 pub const LAUNCH_MODE: &str = AUTO;
 
+/// **The model this app launches with, whatever the project says** (Josh,
+/// 2026-10-12). A project's own settings can name a default model; the
+/// `--model` flag outranks it, so every session this app starts is on Opus.
+/// The alias rather than a dated id, so it follows the newest Opus without a
+/// rebuild. Carried on [`Plan`]'s default for the same reason as
+/// [`LAUNCH_MODE`]: both launch paths build from there.
+pub const LAUNCH_MODEL: &str = "opus";
+
 /// Flags that **skip hooks entirely**, which silently blinds the status dot.
 /// Nothing offers them today; the list exists because the day something does,
 /// the symptom is a grey row nobody can explain.
@@ -135,8 +143,8 @@ pub struct Plan {
 }
 
 impl Default for Plan {
-    /// Everything empty **except the freedoms**, which are this app's rather
-    /// than this call's. Both launch paths build from here, which is what
+    /// Everything empty **except the freedoms and the model**, which are this
+    /// app's rather than this call's. Both launch paths build from here, which is what
     /// stops them drifting apart again.
     fn default() -> Plan {
         Plan {
@@ -144,7 +152,7 @@ impl Default for Plan {
             settings: None,
             name: String::new(),
             prompt: String::new(),
-            model: None,
+            model: Some(LAUNCH_MODEL.to_string()),
             effort: None,
             permission_mode: Some(LAUNCH_MODE.to_string()),
             resume: false,
@@ -455,6 +463,25 @@ mod tests {
         assert_eq!(at("--settings").as_deref(), Some("C:/state/hooks.json"));
         assert_eq!(at("--name").as_deref(), Some("fix the tree"));
         assert_eq!(at("--permission-mode").as_deref(), Some(LAUNCH_MODE));
+    }
+
+    /// **Opus, over whatever the project's settings name.** The flag is what
+    /// outranks a project default, so a plan nobody edited has to carry it —
+    /// starting and resuming alike.
+    #[test]
+    fn every_launch_asks_for_opus() {
+        assert_eq!(LAUNCH_MODEL, "opus");
+        for resume in [false, true] {
+            let mut plan = plan();
+            plan.resume = resume;
+            let args = args(&local(), &plan);
+            let at = args.iter().position(|a| a == "--model");
+            assert_eq!(
+                at.map(|i| args[i + 1].as_str()),
+                Some(LAUNCH_MODEL),
+                "{args:?}"
+            );
+        }
     }
 
     /// **`bypassPermissions` is not a preference, it is a wall.**
