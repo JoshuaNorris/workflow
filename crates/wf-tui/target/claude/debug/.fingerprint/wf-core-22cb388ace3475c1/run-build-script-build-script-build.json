@@ -1,1 +1,0 @@
-{"rustc":15335473461698482004,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[16612976456670825926,"build_script_build",false,586725197781805819]],"local":[{"RerunIfChanged":{"output":"debug\\build\\wf-core-22cb388ace3475c1\\output","paths":["src/proto.rs","src/screen.rs","src/codec.rs","src/status.rs"]}}],"rustflags":[],"config":0,"compile_kind":0}

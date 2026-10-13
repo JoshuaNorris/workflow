@@ -1,5 +1,7 @@
 # Rust
 /target/
+# A crate built on its own (an agent's `--target-dir`) puts one beside it.
+/crates/*/target/
 **/*.rs.bk
 *.pdb
 
