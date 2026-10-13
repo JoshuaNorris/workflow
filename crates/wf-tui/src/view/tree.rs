@@ -21,7 +21,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::harness::SessionView;
 use crate::model::tree::{NodeKind, Row};
 use crate::model::Model;
-use crate::theme::{Role, Theme};
+use crate::theme::Role;
 
 /// Draws the pane and returns the rows viewport, which is what the loop feeds
 /// back into the model as the scroll height.
@@ -137,7 +137,8 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     }
     // indent + twisty + dot + space
     let gutter = row.depth as usize * 2 + 4;
-    let mut badges = badges(row, m);
+    let session = session(row);
+    let mut badges = badges(session.as_ref(), m);
     // Badges are the harness's, so they keep their room and the label gives way
     // — a tag that says which model is running is useless cut in half, while a
     // session name reads fine with its tail missing. **Up to a point.** Past
@@ -162,7 +163,7 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
         Span::styled(twisty(row, m), theme.style(Role::Dim)),
         dot(row, m),
         Span::raw(" "),
-        Span::styled(label, label_style(row, theme, is_selected)),
+        Span::styled(label, label_style(row, session.as_ref(), m, is_selected)),
     ];
     for badge in badges {
         spans.push(Span::raw(" "));
@@ -176,21 +177,24 @@ fn room_for(badges: &[Span<'static>]) -> usize {
     badges.iter().map(|b| b.content.width() + 1).sum()
 }
 
-/// What the harness wants said about this session beyond its dot. Only a
-/// session is offered: a project is ours, and a harness has nothing to say
-/// about it.
-fn badges(row: &Row, m: &Model) -> Vec<Span<'static>> {
-    if row.kind != NodeKind::Session {
-        return Vec::new();
-    }
-    let session = SessionView {
+/// The row as the harness sees it. Only a session is offered: a project is
+/// ours, and a harness has nothing to say about it.
+fn session(row: &Row) -> Option<SessionView<'_>> {
+    (row.kind == NodeKind::Session).then(|| SessionView {
         label: &row.label,
         status: row.status,
         permission_mode: row.permission_mode.as_deref(),
         model: row.model.as_deref(),
+    })
+}
+
+/// What the harness wants said about this session beyond its dot.
+fn badges(session: Option<&SessionView>, m: &Model) -> Vec<Span<'static>> {
+    let Some(session) = session else {
+        return Vec::new();
     };
     m.harness
-        .badges(&session)
+        .badges(session)
         .into_iter()
         .map(|b| Span::styled(truncate(&b.text, ENOUGH_BADGE, m), m.theme.style(b.role)))
         .collect()
@@ -253,7 +257,14 @@ fn dot(row: &Row, m: &Model) -> Span<'static> {
     Span::styled(glyph.to_string(), style)
 }
 
-fn label_style(row: &Row, theme: &Theme, is_selected: bool) -> Style {
+fn label_style(row: &Row, session: Option<&SessionView>, m: &Model, is_selected: bool) -> Style {
+    let theme = &m.theme;
+    // A name the harness colours keeps its colour on the selection bar too:
+    // the bar is where the eye already is, and a Fable session that turns
+    // ordinary the moment it is selected stops being one you can tell apart.
+    if let Some(role) = session.and_then(|s| m.harness.name_role(s)) {
+        return theme.style(role);
+    }
     if is_selected {
         // The selection bar already supplies fg and bg; overriding them here
         // would fight it.

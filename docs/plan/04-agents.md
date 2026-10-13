@@ -469,6 +469,14 @@ the machine says against what the row says, and the daemon's own line naming the
     client's job, in the harness, because how a model is named is presentation. A remote host's
     daemon does the reading, so this works over the relay unchanged, and an older daemon that
     sends no model leaves both places blank rather than wrong.
+  - **A Fable session's name is coloured too (2026-10-13), Josh's ask.** The tag sits at the end
+    of the row, where a scan down the names never looks, so the name itself is drawn in a teal
+    no status uses. Coloured text rather than a highlighted row, because a highlighted row is
+    what the selection already is; and the colour stays on the selection bar, so a Fable session
+    does not turn ordinary the moment you land on it. Which model earns it is the harness's call
+    (it answers a colour for the name, or nothing); the theme only owns the hue. Sixteen colours
+    on a light terminal have no hue left, so there it shares the accent's blue, and with no
+    colour at all it is italic.
 - ~~**Nobody has watched Claude Code actually emit `OSC 9;4`.**~~ **Watched 2026-09-24 (T11), and
   it does not.** A recorded session of Claude Code v2.1.281 under our own PTY — two whole turns,
   8,211 bytes, kept as `crates/wf-screen/tests/fixtures/claude-code.120x30.log` — contains no

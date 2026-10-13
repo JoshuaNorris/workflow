@@ -49,6 +49,10 @@ pub enum Role {
     /// and having one role for both is how a light palette ends up with a
     /// border you cannot see or a status you cannot ignore.
     Edge,
+    /// A session's name, when the model under it is worth spotting from across
+    /// the list. Teal, a hue no status and no structure uses, because it says
+    /// nothing about state and must never be read as if it did.
+    Model,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -183,6 +187,7 @@ impl Theme {
             Role::Warn => p.warn,
             Role::Err => p.err,
             Role::Edge => p.edge,
+            Role::Model => p.model,
         }
     }
 
@@ -198,6 +203,9 @@ impl Theme {
             Role::Accent | Role::Done | Role::Warn | Role::Err => {
                 style.add_modifier(Modifier::BOLD)
             }
+            // A model is not a call to look, so not bold — but it has to stay
+            // tellable from every other name, and italic is what is left.
+            Role::Model => style.add_modifier(Modifier::ITALIC),
             _ => style,
         }
     }
@@ -278,6 +286,26 @@ mod tests {
         for theme in [Theme::DARK, Theme::LIGHT] {
             assert_ne!(theme.color(Role::Dim), theme.color(Role::Text));
             assert_ne!(theme.color(Role::Err), theme.color(Role::Text));
+        }
+    }
+
+    #[test]
+    fn a_model_colour_is_never_one_a_state_or_the_text_already_means() {
+        // The accent is left out at sixteen colours: light has no hue to spare
+        // and shares it (see `LIGHT_16`). Everywhere else it is kept apart.
+        let states = [Role::Text, Role::Done, Role::Wait, Role::Warn, Role::Err];
+        for variant in [Variant::Dark, Variant::Light] {
+            for depth in [Depth::Indexed, Depth::Ansi16] {
+                let theme = Theme::new(variant, depth);
+                let accent = (depth == Depth::Indexed).then_some(Role::Accent);
+                for role in states.into_iter().chain(accent) {
+                    assert_ne!(
+                        theme.color(Role::Model),
+                        theme.color(role),
+                        "{role:?} on {variant:?} at {depth:?}"
+                    );
+                }
+            }
         }
     }
 

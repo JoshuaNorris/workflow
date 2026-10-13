@@ -101,6 +101,13 @@ pub trait Harness: Sync {
         Vec::new()
     }
 
+    /// A colour for the session's name, when the session is one worth picking
+    /// out of the list at a glance. `None`, the normal answer, leaves the name
+    /// the ordinary text colour.
+    fn name_role(&self, _session: &SessionView) -> Option<Role> {
+        None
+    }
+
     /// A line for the pane's border when the harness has something to say that
     /// the screen alone does not — "starting…", "waiting for the model".
     fn pane_notice(&self, _session: &SessionView) -> Option<String> {
@@ -407,6 +414,15 @@ fn model_name(id: &str) -> String {
 /// What every launch asks for, and so what a row needs no tag to say.
 const USUAL_MODEL: &str = "Opus";
 
+/// The model whose sessions are coloured in the list, name and all, rather
+/// than only tagged: the tag is at the end of the row, where a scan down the
+/// names never looks.
+const SPOTTED_MODEL: &str = "Fable";
+
+fn spotted(id: &str) -> bool {
+    model_name(id).split(' ').next() == Some(SPOTTED_MODEL)
+}
+
 /// The tag for a session on any other model: its family alone, because the
 /// row is short of room and the version is on the pane's border.
 fn unusual_model(id: &str) -> Option<Badge> {
@@ -455,6 +471,11 @@ impl Harness for ClaudeCode {
             .collect()
     }
 
+    /// Fable's sessions, so they can be found by eye in a long list.
+    fn name_role(&self, session: &SessionView) -> Option<Role> {
+        session.model.filter(|id| spotted(id)).map(|_| Role::Model)
+    }
+
     /// The model, version and all: `Opus 5.5`.
     fn pane_label(&self, session: &SessionView) -> Option<String> {
         session.model.map(model_name)
@@ -495,5 +516,24 @@ mod tests {
             unusual_model("claude-fable-5-1"),
             Some(Badge::new("fable", Role::Muted))
         );
+    }
+
+    #[test]
+    fn only_a_fable_session_has_its_name_coloured() {
+        let on = |model| SessionView {
+            label: "s",
+            status: None,
+            permission_mode: None,
+            model,
+        };
+        let cc = ClaudeCode;
+        assert_eq!(
+            cc.name_role(&on(Some("claude-fable-5-1"))),
+            Some(Role::Model)
+        );
+        assert_eq!(cc.name_role(&on(Some("fable"))), Some(Role::Model));
+        assert_eq!(cc.name_role(&on(Some("claude-opus-5-5"))), None);
+        assert_eq!(cc.name_role(&on(Some("claude-sonnet-5-5"))), None);
+        assert_eq!(cc.name_role(&on(None)), None);
     }
 }

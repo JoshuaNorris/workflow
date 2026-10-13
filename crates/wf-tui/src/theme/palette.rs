@@ -25,6 +25,7 @@ pub struct Palette {
     pub sel_bg: Color,
     pub sel_fg: Color,
     pub edge: Color,
+    pub model: Color,
 }
 
 /// xterm-256 on a dark terminal. The palette the app is designed against.
@@ -40,6 +41,7 @@ pub const DARK: Palette = Palette {
     sel_bg: Color::Indexed(237),
     sel_fg: Color::Indexed(231),
     edge: Color::Indexed(239),
+    model: Color::Indexed(79),
 };
 
 /// Nebula ships ten presets and every one of them assumes a dark terminal;
@@ -57,6 +59,7 @@ pub const LIGHT: Palette = Palette {
     sel_bg: Color::Indexed(253),
     sel_fg: Color::Indexed(232),
     edge: Color::Indexed(250),
+    model: Color::Indexed(29),
 };
 
 /// Sixteen colours, dark. `Dim` is the hard one: `DarkGray` is bright black,
@@ -76,6 +79,9 @@ pub const DARK_16: Palette = Palette {
     sel_bg: Color::Blue,
     sel_fg: Color::White,
     edge: Color::Gray,
+    // Plain cyan beside the accent's light cyan: close, but the accent only
+    // ever colours a dot, and this only ever a name.
+    model: Color::Cyan,
 };
 
 /// Sixteen colours, light. The bright variants are what disappear on white, so
@@ -94,6 +100,9 @@ pub const LIGHT_16: Palette = Palette {
     sel_bg: Color::Cyan,
     sel_fg: Color::Black,
     edge: Color::DarkGray,
+    // Every hue that reads on white is spoken for. Blue is the accent's, which
+    // colours dots and borders and never a name, so it is the one to share.
+    model: Color::Blue,
 };
 
 /// No colour at all. `Reset` is the terminal's own foreground, whatever the
@@ -114,6 +123,7 @@ pub const MONO: Palette = Palette {
     sel_bg: Color::Reset,
     sel_fg: Color::Reset,
     edge: Color::Reset,
+    model: Color::Reset,
 };
 
 impl Palette {
