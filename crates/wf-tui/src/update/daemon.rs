@@ -24,7 +24,8 @@ pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
             // The snapshot that answers this re-attaches the pane.
             fx.push(Effect::Send(Request::Subscribe));
         }
-        LinkEvent::Down(reason) => {
+        // Only a host's link says this; this machine's replaces its daemon.
+        LinkEvent::Down(reason) | LinkEvent::OutOfDate(reason) => {
             // Nothing to type into: keys would go nowhere, and a lock that
             // swallows them says the opposite. Unless the pane is showing
             // another machine's session, whose daemon is still there.
@@ -56,22 +57,23 @@ pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
 /// keyboard back only from a pane showing that host's session — a machine
 /// across the network going away is no reason to stop typing into this one.
 pub fn host_link(m: &mut Model, host: HostNo, event: LinkEvent) {
-    match event {
-        LinkEvent::Up => m.world.set_host_link(host, Link::Up),
-        LinkEvent::Down(reason) => {
-            if m.pane
-                .as_ref()
-                .is_some_and(|p| host_of(p.session.0) == host)
-            {
-                m.pane_locked = false;
-            }
-            m.world.set_host_link(host, Link::Down(reason));
-        }
+    let link = match event {
+        LinkEvent::Up => Link::Up,
+        LinkEvent::Down(reason) => Link::Down(reason),
+        LinkEvent::OutOfDate(reason) => Link::OutOfDate(reason),
         LinkEvent::Failed(message) => {
             trouble(m, message);
             return;
         }
+    };
+    if link.is_down()
+        && m.pane
+            .as_ref()
+            .is_some_and(|p| host_of(p.session.0) == host)
+    {
+        m.pane_locked = false;
     }
+    m.world.set_host_link(host, link);
     m.rebuild_tree();
 }
 

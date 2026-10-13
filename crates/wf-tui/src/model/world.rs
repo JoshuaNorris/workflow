@@ -309,12 +309,7 @@ impl World {
     /// A row for such a machine, so it is never simply missing from the list.
     /// It says where its connection stands, and sits below the line.
     fn placeholder(b: &mut TreeBuilder, host: HostNo, line: &HostLine) {
-        let state = match line.link {
-            Link::Connecting => "connecting",
-            Link::Up => "no projects",
-            Link::Down(_) => "unreachable",
-        };
-        let label = format!("@{} ({state})", line.name);
+        let label = format!("@{} ({})", line.name, line.link.mark());
         b.keyed(
             tag(EntityId(0), host).0,
             None,
@@ -340,11 +335,11 @@ impl World {
             format!("{} ({})", p.name, p.account)
         };
         // A project on another machine says which, quietly, and says so when
-        // that machine is not answering.
+        // that machine is not answering, or is out of date.
         if let Some(line) = self.hosts.get(&host_of(p.id.0)) {
             label.push_str(&format!(" @{}", line.name));
             if line.link.is_down() {
-                label.push_str(" (unreachable)");
+                label.push_str(&format!(" ({})", line.link.mark()));
             }
         }
         let node = b.keyed(p.id.0, None, NodeKind::Project, &label, None);
@@ -638,6 +633,26 @@ mod tests {
         world.set_host_link(1, Link::Down("no route".into()));
         let tree = world.tree(harness::BUILTIN, false);
         assert_eq!(tree.rows()[1].label, "@box (unreachable)");
+        world.set_host_link(1, Link::OutOfDate("rebuild it".into()));
+        let tree = world.tree(harness::BUILTIN, false);
+        assert_eq!(tree.rows()[1].label, "@box (out of date)");
+    }
+
+    #[test]
+    fn a_host_built_from_other_code_says_out_of_date_not_unreachable() {
+        let mut world = with_a_host();
+        world.set_host_link(1, Link::OutOfDate("box runs other code".into()));
+        let tree = world.tree(harness::BUILTIN, false);
+        let row = |name: &str| {
+            tree.rows()
+                .iter()
+                .find(|r| r.label.starts_with(name))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(row("there").label, "there @box (out of date)");
+        // Nothing can be said to it, so its sessions grey as they would down.
+        assert_eq!(row("far").status, Some(harness::DISCONNECTED));
     }
 
     #[test]

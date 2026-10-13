@@ -46,6 +46,9 @@ pub enum LinkEvent {
     Up,
     /// Not connected, and why, in words. Sent again on every failed retry.
     Down(String),
+    /// Another machine's daemon answered but was built from different code.
+    /// Says so in words, and is sent again on every retry until it is rebuilt.
+    OutOfDate(String),
     /// Something a person chose was held for the link to come back, and it did
     /// not come back in time. Says which action, in words, and goes to the
     /// same panel as anything else that did not happen — a second surface for

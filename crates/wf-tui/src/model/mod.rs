@@ -26,11 +26,26 @@ pub enum Link {
     Up,
     /// Lost, or never found, and retrying. Says why, in words for the pane.
     Down(String),
+    /// Answering, but built from different code, so nothing can be said to
+    /// it. Only ever another machine's: this machine's is replaced instead.
+    /// Down for every purpose but the words — the remedy is a rebuild there,
+    /// not a network to fix, and "unreachable" sent people looking at ssh.
+    OutOfDate(String),
 }
 
 impl Link {
     pub fn is_down(&self) -> bool {
-        matches!(self, Link::Down(_))
+        matches!(self, Link::Down(_) | Link::OutOfDate(_))
+    }
+
+    /// What a host's row says beside its name while it is not up.
+    pub fn mark(&self) -> &'static str {
+        match self {
+            Link::Connecting => "connecting",
+            Link::Up => "no projects",
+            Link::Down(_) => "unreachable",
+            Link::OutOfDate(_) => "out of date",
+        }
     }
 }
 

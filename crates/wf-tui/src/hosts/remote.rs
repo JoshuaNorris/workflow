@@ -91,7 +91,7 @@ async fn run(
 ) {
     let mut held: Vec<Held> = Vec::new();
     loop {
-        let reason = match dial.start() {
+        let down = match dial.start() {
             Ok(mut child) => {
                 let said = last_words(&mut child);
                 let stream = ChildStream {
@@ -102,7 +102,9 @@ async fn run(
                     Ended::AppGone => return,
                     Ended::Stale => {
                         let _ = child.kill().await;
-                        format!("{name} runs Workflow built from different code; rebuild it there")
+                        LinkEvent::OutOfDate(format!(
+                            "{name} runs Workflow built from different code; rebuild it there"
+                        ))
                     }
                     Ended::Lost(reason) => {
                         let _ = tokio::time::timeout(LAST_WORDS, child.wait()).await;
@@ -112,21 +114,13 @@ async fn run(
                             .ok()
                             .and_then(Result::ok)
                             .unwrap_or_default();
-                        if said.is_empty() {
-                            reason
-                        } else {
-                            said
-                        }
+                        LinkEvent::Down(if said.is_empty() { reason } else { said })
                     }
                 }
             }
-            Err(e) => format!("could not run {}: {e}", dial.program),
+            Err(e) => LinkEvent::Down(format!("could not run {}: {e}", dial.program)),
         };
-        if app
-            .send(link_msg(host, LinkEvent::Down(reason)))
-            .await
-            .is_err()
-        {
+        if app.send(link_msg(host, down)).await.is_err() {
             return;
         }
         let wait = tokio::time::sleep(RETRY);

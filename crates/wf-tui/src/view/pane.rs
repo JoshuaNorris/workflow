@@ -135,6 +135,11 @@ fn draw_empty(frame: &mut Frame, m: &Model, area: Rect) -> Drawn {
             ],
             Role::Warn,
         ),
+        // The reason already names the host and the remedy.
+        (Link::OutOfDate(reason), Some(_)) => (
+            vec![reason.clone(), String::new(), format!("retrying{dots}")],
+            Role::Warn,
+        ),
         (link, _) => idle(m, link, dots),
     };
     let text: Vec<Line> = lines.into_iter().map(Line::from).collect();
@@ -186,7 +191,7 @@ fn idle(m: &Model, link: &Link, dots: &str) -> (Vec<String>, Role) {
         // "start it in another terminal with / cargo daemon", which stopped
         // being true the moment the app started doing that itself — and would
         // have been read one line under "starting the background process".
-        Link::Down(reason) => (
+        Link::Down(reason) | Link::OutOfDate(reason) => (
             vec![
                 format!("daemon: {reason}"),
                 String::new(),
