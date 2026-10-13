@@ -5,7 +5,7 @@ use wf_core::proto::{EntityId, Request};
 use wf_core::screen::Line;
 
 use crate::input::KeyChord;
-use crate::model::tree::NodeKind;
+use crate::model::tree::{Node, NodeKind};
 use crate::model::{Link, Model, Pane};
 use crate::msg::Effect;
 use crate::term::{encode_key, encode_paste, RemoteScreen, ScreenView};
@@ -37,7 +37,7 @@ pub fn follow(m: &mut Model, fx: &mut Vec<Effect>) {
     }
     let selected = m.tree.selected();
     let target = if m.tree.node(selected).kind == NodeKind::Session {
-        if !crate::harness::has_a_screen(m.tree.node(selected).status) {
+        if !has_a_screen(m, m.tree.node(selected)) {
             if let Some(pane) = m.pane.take() {
                 m.pane_locked = false;
                 fx.push(Effect::Send(Request::Detach {
@@ -53,7 +53,7 @@ pub fn follow(m: &mut Model, fx: &mut Vec<Effect>) {
             return;
         }
         m.tree
-            .first_session_where(selected, &|n| crate::harness::has_a_screen(n.status))
+            .first_session_where(selected, &|n| has_a_screen(m, n))
     };
     let Some(target) = target else { return };
     let node = m.tree.node(target);
@@ -71,6 +71,19 @@ pub fn follow(m: &mut Model, fx: &mut Vec<Effect>) {
     m.pane = Some(Pane::new(session, title, RemoteScreen::new(size.0, size.1)));
     m.pane_locked = false;
     attach(m, fx);
+}
+
+/// Whether a session row has a process behind it to attach to. Read under the
+/// waiting mark: a saved conversation marked as waiting is drawn as waiting,
+/// and attaching to it got "no session N" back after the daemon had looked
+/// for one for five seconds.
+fn has_a_screen(m: &Model, node: &Node) -> bool {
+    let status = if node.status == Some(crate::harness::WAITING) {
+        m.world.unmarked(m.harness, EntityId(node.key))
+    } else {
+        node.status
+    };
+    crate::harness::has_a_screen(status)
 }
 
 /// Ask the daemon for the pane's session, at the pane's size. Also how a pane

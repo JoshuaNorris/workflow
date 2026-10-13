@@ -235,6 +235,17 @@ impl World {
         )
     }
 
+    /// What a session is under its waiting mark: the status the daemon sent,
+    /// not the one the tree draws. A saved conversation marked as waiting is
+    /// drawn as waiting and is still a saved conversation, with nothing
+    /// running behind it to attach to.
+    pub fn unmarked(&self, harness: &'static dyn Harness, session: EntityId) -> Option<StatusId> {
+        match self.entities.get(&session) {
+            Some(Entity::Session(s)) => Some(resolve(harness, &s.status)),
+            _ => None,
+        }
+    }
+
     /// How many checkouts under this project this app cut, and so may put
     /// away. What the forget confirmation needs to know before it can offer
     /// anything: a project with none keeps the dialog it has always had.

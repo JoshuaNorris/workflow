@@ -179,6 +179,52 @@ fn only_a_running_conversation_gets_a_pane() {
     assert_eq!(attached(&app), Some(RUNNING));
 }
 
+/// Marked as waiting, a saved conversation is drawn as waiting — and is still
+/// saved. Reading the drawn status asked the daemon for its screen, which came
+/// back "no session N" after five seconds of looking.
+#[test]
+fn a_saved_one_marked_waiting_is_still_not_attached_to() {
+    let model = Model::new(TreeBuilder::new().build(), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 110, 24);
+    app.send(Msg::Link(LinkEvent::Up));
+    let Entity::Session(mut marked) = row(SAVED, "last week's work", status::PAST, 200) else {
+        unreachable!()
+    };
+    marked.waiting = true;
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: vec![
+            Entity::Project(Project {
+                id: PROJECT,
+                name: "workflow".into(),
+                path: "C:/code/workflow".into(),
+                isolated: false,
+                account: String::new(),
+                pinned: false,
+            }),
+            Entity::Session(marked),
+        ],
+    }));
+    app.draw();
+    app.feed(&[Key::Down]);
+    assert_eq!(app.selected_label(), "last week's work");
+    assert_eq!(attached(&app), None, "{}", app.dump());
+    assert!(
+        requests(&app)
+            .iter()
+            .all(|r| !matches!(r, Request::Attach { .. })),
+        "{:?}",
+        requests(&app)
+    );
+    assert!(app.shows("right picks it up"), "{}", app.dump());
+
+    app.feed(&[Key::Right]);
+    assert!(
+        requests(&app).contains(&Request::StartAgain { session: SAVED }),
+        "and it is picked up like any saved one: {:?}",
+        requests(&app)
+    );
+}
+
 #[test]
 fn right_on_a_saved_one_picks_it_up_without_asking() {
     let mut app = app();

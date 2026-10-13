@@ -179,11 +179,20 @@ impl Model {
     }
 
     /// The status of the session under the cursor, if the cursor is on one.
+    ///
+    /// Under the waiting mark, not the mark itself: every caller is asking
+    /// what the row *is* — saved, open elsewhere, running — and a saved
+    /// conversation somebody marked as waiting is still saved.
     pub fn selected_session_status(&self) -> Option<crate::harness::StatusId> {
         let row = self.tree.rows().get(self.tree.selected_index())?;
-        (row.kind == tree::NodeKind::Session)
-            .then_some(row.status)
-            .flatten()
+        if row.kind != tree::NodeKind::Session {
+            return None;
+        }
+        if row.status == Some(crate::harness::WAITING) {
+            let key = wf_core::proto::EntityId(self.tree.node(row.id).key);
+            return self.world.unmarked(self.harness, key);
+        }
+        row.status
     }
 
     /// How the harness would describe the session the pane is showing.
