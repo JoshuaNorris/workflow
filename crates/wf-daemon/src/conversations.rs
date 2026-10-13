@@ -265,12 +265,14 @@ impl Daemon {
         let mut listed = HashSet::new();
         for f in &found {
             if launched.contains(&f.id) || archiving.contains(&f.id) {
-                // A session of ours keeps the name it was started with until a
-                // person renames it; the CLI's own guesses do not rename it.
-                if f.named {
-                    if let Some((id, _)) = owned.iter().find(|(_, uuid)| uuid == &f.id) {
+                if let Some((id, _)) = owned.iter().find(|(_, uuid)| uuid == &f.id) {
+                    // A session of ours keeps the name it was started with
+                    // until a person renames it; the CLI's own guesses do not
+                    // rename it.
+                    if f.named {
                         self.rename_session(*id, &f.title);
                     }
+                    self.note_model(*id, f.model.clone());
                 }
                 continue;
             }
@@ -314,7 +316,10 @@ impl Daemon {
             }
             listed.insert(f.id.clone());
             match have.get(&f.id) {
-                Some(&id) => self.touch_session(id, &f.title, state, f.updated),
+                Some(&id) => {
+                    self.touch_session(id, &f.title, state, f.updated);
+                    self.note_model(id, f.model.clone());
+                }
                 None => {
                     let waiting = self.waiting.lock().expect("waiting lock").contains(&f.id);
                     let id = self.insert(|id| {
@@ -324,6 +329,7 @@ impl Daemon {
                             name: f.title.clone(),
                             status: state.to_string(),
                             permission_mode: None,
+                            model: f.model.clone(),
                             waiting,
                             updated: f.updated,
                         })

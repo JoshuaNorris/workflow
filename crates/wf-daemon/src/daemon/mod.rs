@@ -307,6 +307,7 @@ impl Daemon {
                 // Not known yet: the argv this is about does not exist until
                 // `make` has run. Filled in by `note_freedoms` afterwards.
                 permission_mode: None,
+                model: None,
                 waiting: false,
                 updated: crate::conversations::now(),
             })

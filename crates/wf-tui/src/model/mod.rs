@@ -210,6 +210,7 @@ impl Model {
             label: &node.label,
             status: node.status,
             permission_mode: node.permission_mode.as_deref(),
+            model: node.model.as_deref(),
         })
     }
 

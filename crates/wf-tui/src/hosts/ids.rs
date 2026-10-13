@@ -290,6 +290,7 @@ mod tests {
                     name: "s".into(),
                     status: "fresh".into(),
                     permission_mode: None,
+                    model: None,
                     updated: 0,
                     waiting: false,
                 }),

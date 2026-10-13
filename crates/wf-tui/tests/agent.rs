@@ -61,6 +61,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             name: "fix the tree".into(),
             status: "running".into(),
             permission_mode: Some("acceptEdits".into()),
+            model: None,
             waiting: false,
             updated: 0,
         }),
@@ -70,6 +71,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             name: "read the plan".into(),
             status: "fresh".into(),
             permission_mode: None,
+            model: None,
             waiting: false,
             updated: 0,
         }),
@@ -79,6 +81,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             name: "tidy the notes".into(),
             status: "fresh".into(),
             permission_mode: None,
+            model: None,
             waiting: false,
             updated: 0,
         }),
@@ -324,6 +327,7 @@ fn the_session_this_client_started_is_the_one_it_ends_up_on() {
         name: "the new one".into(),
         status: "fresh".into(),
         permission_mode: None,
+        model: None,
         waiting: false,
         updated: 0,
     }))));
@@ -415,6 +419,7 @@ fn a_session_in_auto_mode_says_so() {
                 name: "fix the tree".into(),
                 status: "running".into(),
                 permission_mode: Some("auto".into()),
+                model: None,
                 waiting: false,
                 updated: 0,
             }),
@@ -505,6 +510,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 name: "fix the tree".into(),
                 status: "running".into(),
                 permission_mode: Some("someUnheardOfMode".into()),
+                model: None,
                 waiting: false,
                 updated: 0,
             }),
@@ -522,4 +528,74 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
         "cut to fit, rather than taking the whole row:\n{}",
         app.dump()
     );
+}
+
+/// One project, and a session in it on each of the models named.
+fn sessions_on(models: &[(&str, Option<&str>)]) -> Vec<Entity> {
+    let mut all = vec![Entity::Project(Project {
+        id: PROJECT,
+        name: "workflow".into(),
+        path: "C:/code/workflow".into(),
+        isolated: false,
+        account: String::new(),
+        pinned: false,
+    })];
+    for (n, (name, model)) in models.iter().enumerate() {
+        all.push(Entity::Session(Session {
+            id: EntityId(10 + n as u64),
+            parent: PROJECT,
+            name: (*name).into(),
+            status: "running".into(),
+            permission_mode: None,
+            model: model.map(str::to_string),
+            waiting: false,
+            updated: 0,
+        }));
+    }
+    all
+}
+
+/// **Only a session off Opus is tagged with its model.** Every launch asks for
+/// Opus, so a tag on every row would say nothing; the one that is different is
+/// the one worth seeing.
+#[test]
+fn a_row_names_its_model_only_when_it_is_not_opus() {
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII);
+    let mut app = App::with_model(model, 90, 24);
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: sessions_on(&[
+            ("fix the tree", Some("claude-opus-5-5")),
+            ("just launched", Some("opus")),
+            ("tidy the docs", Some("claude-sonnet-5-5")),
+        ]),
+    }));
+    app.draw();
+    assert!(
+        !app.line_containing("fix the tree").contains("opus"),
+        "{}",
+        app.dump()
+    );
+    assert!(
+        !app.line_containing("just launched").contains("opus"),
+        "{}",
+        app.dump()
+    );
+    assert!(
+        app.line_containing("tidy the docs").contains("sonnet"),
+        "{}",
+        app.dump()
+    );
+}
+
+/// **The open session's border names its model, version and all.**
+#[test]
+fn the_pane_border_says_which_model_the_session_is_on() {
+    let model = Model::new(Tree::new(Vec::new(), Vec::new()), Theme::DARK, Caps::ASCII)
+        .with_pane(harness::pane_on(EntityId(10), "fix the tree"));
+    let mut app = App::with_model(model, 100, 24);
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: sessions_on(&[("fix the tree", Some("claude-opus-5-5"))]),
+    }));
+    app.draw();
+    assert!(app.shows(" Opus 5.5 "), "{}", app.dump());
 }

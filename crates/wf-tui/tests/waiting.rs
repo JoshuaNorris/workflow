@@ -28,6 +28,7 @@ fn row(id: EntityId, name: &str, state: &str, waiting: bool, updated: u64) -> En
         name: name.into(),
         status: state.into(),
         permission_mode: None,
+        model: None,
         waiting,
         updated,
     })

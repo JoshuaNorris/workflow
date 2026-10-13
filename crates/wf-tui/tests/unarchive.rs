@@ -33,6 +33,7 @@ fn app() -> App {
                 name: "still here".into(),
                 status: "saved".into(),
                 permission_mode: None,
+                model: None,
                 waiting: false,
                 updated: 0,
             }),

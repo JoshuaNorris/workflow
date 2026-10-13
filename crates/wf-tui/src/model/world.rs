@@ -380,7 +380,7 @@ impl World {
     ) {
         let status = self.status_of(harness, s, offline);
         let row = b.keyed(s.id.0, Some(node), NodeKind::Session, &s.name, Some(status));
-        b.launched_with(row, s.permission_mode.as_deref());
+        b.launched_with(row, s.permission_mode.as_deref(), s.model.as_deref());
     }
 
     /// What the tree draws for this session: the one answer both the dot and
@@ -452,6 +452,7 @@ mod tests {
             name: name.into(),
             status: status.into(),
             permission_mode: None,
+            model: None,
             waiting: false,
             updated: 0,
         })

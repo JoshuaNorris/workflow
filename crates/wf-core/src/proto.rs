@@ -82,6 +82,12 @@ pub struct Session {
     /// which is every session that is not an agent; a client shows nothing
     /// rather than guessing at a default it cannot know.
     pub permission_mode: Option<String>,
+    /// The model it is running on, as the CLI names it (`claude-opus-5-5`):
+    /// the one that wrote its latest reply, or before there is one, what it
+    /// was launched with (which may be an alias, `opus`). `None` where nobody
+    /// knows. A default on the wire for the same reason as the rest.
+    #[serde(default)]
+    pub model: Option<String>,
     /// When it last did anything, in seconds since the epoch, or 0 where nobody
     /// knows. What the list is ordered by, newest first. A default on the wire
     /// for the same reason as the rest.

@@ -126,6 +126,7 @@ impl Daemon {
         let mut settings = None;
         let mut registered = None;
         let mut freedoms = None;
+        let mut model = None;
         let mut minted = None;
         let started = self.start_session_with(parent, &name, |id| {
             let file = match &hooks {
@@ -152,6 +153,7 @@ impl Daemon {
             };
             let launch = harness.launch(&plan)?;
             freedoms = harness.permission_mode_of(&launch);
+            model = harness.model_of(&launch);
             // **Before the session, and so before the child** — the same rule
             // as a first launch, for the same reason: the reader thread goes
             // up with the session, and whatever the child says in its first
@@ -194,6 +196,7 @@ impl Daemon {
             }
         };
         self.note_freedoms(started, freedoms);
+        self.note_model(started, model);
         // The old row keeps its screen but stops being the one that owns the
         // conversation, so nothing can resume it twice. The uuid it owned is
         // already on the new row: it was read at the top of this function,

@@ -187,6 +187,7 @@ fn badges(row: &Row, m: &Model) -> Vec<Span<'static>> {
         label: &row.label,
         status: row.status,
         permission_mode: row.permission_mode.as_deref(),
+        model: row.model.as_deref(),
     };
     m.harness
         .badges(&session)

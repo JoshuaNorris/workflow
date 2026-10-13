@@ -1,0 +1,5 @@
+cargo:rerun-if-changed=src/proto.rs
+cargo:rerun-if-changed=src/screen.rs
+cargo:rerun-if-changed=src/codec.rs
+cargo:rerun-if-changed=src/status.rs
+cargo:rustc-env=WF_WIRE_FINGERPRINT=9792709292692012481

@@ -1,6 +1,7 @@
 //! Drawing the agent pane: a border, the screen inside it, and what it is.
 //!
-//! The border's title names the session; its bottom edge says when the program
+//! The border's title names the session and its top corner the model it is on;
+//! its bottom edge says when the program
 //! has exited or the daemon has stopped answering, so a pane that has stopped
 //! changing never looks like a pane that is merely quiet.
 
@@ -68,6 +69,11 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
     };
     if let Some(text) = notice {
         block = block.title_bottom(Line::styled(text, m.theme.style(Role::Warn)).right_aligned());
+    }
+    if let Some(label) = m.pane_session().and_then(|s| m.harness.pane_label(&s)) {
+        block = block.title_top(
+            Line::styled(format!(" {label} "), m.theme.style(Role::Muted)).right_aligned(),
+        );
     }
     // Scrolled back, the border says how far, so a pane that is not showing
     // the live screen never passes for one that is.

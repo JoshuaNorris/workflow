@@ -232,15 +232,26 @@ impl Harness {
     /// no mode at all, under a name that is exactly the flag's spelling,
     /// reports that name's neighbour. Nothing in this app asks for no mode.
     pub fn permission_mode_of(&self, launch: &Launch) -> Option<String> {
-        let flag = self.permission_mode_flag?;
-        let flags = launch
-            .args
-            .iter()
-            .position(|arg| arg == "--")
-            .unwrap_or(launch.args.len());
-        let at = launch.args[..flags].iter().rposition(|arg| arg == flag)?;
-        launch.args.get(at + 1).filter(|_| at + 1 < flags).cloned()
+        value_of(self.permission_mode_flag?, launch)
     }
+
+    /// The model a launch asked for, read back out of its argv the same way
+    /// and for the same reasons as [`Harness::permission_mode_of`]. What a
+    /// session's row says until its first reply names the model that wrote it.
+    pub fn model_of(&self, launch: &Launch) -> Option<String> {
+        value_of(self.model_flag?, launch)
+    }
+}
+
+/// The value after the last `flag` before the `--` that ends the flags.
+fn value_of(flag: &str, launch: &Launch) -> Option<String> {
+    let flags = launch
+        .args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(launch.args.len());
+    let at = launch.args[..flags].iter().rposition(|arg| arg == flag)?;
+    launch.args.get(at + 1).filter(|_| at + 1 < flags).cloned()
 }
 
 /// A settings path as an argument.
@@ -468,6 +479,12 @@ mod tests {
     /// **Opus, over whatever the project's settings name.** The flag is what
     /// outranks a project default, so a plan nobody edited has to carry it —
     /// starting and resuming alike.
+    #[test]
+    fn the_model_a_launch_asked_for_is_read_back_out_of_it() {
+        let launch = local().launch(&Plan::default()).unwrap();
+        assert_eq!(local().model_of(&launch).as_deref(), Some(LAUNCH_MODEL));
+    }
+
     #[test]
     fn every_launch_asks_for_opus() {
         assert_eq!(LAUNCH_MODEL, "opus");

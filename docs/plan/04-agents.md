@@ -453,6 +453,22 @@ the machine says against what the row says, and the daemon's own line naming the
     to a test, which is the one use the badge genuinely has today. The row's fight for room — the
     badge is cut to eight columns and dropped before the name is — is the part that will still be
     worth having when there is a second mode to show.
+- **Which model a session is on is shown (2026-10-13), Josh's ask after every launch was moved
+  to Opus.** The open session's border says it in its top corner, version and all (`Opus 5.5`).
+  A row in the tree is tagged with the model's family (`sonnet`) **only when it is not Opus**:
+  every launch asks for Opus, so a tag on every row would be T13's `edits` again, and saying
+  nothing until something differs is what makes the odd one out stand out. The model tag comes
+  before the freedoms, so it is the last badge dropped when the row runs short of room.
+  - **It is what wrote the latest reply, not what was asked for.** The daemon reads the `model`
+    off the last `assistant` line of the transcript on the same three-second look that finds
+    titles, so a `/model` partway through shows up after the next reply, and a conversation
+    started outside the app says what it is on too. Before the first reply the row carries what
+    the launch asked for, read back out of the argv the same way as the freedoms: `opus`, the
+    alias, which is why the border says `Opus` and not a version for the first few seconds.
+  - **The wire carries the CLI's own id** (`claude-opus-5-5`); turning it into `Opus 5.5` is the
+    client's job, in the harness, because how a model is named is presentation. A remote host's
+    daemon does the reading, so this works over the relay unchanged, and an older daemon that
+    sends no model leaves both places blank rather than wrong.
 - ~~**Nobody has watched Claude Code actually emit `OSC 9;4`.**~~ **Watched 2026-09-24 (T11), and
   it does not.** A recorded session of Claude Code v2.1.281 under our own PTY — two whole turns,
   8,211 bytes, kept as `crates/wf-screen/tests/fixtures/claude-code.120x30.log` — contains no

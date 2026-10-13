@@ -87,6 +87,9 @@ pub struct SessionView<'a> {
     /// — `acceptEdits`, and whatever else that CLI has. `None` when nobody
     /// said, which a harness answers with silence rather than a guess.
     pub permission_mode: Option<&'a str>,
+    /// The model it is on, as the CLI names it (`claude-opus-5-5`, or `opus`
+    /// before its first reply). `None` when nobody knows.
+    pub model: Option<&'a str>,
 }
 
 pub trait Harness: Sync {
@@ -101,6 +104,12 @@ pub trait Harness: Sync {
     /// A line for the pane's border when the harness has something to say that
     /// the screen alone does not — "starting…", "waiting for the model".
     fn pane_notice(&self, _session: &SessionView) -> Option<String> {
+        None
+    }
+
+    /// A few words for the top corner of the pane's border, beside its title:
+    /// what the session is running on.
+    fn pane_label(&self, _session: &SessionView) -> Option<String> {
         None
     }
 
@@ -361,6 +370,51 @@ fn freedoms(mode: &str) -> Badge {
     }
 }
 
+/// A model as a person would say it: `claude-opus-5-5` is `Opus 5.5`, and
+/// `claude-3-5-haiku-20241022` is `Haiku 3.5`. The family, then the version,
+/// with the date some ids carry left off — it says nothing the version does
+/// not. An id with no family in it is shown as it came.
+fn model_name(id: &str) -> String {
+    let id = id.strip_prefix("claude-").unwrap_or(id);
+    let mut family = None;
+    let mut version = Vec::new();
+    for part in id.split('-') {
+        if part.chars().all(|c| c.is_ascii_digit()) {
+            if part.len() <= 2 {
+                version.push(part);
+            }
+        } else if family.is_none() {
+            family = Some(part);
+        }
+    }
+    let Some(family) = family else {
+        return id.to_string();
+    };
+    let mut chars = family.chars();
+    let mut name: String = chars
+        .next()
+        .map(|c| c.to_ascii_uppercase())
+        .into_iter()
+        .collect();
+    name.push_str(chars.as_str());
+    if !version.is_empty() {
+        name.push(' ');
+        name.push_str(&version.join("."));
+    }
+    name
+}
+
+/// What every launch asks for, and so what a row needs no tag to say.
+const USUAL_MODEL: &str = "Opus";
+
+/// The tag for a session on any other model: its family alone, because the
+/// row is short of room and the version is on the pane's border.
+fn unusual_model(id: &str) -> Option<Badge> {
+    let name = model_name(id);
+    let family = name.split(' ').next().unwrap_or(&name);
+    (family != USUAL_MODEL).then(|| Badge::new(family.to_lowercase(), Role::Muted))
+}
+
 const CLAUDE_CODE_ACTIONS: &[HarnessAction] = &[
     HarnessAction {
         id: START_AGAIN,
@@ -377,15 +431,33 @@ impl Harness for ClaudeCode {
         CLAUDE_CODE_STATUSES
     }
 
-    /// The freedoms the session was launched with, and nothing else (T13).
+    /// The model, when it is not Opus, and the freedoms the session was
+    /// launched with (T13).
     ///
-    /// Every row says the same thing today, because nothing in the app can
-    /// choose a mode yet. It is here anyway for the one case where they would
-    /// *not* agree: two launch paths spelling the freedoms separately is a
-    /// real bug this project has already had, and a row that says which it
-    /// got makes the next one visible to the eye rather than only to a test.
+    /// Every launch asks for Opus, so a model tag only appears on a row that
+    /// is on something else — a `/model` partway through, or a conversation
+    /// started outside the app — and the odd one out stands out. It comes
+    /// first because badges are dropped from the end when a row is short of
+    /// room, and it is the more surprising of the two.
+    ///
+    /// The freedoms say the same thing on every row today, because nothing in
+    /// the app can choose a mode yet. They are here anyway for the one case
+    /// where they would *not* agree: two launch paths spelling the freedoms
+    /// separately is a real bug this project has already had, and a row that
+    /// says which it got makes the next one visible to the eye rather than
+    /// only to a test.
     fn badges(&self, session: &SessionView) -> Vec<Badge> {
-        session.permission_mode.map(freedoms).into_iter().collect()
+        session
+            .model
+            .and_then(unusual_model)
+            .into_iter()
+            .chain(session.permission_mode.map(freedoms))
+            .collect()
+    }
+
+    /// The model, version and all: `Opus 5.5`.
+    fn pane_label(&self, session: &SessionView) -> Option<String> {
+        session.model.map(model_name)
     }
 
     fn actions(&self) -> &[HarnessAction] {
@@ -401,3 +473,27 @@ static CLAUDE_CODE: ClaudeCode = ClaudeCode;
 /// startup, and a shared reference is what lets the tree hold one without the
 /// rollup having to borrow the model back.
 pub const BUILTIN: &dyn Harness = &CLAUDE_CODE;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_named_the_way_a_person_says_it() {
+        assert_eq!(model_name("claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(model_name("claude-sonnet-4-5-20250929"), "Sonnet 4.5");
+        assert_eq!(model_name("claude-3-5-haiku-20241022"), "Haiku 3.5");
+        assert_eq!(model_name("claude-opus-4-20250514"), "Opus 4");
+        assert_eq!(model_name("opus"), "Opus");
+    }
+
+    #[test]
+    fn opus_carries_no_tag_and_anything_else_does() {
+        assert_eq!(unusual_model("claude-opus-5-5"), None);
+        assert_eq!(unusual_model("opus"), None);
+        assert_eq!(
+            unusual_model("claude-fable-5-1"),
+            Some(Badge::new("fable", Role::Muted))
+        );
+    }
+}

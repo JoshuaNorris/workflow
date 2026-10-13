@@ -10,12 +10,13 @@
 //! **This is the one place this layer reads a transcript**, against the rule at
 //! the top of this crate, and the reason is that nothing else knows the title
 //! of a conversation that was started somewhere else. What is taken from one is
-//! a name for the row and nothing more: never what was said, and never a status
-//! — what a session is doing comes from its hooks, not from its history.
+//! a name for the row and the model that wrote its latest reply, and nothing
+//! more: never what was said, and never a status — what a session is doing
+//! comes from its hooks, not from its history.
 //!
 //! **What this relies on, none of it a documented interface** — the directory's
 //! name (every character that is not a letter or a digit becomes a dash), the
-//! `ai-title` and `custom-title` lines, and the pid registry in
+//! `ai-title` and `custom-title` lines, the `model` on an `assistant` line, and the pid registry in
 //! `<config dir>/sessions`. Each is read off a build of the CLI and fails the
 //! same way when it moves: fewer or plainer rows, never a wrong one. A title
 //! that cannot be found falls back to the first thing the person typed, and a
@@ -41,6 +42,10 @@ pub struct Found {
     pub named: bool,
     /// When the transcript was last written, in seconds since the epoch.
     pub updated: u64,
+    /// The model that wrote the latest reply, as the CLI names it
+    /// (`claude-opus-5-5`). `None` before the first reply. The latest rather
+    /// than the first, because `/model` changes it partway through.
+    pub model: Option<String>,
     /// The process that has it open, if the CLI's registry names one. Whether
     /// that process is still there is for the caller to ask; this layer holds
     /// no handle to a process and the registry keeps stale entries.
@@ -78,7 +83,7 @@ type Title = (String, bool);
 /// so a file that has not been written to is not read again.
 #[derive(Default)]
 pub struct Cache {
-    seen: HashMap<PathBuf, (SystemTime, u64, Option<Title>)>,
+    seen: HashMap<PathBuf, (SystemTime, u64, Option<Title>, Option<String>)>,
 }
 
 /// The directory the CLI keeps its state in: `CLAUDE_CONFIG_DIR`, else `.claude`
@@ -146,15 +151,21 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
         let (Ok(modified), len) = (meta.modified(), meta.len()) else {
             continue;
         };
-        let title = match cache.seen.get(&path) {
-            Some((at, size, title)) if *at == modified && *size == len => title.clone(),
-            _ => std::fs::read(&path)
-                .ok()
-                .and_then(|bytes| named_title_of(&String::from_utf8_lossy(&bytes))),
+        let (title, model) = match cache.seen.get(&path) {
+            Some((at, size, title, model)) if *at == modified && *size == len => {
+                (title.clone(), model.clone())
+            }
+            _ => match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    (named_title_of(&text), model_of(&text))
+                }
+                Err(_) => (None, None),
+            },
         };
         cache
             .seen
-            .insert(path.clone(), (modified, len, title.clone()));
+            .insert(path.clone(), (modified, len, title.clone(), model.clone()));
         still_there.push(path);
         let Some((title, named)) = title else {
             continue;
@@ -174,6 +185,7 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
             updated: modified
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
+            model,
         });
     }
     // An archived transcript is a file that has gone, and its entry with it.
@@ -308,6 +320,25 @@ pub fn named_title_of(transcript: &str) -> Option<(String, bool)> {
         .map(|t| (one_line(&t), named))
 }
 
+/// Which model wrote the latest reply in a transcript.
+///
+/// Read from the end, because the answer is near it and the file can run to
+/// megabytes. A subagent's reply is not the session's, and `<synthetic>` is the
+/// CLI's own stand-in for a reply no model wrote (an error, an interruption).
+pub fn model_of(transcript: &str) -> Option<String> {
+    transcript
+        .lines()
+        .rev()
+        .filter(|line| {
+            line.contains("\"type\":\"assistant\"") && !line.contains("\"isSidechain\":true")
+        })
+        .find_map(|line| {
+            let value: Value = serde_json::from_str(line).ok()?;
+            let model = value.get("message")?.get("model")?.as_str()?.trim();
+            (!model.is_empty() && !model.starts_with('<')).then(|| model.to_string())
+        })
+}
+
 fn string_at(line: &str, key: &str) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
     let text = value.get(key)?.as_str()?.trim();
@@ -350,6 +381,30 @@ mod tests {
             r#"{{"type":"user","message":{{"role":"user","content":{}}}}}"#,
             serde_json::to_string(text).unwrap()
         )
+    }
+
+    fn reply(model: &str, sidechain: bool) -> String {
+        format!(
+            r#"{{"type":"assistant","isSidechain":{sidechain},"message":{{"model":"{model}","content":[]}}}}"#
+        )
+    }
+
+    #[test]
+    fn the_model_is_the_one_that_wrote_the_latest_reply() {
+        let t = [
+            user("hello"),
+            reply("claude-opus-5-5", false),
+            user("/model sonnet"),
+            reply("claude-sonnet-5-5", false),
+            reply("claude-haiku-5-5", true),
+            reply("<synthetic>", false),
+        ]
+        .join(
+            "
+",
+        );
+        assert_eq!(model_of(&t).as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(model_of(&user("hello")), None);
     }
 
     #[test]

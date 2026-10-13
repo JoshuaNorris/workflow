@@ -322,6 +322,25 @@ impl Daemon {
         let _ = self.deltas.send(Event::Upserted(row));
     }
 
+    /// Record which model a session is on: at launch, what it asked for; after
+    /// that, whatever wrote its latest reply. Nothing known is not news — a
+    /// transcript with no reply yet leaves the launch's answer standing.
+    pub(crate) fn note_model(&self, id: EntityId, model: Option<String>) {
+        if model.is_none() {
+            return;
+        }
+        let mut world = self.world.lock().expect("world lock");
+        let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id) else {
+            return;
+        };
+        if row.model == model {
+            return;
+        }
+        row.model = model;
+        let row = Entity::Session(row.clone());
+        let _ = self.deltas.send(Event::Upserted(row));
+    }
+
     pub(crate) fn insert_entity(&self, make: impl FnOnce(EntityId) -> Entity) -> EntityId {
         self.insert(make)
     }
@@ -422,6 +441,7 @@ mod tests {
                 name: "s".into(),
                 status: status::FINISHED_UNREAD.into(),
                 permission_mode: None,
+                model: None,
                 updated: 0,
                 waiting: false,
             })

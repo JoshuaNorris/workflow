@@ -43,6 +43,7 @@ fn world() -> Vec<Entity> {
             name: "fix the tree".into(),
             status: "running".into(),
             permission_mode: None,
+            model: None,
             waiting: false,
             updated: 0,
         }),
@@ -507,6 +508,7 @@ fn session_in(id: u64, parent: EntityId, name: &str, status: &str, waiting: bool
         name: name.into(),
         status: status.into(),
         permission_mode: None,
+        model: None,
         waiting,
         updated: 0,
     })

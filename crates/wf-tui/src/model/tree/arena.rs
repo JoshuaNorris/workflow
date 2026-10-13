@@ -39,6 +39,9 @@ pub struct Node {
     /// out of its argv (T13). `None` for everything that is not a supervised
     /// session, and for one whose CLI was never told.
     pub permission_mode: Option<String>,
+    /// The model a session is on, as the daemon last heard it. `None` for
+    /// everything that is not a session, and for one nobody knows about.
+    pub model: Option<String>,
     pub children: Vec<NodeId>,
 }
 
@@ -55,6 +58,8 @@ pub struct Row {
     pub status: Option<StatusId>,
     /// As on the node: only a session has one, and only when it was said.
     pub permission_mode: Option<String>,
+    /// As on the node.
+    pub model: Option<String>,
     /// True when `status` came from a descendant rather than this node.
     pub rolled_up: bool,
     pub has_children: bool,
@@ -131,6 +136,7 @@ impl TreeBuilder {
             label: label.to_string(),
             status,
             permission_mode: None,
+            model: None,
             children: Vec::new(),
         });
         if let Some(parent) = parent {
@@ -139,11 +145,13 @@ impl TreeBuilder {
         id
     }
 
-    /// What a session was launched with, for the node just declared. Separate
-    /// from [`TreeBuilder::keyed`] because every caller but the one building
-    /// from the wire has nothing to say here.
-    pub fn launched_with(&mut self, node: NodeId, mode: Option<&str>) {
-        self.nodes[node.0 as usize].permission_mode = mode.map(str::to_string);
+    /// What a session was launched with and the model it is on, for the node
+    /// just declared. Separate from [`TreeBuilder::keyed`] because every
+    /// caller but the one building from the wire has nothing to say here.
+    pub fn launched_with(&mut self, node: NodeId, mode: Option<&str>, model: Option<&str>) {
+        let node = &mut self.nodes[node.0 as usize];
+        node.permission_mode = mode.map(str::to_string);
+        node.model = model.map(str::to_string);
     }
 
     pub fn build(self) -> Tree {

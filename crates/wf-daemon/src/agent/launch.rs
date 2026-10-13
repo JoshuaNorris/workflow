@@ -136,6 +136,7 @@ impl Daemon {
         let mut settings = None;
         let mut registered = None;
         let mut freedoms = None;
+        let mut model = None;
         let mut minted = None;
 
         let plan_uuid = uuid.clone();
@@ -168,6 +169,7 @@ impl Daemon {
             };
             let launch = harness.launch(&plan)?;
             freedoms = harness.permission_mode_of(&launch);
+            model = harness.model_of(&launch);
             // **Known as an agent before the child that reports to it
             // exists.** This runs inside `make`, which `start_session_with`
             // calls *before* it spawns the session — and a session spawns the
@@ -233,6 +235,7 @@ impl Daemon {
             }
         };
         self.note_freedoms(id, freedoms);
+        self.note_model(id, model);
         Ok(id)
     }
 }
