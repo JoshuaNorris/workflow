@@ -308,6 +308,7 @@ mod tests {
             isolated: false,
             account: String::new(),
             pinned: false,
+            later: false,
         }
     }
 

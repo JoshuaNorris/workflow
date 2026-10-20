@@ -1643,6 +1643,32 @@ untouched.
    connection goes on without that forward; `ExitOnForwardFailure` was left off so a busy port cannot
    take the whole host away. Nothing in the app says which forwards failed.
 
+**M3.22 — Put a project away for later.** ✔ **DONE 2026-10-20** *(not in the original plan; Josh asked for it.)*
+
+**Gate 1 — what will be different for the person using it.** One key marks the project under the
+cursor as one for later, and the same key brings it back. The panel then has three groups split by
+two lines: projects with something running, as today; then the projects with nothing running that
+are still current (the ones being worked on this week); then, under a line labelled "later", the
+ones probably not being touched this week but kept to hand. A later project with a session running
+again goes to the top while it runs, and back under the line when it stops. Every project starts
+current, so nothing moves until somebody marks it.
+
+| Entry | What was built |
+|---|---|
+| `t` on any row | Moves the project that row is in between current and later, with no question, because only its place in the list changes. On a project you cannot mark (a host placeholder) it does nothing. |
+| The lines | The first line, unlabelled, sits between running and current, as M3.20's did. The second reads `── later ──`. A line is only drawn between two groups that both have something in them, so with nothing above them the later projects have no line at all. Host placeholders stay with the current group. |
+| What outranks what | Something running beats the mark: a later project with a session that is not waiting is listed with the running ones. |
+| Order | Each group keeps the order set with `m`, and `m` moves a project only among the projects in its own group. |
+| Where it lives | A flag on the project's row, held by the daemon and written to the state file, so it survives a restart and every client sees it. `SetLater` on the wire, routed to a host's daemon like `SetIsolated`. A project written before this existed reads as current. |
+
+**Diverged from the ask.** Josh's word was "Archive". It is called *later* because archiving already
+means putting a conversation away out of the list, and a later project stays listed and works the
+same as any other. The key is `t` (for "this week") and not `l`, because `l` is one of the letters
+kept free since the arrows already do what it does (Q5); `tests/input.rs` checks that. The help test now
+opens at 32 rows: the extra key line pushed the legend just past a 30-row screen, where it can
+still be scrolled to. The daemon's connection file went past 500 lines with the new request, so
+the helpers that turn a finished job into an answer moved into a file of their own beside it.
+
 ---
 
 ## Seams

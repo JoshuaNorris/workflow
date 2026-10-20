@@ -132,7 +132,16 @@ const ENOUGH_BADGE: usize = 8;
 fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     let theme = &m.theme;
     if row.kind == NodeKind::Divider {
-        let rule = m.caps.pick('─', '-').to_string().repeat(width as usize);
+        let dash = m.caps.pick('─', '-').to_string();
+        let width = width as usize;
+        // A named line says its name a little way in, so the two lines are
+        // told apart without reading anything below them.
+        let rule = if row.label.is_empty() || width < row.label.len() + 4 {
+            dash.repeat(width)
+        } else {
+            let rest = width - row.label.len() - 4;
+            format!("{} {} {}", dash.repeat(2), row.label, dash.repeat(rest))
+        };
         return Line::styled(rule, theme.style(Role::Dim));
     }
     // indent + twisty + dot + space

@@ -26,6 +26,7 @@ fn app() -> App {
                 isolated: false,
                 account: String::new(),
                 pinned: false,
+                later: false,
             }),
             Entity::Session(Session {
                 id: SESSION,

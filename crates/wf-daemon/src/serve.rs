@@ -6,7 +6,6 @@
 //! tree changes never interleave mid-frame (nebula's `server.rs` shape) — and
 //! this loop in between. A fourth, per attach, sends the screen as it changes.
 
-use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +20,9 @@ use wf_core::WIRE_FINGERPRINT;
 
 use crate::daemon::Daemon;
 use crate::session::{Session, Watching};
+
+mod answer;
+use answer::{add_project, answer, trouble};
 
 /// The shortest gap between two screen frames to one client. A child printing
 /// flat out would otherwise be one frame per read; with the gap, everything
@@ -290,6 +292,13 @@ impl Connection {
                 self.daemon.order_projects(&order);
                 true
             }
+            Request::SetLater { project, on } => {
+                if !self.daemon.set_later(project, on) {
+                    let message = "that project is no longer in the list".to_string();
+                    return self.out.send(Event::Error { message }).await.is_ok();
+                }
+                true
+            }
             Request::SetIsolated { project, on } => {
                 if !self.daemon.set_isolated(project, on) {
                     let message = "that project is no longer in the list".to_string();
@@ -409,46 +418,6 @@ impl Connection {
                 self.attached = None;
             }
         }
-    }
-}
-
-/// Register a folder, and say so when there was nothing to do.
-///
-/// The daemon's own `add_project` is idempotent — a daemon restarted in a
-/// directory it already knows must find its project rather than grow a second
-/// one. A person pressing "add a project" on one that is already there has
-/// asked a different question, and deserves the answer to it.
-fn add_project(daemon: &Arc<Daemon>, path: &str) -> io::Result<EntityId> {
-    let path = std::path::Path::new(path);
-    if daemon.project_at(path).is_some() {
-        return Err(io::Error::other(format!(
-            "{} is already in the list",
-            path.display()
-        )));
-    }
-    daemon.add_project(path)
-}
-
-/// What to send back for a job that ran somewhere else: what it made, or why
-/// it did not.
-fn answer<T>(
-    outcome: Result<io::Result<T>, tokio::task::JoinError>,
-    made: impl FnOnce(T) -> Event,
-) -> Event {
-    match trouble(outcome) {
-        Ok(value) => made(value),
-        Err(message) => Event::Error { message },
-    }
-}
-
-/// The same, for a job with nothing to hand back. A panic is reported as an
-/// error rather than swallowed: the client asked for something and is owed an
-/// answer either way.
-fn trouble<T>(outcome: Result<io::Result<T>, tokio::task::JoinError>) -> Result<T, String> {
-    match outcome {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err("that did not finish".to_string()),
     }
 }
 

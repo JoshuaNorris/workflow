@@ -19,7 +19,9 @@ fn open(app: &mut App) -> &mut App {
 
 #[test]
 fn question_mark_opens_it_and_esc_closes_it() {
-    let mut app = App::new(90, 30);
+    // Tall enough for the legend under the keys; on a shorter screen it is a
+    // scroll away, which other tests here cover.
+    let mut app = App::new(90, 32);
     assert!(!app.shows("what the dots mean"));
 
     open(&mut app);

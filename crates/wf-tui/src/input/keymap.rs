@@ -67,6 +67,12 @@ const DEFAULT: &[Binding] = &[
     // "I am waiting on this". It only flips a mark on the row under the cursor
     // and `w` again flips it back, so a mistyped one costs one more press.
     bind(KeyChord::char('w'), Action::Waiting),
+    // Putting a project away for later. A letter, by the rule below: no arrow
+    // says "not this week", and `t` is for "this week": it moves the project
+    // between "this week" and later. It only moves it between the lines, and
+    // `t` again moves it back, so a mistyped one costs one more press. Not
+    // `l`, which is a direction the arrows already cover (Q5).
+    bind(KeyChord::char('t'), Action::Later),
     // And the letter M2 adds. Pointing the app at a folder is the first thing
     // anyone does with it and there is no arrow for it, which is the rule
     // below. Forgetting a project and stopping the daemon are in the jump list

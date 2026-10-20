@@ -38,6 +38,7 @@ fn project() -> Entity {
         isolated: false,
         account: String::new(),
         pinned: false,
+        later: false,
     })
 }
 

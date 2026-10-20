@@ -737,3 +737,35 @@ fn the_order_projects_were_put_in_survives_the_daemon_restarting() {
     let second = Daemon::with_store(Arc::new(Json::at(&state)));
     assert_eq!(ids(&second), [b, a], "and it is the order after a restart");
 }
+
+#[test]
+fn a_project_put_away_for_later_is_still_away_after_the_daemon_restarts() {
+    let at = scratch("later");
+    let first_repo = repo(&at);
+    let second_repo = repo(&at.join("other"));
+    let state = at.join("state.json");
+
+    let first = Daemon::with_store(Arc::new(Json::at(&state)));
+    let a = first.add_project(&first_repo).expect("a project");
+    let b = first.add_project(&second_repo).expect("another");
+    assert!(first.set_later(b, true));
+    assert!(
+        !first.set_later(EntityId(999), true),
+        "nobody has heard of it"
+    );
+    let later = |d: &Arc<Daemon>| {
+        d.projects()
+            .into_iter()
+            .filter(|p| p.later)
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(later(&first), [b]);
+    drop(first);
+
+    let second = Daemon::with_store(Arc::new(Json::at(&state)));
+    assert_eq!(later(&second), [b], "and it is still away after a restart");
+    assert!(second.set_later(b, false));
+    assert!(later(&second).is_empty());
+    let _ = a;
+}

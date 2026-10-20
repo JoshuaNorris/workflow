@@ -268,6 +268,7 @@ fn a_host_s_snapshot_and_link_are_its_own() {
             isolated: false,
             account: String::new(),
             pinned: false,
+            later: false,
         })
     };
     let session = |id: u64, parent: u64, name: &str| {

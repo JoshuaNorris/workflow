@@ -181,6 +181,20 @@ pub fn offer(m: &mut Model, project: EntityId, found: Vec<wf_core::proto::Archiv
         .push(Box::new(crate::overlay::Shelf::new(project, found, now)));
 }
 
+/// `t`: put the project the cursor is in away for later, or bring it back.
+/// No question, like `w`: nothing about the project changes but where it is
+/// listed, and the same key undoes it.
+pub fn toggle_later(m: &mut Model, fx: &mut Vec<Effect>) {
+    let Some(project) = project_of(m) else {
+        return;
+    };
+    let Some(row) = m.world.project(project) else {
+        return;
+    };
+    let on = !row.later;
+    fx.push(Effect::Send(Request::SetLater { project, on }));
+}
+
 /// `m`: pick the project the cursor is in up, to move it among the others.
 ///
 /// The cursor goes to the project itself, so the row being carried is the one

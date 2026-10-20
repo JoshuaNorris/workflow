@@ -52,6 +52,12 @@ pub struct Project {
     /// follows it.
     #[serde(default)]
     pub pinned: bool,
+    /// Whether somebody put this project below the second line, as one they
+    /// are probably not working on this week. Nothing about the project
+    /// changes but where it is listed. A default on the wire, so a document
+    /// written before this existed reads as every project being current.
+    #[serde(default)]
+    pub later: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -245,6 +251,12 @@ pub enum Request {
         project: EntityId,
         on: bool,
     },
+    /// Move a project below the second line, or back above it. Only where it
+    /// is listed changes.
+    SetLater {
+        project: EntityId,
+        on: bool,
+    },
     /// Choose a project's account, or give the choice back to the accounts
     /// file with `None`. Nothing already running is touched: it decides what
     /// the project lists and what the next task starts as.
@@ -323,6 +335,7 @@ impl Request {
             Request::AddProject { .. } => Keep::UntilSent("adding that project"),
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),
             Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
+            Request::SetLater { .. } => Keep::UntilSent("moving that project"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
             Request::OrderProjects { .. } => Keep::UntilSent("putting the projects in that order"),
             // Never sent through the link at all: the binary writes this one

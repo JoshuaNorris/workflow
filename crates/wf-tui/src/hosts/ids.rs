@@ -247,6 +247,13 @@ pub fn untag_request(req: Request) -> (Option<HostNo>, Request) {
                 on,
             },
         ),
+        Request::SetLater { project, on } => (
+            h(project),
+            Request::SetLater {
+                project: untag(project),
+                on,
+            },
+        ),
         Request::SetAccount { project, account } => (
             h(project),
             Request::SetAccount {
@@ -283,6 +290,7 @@ mod tests {
                     isolated: false,
                     account: String::new(),
                     pinned: false,
+                    later: false,
                 }),
                 Entity::Session(Session {
                     id: EntityId(2),

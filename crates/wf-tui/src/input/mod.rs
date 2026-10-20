@@ -229,6 +229,9 @@ pub enum Action {
     /// `w`: mark the selected session as waiting on something outside the app,
     /// or take the mark off again.
     Waiting,
+    /// `t`: put the project the cursor is in below the second line, as one
+    /// for later, or bring it back up.
+    Later,
     /// Point the app at another folder. It stays pointed at it, restarts
     /// included.
     AddProject,
@@ -291,6 +294,7 @@ impl Action {
             Action::Archive => "archive",
             Action::Unarchive => "bring back an archived conversation",
             Action::Waiting => "mark as waiting",
+            Action::Later => "move a project to later, or back",
             Action::AddProject => "add a project",
             Action::Forget => "forget this project",
             Action::SetAccount => "choose this project's account",

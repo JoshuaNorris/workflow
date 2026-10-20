@@ -22,6 +22,17 @@ pub struct HostLine {
     pub link: Link,
 }
 
+/// The three groups the projects are listed in, top to bottom.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Band {
+    /// Something going in it.
+    Running,
+    /// Nothing going, and not put away.
+    Current,
+    /// Put away for later, and nothing going.
+    Later,
+}
+
 #[derive(Default)]
 pub struct World {
     /// By id, for looking one up.
@@ -143,9 +154,10 @@ impl World {
     /// Move a project one place up or down the list. False at either end, or
     /// for something that is not a project.
     ///
-    /// "Place" means among the projects on its side of the line: the next one
-    /// in the same group. Swapping with a neighbour across the line would
-    /// change nothing anyone can see, because the sessions decide the side.
+    /// "Place" means among the projects between the same two lines: the next
+    /// one in the same group. Swapping with a neighbour across a line would
+    /// change nothing anyone can see, because the sessions and the later mark
+    /// decide the group.
     pub fn shift_project(
         &mut self,
         id: EntityId,
@@ -156,13 +168,12 @@ impl World {
         let Some(at) = self.order.iter().position(|p| *p == id) else {
             return false;
         };
-        let group = self.is_active(id, harness, offline);
+        let band = self.band(id, harness, offline);
         // And on the same machine: each daemon keeps its own projects' order,
         // and none of them can keep one placed among another machine's.
         let host = host_of(id.0);
         let same = |i: &usize| {
-            host_of(self.order[*i].0) == host
-                && self.is_active(self.order[*i], harness, offline) == group
+            host_of(self.order[*i].0) == host && self.band(self.order[*i], harness, offline) == band
         };
         let to = if down {
             (at + 1..self.order.len()).find(same)
@@ -175,6 +186,20 @@ impl World {
         let moved = self.order.remove(at);
         self.order.insert(to, moved);
         true
+    }
+
+    /// Which of the three groups a project is listed in. Something running
+    /// outranks the mark: a project somebody put away for later that has a
+    /// session going again is listed with the others that do, and goes back
+    /// below the line when it stops.
+    pub fn band(&self, project: EntityId, harness: &'static dyn Harness, offline: bool) -> Band {
+        if self.is_active(project, harness, offline) {
+            Band::Running
+        } else if self.project(project).is_some_and(|p| p.later) {
+            Band::Later
+        } else {
+            Band::Current
+        }
     }
 
     /// Whether this project has a session that is not waiting, as the tree
@@ -271,27 +296,36 @@ impl World {
     /// checkout and [`World::checkout_of`] still finds it.
     pub fn tree(&self, harness: &'static dyn Harness, offline: bool) -> Tree {
         let mut b = TreeBuilder::new().harness(harness);
-        // Above the line: a project with a session that is not waiting. Below
-        // it: no sessions, or only waiting ones. Each side keeps the order the
-        // projects were put in, and the line is only drawn when both sides
-        // have something on them.
-        let (active, idle): (Vec<&Project>, Vec<&Project>) = self
-            .order
-            .iter()
-            .filter_map(|id| self.project(*id))
-            .partition(|p| self.is_active(p.id, harness, offline));
-        for p in &active {
+        // Three groups, two lines. First: a project with a session that is not
+        // waiting. Then the ones with nothing going that are still current,
+        // and the other machines with nothing listed. Last, under a line of
+        // its own, the ones somebody put away for later. Each group keeps the
+        // order the projects were put in, and a line is only drawn between two
+        // groups that both have something in them.
+        let mut groups: [Vec<&Project>; 3] = Default::default();
+        for p in self.order.iter().filter_map(|id| self.project(*id)) {
+            groups[self.band(p.id, harness, offline) as usize].push(p);
+        }
+        let [running, current, later] = groups;
+        for p in &running {
             self.project_rows(&mut b, harness, p, offline);
         }
         let missing = self.hosts_without_projects();
-        if !active.is_empty() && (!idle.is_empty() || !missing.is_empty()) {
-            b.divider();
+        let middle = !current.is_empty() || !missing.is_empty();
+        if !running.is_empty() && middle {
+            b.divider("");
         }
-        for p in &idle {
+        for p in &current {
             self.project_rows(&mut b, harness, p, offline);
         }
         for (host, line) in missing {
             Self::placeholder(&mut b, host, line);
+        }
+        if !later.is_empty() && (!running.is_empty() || middle) {
+            b.divider("later");
+        }
+        for p in &later {
+            self.project_rows(&mut b, harness, p, offline);
         }
         b.build()
     }
@@ -307,7 +341,7 @@ impl World {
     }
 
     /// A row for such a machine, so it is never simply missing from the list.
-    /// It says where its connection stands, and sits below the line.
+    /// It says where its connection stands, and sits below the first line.
     fn placeholder(b: &mut TreeBuilder, host: HostNo, line: &HostLine) {
         let label = format!("@{} ({})", line.name, line.link.mark());
         b.keyed(
@@ -427,6 +461,7 @@ mod tests {
             isolated: false,
             account: String::new(),
             pinned: false,
+            later: false,
         })
     }
 
@@ -534,6 +569,62 @@ mod tests {
             world.project_order(),
             [EntityId(2), EntityId(3), EntityId(1), EntityId(4)]
         );
+    }
+
+    fn put_away(id: u64, name: &str) -> Entity {
+        match project(id, name) {
+            Entity::Project(p) => Entity::Project(Project { later: true, ..p }),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_project_put_away_for_later_is_under_a_line_of_its_own() {
+        let mut world = World::default();
+        world.replace(vec![
+            put_away(1, "shelved"),
+            project(2, "this week"),
+            project(3, "busy"),
+            session(4, 3, "going", "running"),
+            put_away(5, "busy again"),
+            session(6, 5, "back on it", "running"),
+        ]);
+        let names: Vec<_> = labels(&world.tree(harness::BUILTIN, false))
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        // Something running outranks the mark, and each line is drawn once.
+        assert_eq!(
+            names,
+            [
+                "busy",
+                "going",
+                "busy again",
+                "back on it",
+                "",
+                "this week",
+                "later",
+                "shelved"
+            ]
+        );
+        // A project only moves among the ones between the same two lines.
+        assert!(!world.shift_project(EntityId(1), false, harness::BUILTIN, false));
+        assert!(!world.shift_project(EntityId(2), true, harness::BUILTIN, false));
+
+        // With nothing above it but later ones, there is one line, the named one.
+        world.replace(vec![
+            put_away(1, "shelved"),
+            project(3, "busy"),
+            session(4, 3, "going", "running"),
+        ]);
+        let names: Vec<_> = labels(&world.tree(harness::BUILTIN, false))
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(names, ["busy", "going", "later", "shelved"]);
+        // And with nothing but later ones, no line at all.
+        world.replace(vec![put_away(1, "shelved")]);
+        assert_eq!(labels(&world.tree(harness::BUILTIN, false)).len(), 1);
     }
 
     #[test]

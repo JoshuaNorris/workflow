@@ -29,6 +29,7 @@ fn world() -> Vec<Entity> {
             isolated: false,
             account: String::new(),
             pinned: false,
+            later: false,
         }),
         Entity::Worktree(Worktree {
             id: WORKTREE,
@@ -154,6 +155,7 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         isolated: false,
         account: String::new(),
         pinned: false,
+        later: false,
     }));
     app.send(Msg::Daemon(Event::Added { project: second }));
     app.send(Msg::Daemon(Event::Snapshot { entities: world }));
@@ -522,6 +524,7 @@ fn project_named(id: u64, name: &str) -> Entity {
         isolated: false,
         account: String::new(),
         pinned: false,
+        later: false,
     })
 }
 
@@ -705,5 +708,54 @@ fn a_moved_project_stays_on_its_own_side_of_the_line() {
         ["busy", "working", "", "also empty", "empty"],
         "{}",
         app.dump()
+    );
+}
+
+#[test]
+fn t_puts_the_project_away_for_later_and_t_again_brings_it_back() {
+    let mut app = app();
+    // From a session row: it is the project it is in that moves.
+    app.feed(&[Key::Down]);
+    app.effects.clear();
+    app.feed(&[Key::Char('t')]);
+    assert_eq!(
+        requests(&app),
+        [Request::SetLater {
+            project: PROJECT,
+            on: true
+        }]
+    );
+
+    let mut rows = world();
+    if let Entity::Project(p) = &mut rows[0] {
+        p.later = true;
+    }
+    app.send(Msg::Daemon(Event::Upserted(rows[0].clone())));
+    app.draw();
+    // Its session is running, so it stays at the top for now and no line says
+    // otherwise.
+    assert!(!app.shows("-- later --"), "{}", app.dump());
+    // With nothing going and a project still current above it, it is below
+    // the named line.
+    app.send(Msg::Daemon(Event::Removed(SESSION)));
+    app.send(Msg::Daemon(Event::Upserted(Entity::Project(Project {
+        id: EntityId(9),
+        name: "this week".into(),
+        path: "C:/code/this-week".into(),
+        isolated: false,
+        account: String::new(),
+        pinned: false,
+        later: false,
+    }))));
+    app.draw();
+    assert!(app.shows("-- later --"), "{}", app.dump());
+    app.effects.clear();
+    app.feed(&[Key::Char('t')]);
+    assert_eq!(
+        requests(&app),
+        [Request::SetLater {
+            project: PROJECT,
+            on: false
+        }]
     );
 }
