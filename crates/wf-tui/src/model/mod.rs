@@ -5,6 +5,7 @@
 //! (rebindable keys) then changes a value rather than a code path.
 
 pub mod pane;
+pub mod select;
 pub mod tree;
 pub mod world;
 

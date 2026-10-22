@@ -12,6 +12,7 @@ use ratatui::layout::Rect;
 
 use wf_core::proto::EntityId;
 
+use super::select::Selection;
 use crate::term::{RemoteScreen, ScreenView};
 
 pub struct Pane {
@@ -32,6 +33,9 @@ pub struct Pane {
     /// History asked for and not yet answered, as `(epoch, from)`, so the same
     /// lines are not asked for again on every frame while they are on the way.
     pub asking: Option<(u32, u64)>,
+    /// Text highlighted with the mouse, while the button is held and after it
+    /// has come up and the text been copied. Cleared by the next click or key.
+    pub selection: Option<Selection>,
 }
 
 impl Pane {
@@ -44,6 +48,7 @@ impl Pane {
             told: None,
             scroll: None,
             asking: None,
+            selection: None,
         }
     }
 

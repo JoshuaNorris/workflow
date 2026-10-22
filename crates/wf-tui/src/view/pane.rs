@@ -86,13 +86,19 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
         };
         block = block.title_top(Line::styled(text, m.theme.style(Role::Accent)).right_aligned());
     }
+    // Copying says so where the eye already is, for as long as the highlight
+    // stays: nothing else would show that letting go did anything.
+    if pane.selection.is_some_and(|s| s.done() && s.dragged()) {
+        block = block.title_bottom(Line::styled(" copied ", m.theme.style(Role::Accent)));
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let live = pane.exited.is_none() && !m.pane_link().is_down();
     let widget = ScreenWidget::new(&pane.screen)
         .show_cursor(live)
-        .top(pane.view_top());
+        .top(pane.view_top())
+        .selection(pane.selection.and_then(|s| s.span()));
     frame.render_widget(widget, inner);
 
     // The real cursor goes where the child's is only while the child has the

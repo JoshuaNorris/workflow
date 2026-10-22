@@ -96,8 +96,9 @@ fn normalise_char(c: char, mods: Mods) -> KeyChord {
     KeyChord::new(key, mods)
 }
 
-/// A mouse event, when it is one the app acts on: the wheel, and a left press.
-/// A release, a drag and a move are dropped here, so they never wake the loop.
+/// A mouse event, when it is one the app acts on: the wheel, and the left
+/// button going down, moving while held, and coming back up. A move with no
+/// button held is dropped here — the host is never asked for one anyway.
 ///
 /// **Left only, and the right and middle buttons go with the rest.** Nothing
 /// downstream has a vocabulary for them, so htop's right-click menu and vim's
@@ -106,9 +107,10 @@ fn normalise_char(c: char, mods: Mods) -> KeyChord {
 /// (T2); each of the other two is one more arm of the match below and one more
 /// `MouseKind`, to be added when something actually wants them.
 ///
-/// **The release is dropped here, and that is why `update` invents one.** It is
-/// reported — the host terminal is asked for mode 1000, which says both — but
-/// it stops at this line, so a press is the only half `update` ever sees.
+/// **The drag and the release are kept for the pane's own selection**, not for
+/// the child: a child that asked for mouse reports is still told about a click
+/// as one press and an invented release, at the press (see `update/mouse.rs`).
+/// What comes after the press is ours — dragging highlights text to copy.
 ///
 /// **The modifiers come through as they arrived** (T25), and unlike a letter's
 /// shift bit (above) none of them is dropped. The reason the two differ: a
@@ -121,6 +123,8 @@ pub fn from_mouse(event: MouseEvent) -> Option<Mouse> {
         MouseEventKind::ScrollUp => MouseKind::WheelUp,
         MouseEventKind::ScrollDown => MouseKind::WheelDown,
         MouseEventKind::Down(MouseButton::Left) => MouseKind::Click,
+        MouseEventKind::Drag(MouseButton::Left) => MouseKind::Drag,
+        MouseEventKind::Up(MouseButton::Left) => MouseKind::Release,
         _ => return None,
     };
     Some(Mouse {

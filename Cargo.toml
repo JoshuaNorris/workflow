@@ -54,6 +54,9 @@ windows-sys = { version = "0.61", features = [
     # to notice an escapee after the fact and never to decide a kill.
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
+    # Copying what was highlighted in the pane to the clipboard.
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
 ] }
 libc = "0.2"
 wf-core = { path = "crates/wf-core" }

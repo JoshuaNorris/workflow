@@ -88,6 +88,10 @@ pub enum Effect {
     /// out yet — Layer 4 is what they are for — so the loop drops them, and the
     /// seam is exercised by `tests/seam.rs` rather than merely declared.
     Harness(&'static str),
+    /// Text for the clipboard: what was highlighted in the pane, the moment
+    /// the button came up. The loop hands it to whatever the binary gave it to
+    /// put things on the clipboard with, and drops it when it was given none.
+    Copy(String),
 }
 
 /// How hard a repaint tries.

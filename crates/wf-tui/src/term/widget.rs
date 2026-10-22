@@ -8,7 +8,8 @@
 //!
 //! Copied from `tui-term` rather than invented: the continuation cell holds an
 //! empty string, not a space, and the cursor is drawn by reversing the cell it
-//! sits on so the character underneath survives.
+//! sits on so the character underneath survives. Text highlighted with the
+//! mouse is drawn the same way, for the same reason.
 
 use std::num::NonZeroU16;
 
@@ -18,6 +19,7 @@ use ratatui::style::{Color as TuiColor, Modifier};
 use ratatui::widgets::Widget;
 
 use super::screen::{Attrs, CellRef, Color, ScreenView};
+use crate::model::select::{contains, Point};
 
 pub struct ScreenWidget<'a, S> {
     screen: &'a S,
@@ -26,6 +28,9 @@ pub struct ScreenWidget<'a, S> {
     show_cursor: bool,
     /// The line number of the top row drawn; the live grid's when `None`.
     top: Option<u64>,
+    /// Text highlighted with the mouse, first and last cell included, drawn
+    /// reversed.
+    selection: Option<(Point, Point)>,
 }
 
 impl<'a, S: ScreenView> ScreenWidget<'a, S> {
@@ -34,6 +39,7 @@ impl<'a, S: ScreenView> ScreenWidget<'a, S> {
             screen,
             show_cursor: true,
             top: None,
+            selection: None,
         }
     }
 
@@ -47,6 +53,11 @@ impl<'a, S: ScreenView> ScreenWidget<'a, S> {
     /// only where that is what is showing.
     pub fn top(mut self, top: u64) -> Self {
         self.top = Some(top);
+        self
+    }
+
+    pub fn selection(mut self, span: Option<(Point, Point)>) -> Self {
+        self.selection = span;
         self
     }
 }
@@ -66,20 +77,24 @@ impl<S: ScreenView> Widget for ScreenWidget<'_, S> {
             let Some(row) = self.screen.row(top + y as u64) else {
                 continue;
             };
+            let line = top + y as u64;
             for (x, cell) in (0..area.width).zip(row) {
-                let at_cursor = cursor == Some((x, y));
-                put(buf, area, x, y, &cell, at_cursor);
+                let selected = self.selection.is_some_and(|s| contains(s, (line, x)));
+                // Both at once cancel out, which shows the cursor's cell as
+                // the one not highlighted — a cursor is still findable that way.
+                let reversed = (cursor == Some((x, y))) != selected;
+                put(buf, area, x, y, &cell, reversed);
             }
         }
     }
 }
 
-fn put(buf: &mut Buffer, area: Rect, x: u16, y: u16, cell: &CellRef, at_cursor: bool) {
+fn put(buf: &mut Buffer, area: Rect, x: u16, y: u16, cell: &CellRef, reversed: bool) {
     let target = &mut buf[(area.x + x, area.y + y)];
     target.reset();
 
     let mut modifier = modifier(cell.attrs);
-    if at_cursor {
+    if reversed {
         modifier.toggle(Modifier::REVERSED);
     }
     target.fg = tui_color(cell.fg);

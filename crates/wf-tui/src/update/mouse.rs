@@ -39,6 +39,11 @@
 //!   hears clicks only — we never ask the host terminal for motion, so there is
 //!   nothing to pass on. It is given less than it asked for, and that is worth
 //!   knowing before blaming the child.
+//! * **Dragging is ours, not the child's.** The press is reported as a whole
+//!   click the moment it lands, exactly as before; what the pointer does
+//!   after that, with the button held, highlights text in the pane, and the
+//!   button coming up copies it (`model/select.rs`). A child that asked for
+//!   1002 is never told about the drag — it was never told before either.
 //! * **Double click is neither claimed nor tested.** Two clicks make two real
 //!   press/release pairs with the real time between them, which is all any
 //!   child uses to recognise one, so it is expected to work — expected, not
@@ -47,6 +52,7 @@
 use ratatui::layout::{Position, Rect};
 
 use crate::input::{Key, Mods, Mouse, MouseKind};
+use crate::model::select::Selection;
 use crate::model::Model;
 use crate::msg::Effect;
 use crate::term::screen::MouseReport;
@@ -58,6 +64,21 @@ use super::pane;
 pub const WHEEL_LINES: u16 = 3;
 
 pub fn mouse(m: &mut Model, event: Mouse, fx: &mut Vec<Effect>) {
+    // A drag and a release belong to the press that started them, wherever
+    // the pointer has got to since — over the tree, past the pane's edge —
+    // and nothing else of ours wants either.
+    match event.kind {
+        MouseKind::Drag => return drag(m, event, fx),
+        MouseKind::Release => return release(m, fx),
+        // A click anywhere puts away what was highlighted; one in the pane
+        // starts the next.
+        MouseKind::Click => {
+            if let Some(p) = &mut m.pane {
+                p.selection = None;
+            }
+        }
+        MouseKind::WheelUp | MouseKind::WheelDown => {}
+    }
     let at = Position::new(event.col, event.row);
     // An overlay owns the screen while it is up. A click outside it closes it
     // — the same gesture every dialog everywhere answers to — and everything
@@ -91,7 +112,8 @@ fn on_pane(m: &mut Model, event: Mouse, at: Position, area: Rect, fx: &mut Vec<E
     let up = match event.kind {
         MouseKind::WheelUp => true,
         MouseKind::WheelDown => false,
-        MouseKind::Click => return click_on_pane(m, event.mods, at, area, fx),
+        MouseKind::Click => return press_on_pane(m, event.mods, at, area, fx),
+        MouseKind::Drag | MouseKind::Release => return,
     };
     let online = !m.pane_link().is_down();
     let Some(p) = &mut m.pane else { return };
@@ -125,17 +147,79 @@ fn on_pane(m: &mut Model, event: Mouse, at: Position, area: Rect, fx: &mut Vec<E
     pane::scroll(m, if up { -lines } else { lines }, fx);
 }
 
+/// The left button going down in the pane: where a highlight would start, and
+/// a click for a child that wants one.
+fn press_on_pane(m: &mut Model, mods: Mods, at: Position, area: Rect, fx: &mut Vec<Effect>) {
+    if let Some(p) = &mut m.pane {
+        let line = p.view_top() + (at.y - area.y) as u64;
+        p.selection = Some(Selection::press((line, at.x - area.x)));
+    }
+    click_on_pane(m, mods, at, area, fx);
+}
+
+/// The pointer moving with the button held: the highlight follows it. Past
+/// the pane's top or bottom edge the view scrolls a line per move, so a
+/// highlight can be dragged into history that was out of sight.
+fn drag(m: &mut Model, event: Mouse, fx: &mut Vec<Effect>) {
+    let Some(area) = m.layout.pane_viewport.filter(|r| !r.is_empty()) else {
+        return;
+    };
+    if !m
+        .pane
+        .as_ref()
+        .is_some_and(|p| p.selection.is_some_and(|s| s.held()))
+    {
+        return;
+    }
+    if event.row < area.y {
+        pane::scroll(m, -1, fx);
+    } else if event.row >= area.bottom() {
+        pane::scroll(m, 1, fx);
+    }
+    let Some(p) = &mut m.pane else { return };
+    let col = event.col.clamp(area.x, area.right() - 1) - area.x;
+    let row = event.row.clamp(area.y, area.bottom() - 1) - area.y;
+    let line = p.view_top() + row as u64;
+    if let Some(selection) = &mut p.selection {
+        selection.drag((line, col));
+    }
+}
+
+/// The button coming back up. After a drag, what was highlighted goes to the
+/// clipboard and stays highlighted, so it is plain what was taken. After a
+/// press that never moved, nothing was highlighted, and the press was a click.
+fn release(m: &mut Model, fx: &mut Vec<Effect>) {
+    let online = !m.pane_link().is_down();
+    let Some(p) = &mut m.pane else { return };
+    let Some(selection) = p.selection.as_mut().filter(|s| s.held()) else {
+        return;
+    };
+    selection.finish();
+    if let Some(text) = selection.text(&p.screen) {
+        if !text.is_empty() {
+            fx.push(Effect::Copy(text));
+        }
+        return;
+    }
+    p.selection = None;
+    // A click while scrolled back, to a child that takes clicks, was not
+    // reported (see `click_on_pane`); it means "back to live" instead. That is
+    // decided here rather than at the press, because a press is also how a
+    // drag through history starts, and the view must not leave it.
+    if online && p.exited.is_none() && p.screen.mouse_mode().report != MouseReport::Off {
+        p.to_live();
+    }
+}
+
 /// A click for the child: press and release, at the cell the pointer was over.
 ///
-/// **Both halves go at once, and drag is not in scope.** Not because a release
-/// is unreported — the host terminal is asked for mode 1000, which does report
-/// one — but because `input/chord.rs` drops `MouseEventKind::Up` along with
-/// every drag and move, so `update` is never told a button came back up. A
-/// release is therefore ours to invent or not at all, and there is nothing to
-/// invent it from: without motion reporting nothing can happen between the two
-/// halves anyway. Sending them together is also what stops a button being left
-/// down forever — a release routed by position would be dropped the moment it
-/// landed over the tree, and the child would still think the button was held.
+/// **Both halves go at once, and the drag is not the child's.** The host does
+/// report the drag and the release now, but they are the pane's own selection
+/// (`release`, `drag` above), not the child's, so the release the child hears
+/// is still invented, here, at the press. Sending them together is also what
+/// stops a button being left down forever — a release routed by position
+/// would be dropped the moment it landed over the tree, and the child would
+/// still think the button was held.
 ///
 /// **One write, not two.** Two `PaneWrite`s are two `Input` frames, and two
 /// frames can come apart: `Input` is kept only while connected, so a link drop
@@ -174,10 +258,10 @@ fn click_on_pane(m: &mut Model, mods: Mods, at: Position, area: Rect, fx: &mut V
     }
     // Scrolled back, the rows under the pointer are history: the child's live
     // screen holds something else at that row, and a click reported there puts
-    // its cursor where nobody pointed. Come back to live — the same thing
-    // typing does — and let the next click be the real one.
+    // its cursor where nobody pointed. Nothing is reported; when the button
+    // comes up without having dragged, the view comes back to live — the same
+    // thing typing does — and the next click is the real one (see `release`).
     if p.is_scrolled() {
-        p.to_live();
         return;
     }
     // The pane's own coordinates: `area` is the inside of the border, and the
@@ -206,6 +290,7 @@ fn on_tree(m: &mut Model, kind: MouseKind, at: Position, area: Rect, fx: &mut Ve
             m.tree.select_row(index);
             m.tree.clamp_scroll(m.tree_height);
         }
+        MouseKind::Drag | MouseKind::Release => return,
     }
     pane::follow(m, fx);
 }

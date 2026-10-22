@@ -202,10 +202,37 @@ impl App {
         self.click_pane_held(Mods::NONE, col, row)
     }
 
-    /// The same, with modifiers held.
+    /// The same, with modifiers held. The button goes down and comes back up,
+    /// as a real click does: what a click means while scrolled back is decided
+    /// when it comes up.
     pub fn click_pane_held(&mut self, mods: Mods, col: u16, row: u16) -> &mut Self {
         let inner = self.report.pane_viewport.expect("the pane was drawn");
-        self.mouse_held(mods, MouseKind::Click, inner.x + col, inner.y + row)
+        let (x, y) = (inner.x + col, inner.y + row);
+        self.mouse_held(mods, MouseKind::Click, x, y);
+        self.mouse_held(mods, MouseKind::Release, x, y)
+    }
+
+    /// A drag across the pane's own cells, zero-based: down at `from`, held
+    /// through `to`, and up there. Either end may be past the pane's edge,
+    /// as a signed offset from its top-left.
+    pub fn drag_pane(&mut self, from: (i32, i32), to: (i32, i32)) -> &mut Self {
+        let inner = self.report.pane_viewport.expect("the pane was drawn");
+        let at = |(c, r): (i32, i32)| ((inner.x as i32 + c) as u16, (inner.y as i32 + r) as u16);
+        let ((x0, y0), (x1, y1)) = (at(from), at(to));
+        self.mouse(MouseKind::Click, x0, y0);
+        self.mouse(MouseKind::Drag, x1, y1);
+        self.mouse(MouseKind::Release, x1, y1)
+    }
+
+    /// Everything put on the clipboard since the model was built, in order.
+    pub fn copied(&self) -> Vec<String> {
+        self.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Copy(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// How many separate writes went to the child. One write is one frame on

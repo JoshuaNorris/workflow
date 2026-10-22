@@ -23,6 +23,10 @@ use crate::msg::{Effect, Msg, Repaint};
 pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
     match msg {
         Msg::Key(chord) => {
+            // Any key puts away what was highlighted; it has been copied.
+            if let Some(p) = &mut m.pane {
+                p.selection = None;
+            }
             let routed = route(m, chord, fx);
             dispatch(m, routed, fx);
         }

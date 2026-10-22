@@ -29,6 +29,7 @@
 //! * [`sample`] — a hardcoded tree, for the tests.
 
 pub mod app;
+pub mod clip;
 pub mod crash;
 pub mod harness;
 pub mod hosts;

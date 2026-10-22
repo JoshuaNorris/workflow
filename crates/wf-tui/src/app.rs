@@ -49,6 +49,9 @@ pub const RESIZE_DEBOUNCE: Duration = if cfg!(windows) {
 /// with no host terminal to write to passes [`no_modes`].
 pub type HostModes<'a, B> = &'a mut dyn FnMut(&mut B, Repaint) -> Result<(), <B as Backend>::Error>;
 
+/// What puts copied text on the clipboard; see [`App::with_clipboard`].
+type Clipboard = Box<dyn FnMut(&str)>;
+
 pub struct App {
     pub model: Model,
     pacer: Pacer,
@@ -69,6 +72,9 @@ pub struct App {
     /// Set by the one command that ends the daemon too. Read after the loop
     /// returns, by whoever has an address to say it to.
     stop_daemon: bool,
+    /// What puts text on the clipboard. `None` in tests, which read the
+    /// `Copy` effect instead; the binary's knows the platform.
+    clipboard: Option<Clipboard>,
 }
 
 impl App {
@@ -84,6 +90,7 @@ impl App {
             pending: None,
             resize_due: None,
             stop_daemon: false,
+            clipboard: None,
         }
     }
 
@@ -96,6 +103,12 @@ impl App {
     /// Where the daemon's requests go.
     pub fn with_outbox(mut self, io: Box<dyn Outbox>) -> App {
         self.io = Some(io);
+        self
+    }
+
+    /// What puts copied text on the clipboard.
+    pub fn with_clipboard(mut self, clipboard: impl FnMut(&str) + 'static) -> App {
+        self.clipboard = Some(Box::new(clipboard));
         self
     }
 
@@ -262,6 +275,11 @@ impl App {
                 // type into, exactly as a key would have. An id from a harness
                 // we do not have the other end of still falls through silently.
                 Effect::Harness(id) => crate::update::harness(&mut self.model, id),
+                Effect::Copy(text) => {
+                    if let Some(clipboard) = &mut self.clipboard {
+                        clipboard(&text);
+                    }
+                }
             }
         }
         true

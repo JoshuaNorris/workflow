@@ -44,15 +44,19 @@ const ALT_SCREEN: DecPrivateModeCode = DecPrivateModeCode::ClearAndEnableAlterna
 /// and the paste arrives as one `Event::Paste` — no guessing from key timing.
 const MODES: [DecPrivateModeCode; 1] = [DecPrivateModeCode::BracketedPaste];
 
-/// The mouse, unless switched off: presses and the wheel (1000, no motion —
-/// nothing here follows the pointer), reported in SGR (1006), which has no
-/// ceiling on the column the way the legacy encoding does.
+/// The mouse, unless switched off: presses and the wheel (1000), the pointer
+/// moving while a button is held (1002) — which is what dragging a highlight
+/// across the pane needs, and never a move with no button down — reported in
+/// SGR (1006), which has no ceiling on the column the way the legacy encoding
+/// does.
 ///
-/// With these on, the terminal's own click-and-drag selection is taken away;
-/// Windows Terminal gives it back while Shift is held (X6). That is the cost,
-/// and `WORKFLOW_MOUSE=off` is the way to not pay it.
-const MOUSE_MODES: [DecPrivateModeCode; 2] = [
+/// With these on, the terminal's own click-and-drag selection is taken away,
+/// and the pane's own takes its place: drag to highlight, let go to copy.
+/// `WORKFLOW_MOUSE=off` gives the terminal's back instead, and loses the wheel
+/// and the click with it.
+const MOUSE_MODES: [DecPrivateModeCode; 3] = [
     DecPrivateModeCode::MouseTracking,
+    DecPrivateModeCode::ButtonEventMouse,
     DecPrivateModeCode::SGRMouse,
 ];
 
@@ -124,7 +128,9 @@ async fn app() -> io::Result<()> {
     let outbox = wf_tui::hosts::outbox(&mut model, outbox, &tx);
     // The links hold their own; this one was only lent.
     drop(tx);
-    let mut app = App::new(model).with_outbox(outbox);
+    let mut app = App::new(model)
+        .with_outbox(outbox)
+        .with_clipboard(wf_tui::clip::copy);
     // The loop's way of putting the host terminal back the way the app needs
     // it, for the redraw key and for a resize (T12). It is a callback because
     // these sequences belong here, with the terminal library (D1).
@@ -609,6 +615,7 @@ mod tests {
             ("\x1b[?1049l", "the alternate screen is left"),
             ("\x1b[?2004l", "bracketed paste is switched off"),
             ("\x1b[?1000l", "mouse reporting is switched off"),
+            ("\x1b[?1002l", "and the drag reporting beside it"),
             ("\x1b[?1006l", "and its encoding with it"),
             ("\x1b[?25h", "and the cursor the frames hid comes back"),
         ] {
@@ -998,7 +1005,13 @@ mod tests {
         // a window drag would be one of those per event.
         let routine = written(true, Repaint::Routine);
         assert!(!routine.contains("1049"), "{routine:?}");
-        for still in ["\x1b[?2004h", "\x1b[?1000h", "\x1b[?1006h", "\x1b[?25h"] {
+        for still in [
+            "\x1b[?2004h",
+            "\x1b[?1000h",
+            "\x1b[?1002h",
+            "\x1b[?1006h",
+            "\x1b[?25h",
+        ] {
             assert!(routine.contains(still), "{still:?} still goes out");
         }
     }
@@ -1008,7 +1021,7 @@ mod tests {
         let on = written(false, Repaint::Everything);
         assert!(on.contains("\x1b[?1049h"), "the screen still swaps");
         assert!(
-            !on.contains("1000") && !on.contains("1006"),
+            !on.contains("1000") && !on.contains("1002") && !on.contains("1006"),
             "WORKFLOW_MOUSE=off leaves the terminal's own selection alone: {on:?}"
         );
     }

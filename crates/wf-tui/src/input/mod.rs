@@ -154,7 +154,7 @@ impl From<Key> for KeyChord {
 }
 
 /// A mouse event, in our vocabulary, at zero-based screen coordinates. Only
-/// what the app acts on is translated: the wheel, and a left click.
+/// what the app acts on is translated: the wheel, and the left button.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Mouse {
     pub kind: MouseKind,
@@ -188,7 +188,12 @@ impl Mouse {
 pub enum MouseKind {
     WheelUp,
     WheelDown,
+    /// The left button going down.
     Click,
+    /// The pointer moving with the left button held.
+    Drag,
+    /// The left button coming back up.
+    Release,
 }
 
 /// What the app can be asked to do. Every binding resolves to one of these, and

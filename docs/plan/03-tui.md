@@ -1147,8 +1147,28 @@ Not done, with reasons:
   keeping it, is not. Shift+wheel is the one to expect swallowed, and Shift is also what Windows
   Terminal uses to give back its own selection (X6). Folds into the sitting this entry and M3.4
   already owe.
-- **Selecting text in the pane.** With the mouse captured, the terminal's own selection needs
-  Shift in Windows Terminal (X6). A selection of our own, over history, is not planned.
+- ~~**Selecting text in the pane.**~~ **Done 2026-10-22, reversing "not planned".** With the
+  mouse captured the terminal's own selection needed Shift in Windows Terminal (X6), and Josh could
+  not highlight anything at all — the first complaint X6 predicted. Shift-drag could not have been
+  the answer anyway: it runs across the tree beside the pane and cannot reach history. So the pane
+  has a selection of its own (`model/select.rs`): drag with the left button to highlight, and
+  letting go copies it and leaves it highlighted with " copied " on the border until the next
+  click or key. Copy on release rather than on Ctrl+C, because Ctrl+C in a pane is the child's
+  interrupt. Both ends are line numbers, so a highlight stays on its text as output arrives, and
+  dragging past the pane's top or bottom edge scrolls a line per move into history.
+
+  What it cost: the host is now asked for **1002** as well as 1000, and the drag and release are
+  no longer dropped in `input/chord.rs`. They are ours, not the child's — a child that asked for
+  the mouse still hears the press as one whole click at the press, as before, and never the drag.
+  One timing moved: a click **while scrolled back** to such a child used to come back to live on
+  the press; it now does so when the button comes up without having dragged, because the press is
+  also how a drag through history starts. The clipboard is Windows' own on Windows (the app runs on
+  the machine whose clipboard is wanted, and it works in every terminal), and OSC 52 elsewhere or
+  when that fails (`clip.rs`).
+
+  *Not hand-tested yet.* Asserted end to end through the harness; whether a real Claude Code pane
+  in Windows Terminal and in VS Code delivers the drags, and whether Claude Code minds hearing a
+  click at the start of every drag, is the first thing to try.
 - ~~**The DECSTBM gap** (Seams, below).~~ **There is no gap — settled 2026-09-24 by L1 M1.6.**
   This said alacritty loses those lines the way `vt100` does. It does not: a region anchored at
   the top of the screen puts what scrolls out of it into history, in order, readable by number,
