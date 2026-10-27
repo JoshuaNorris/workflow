@@ -343,7 +343,7 @@ pub fn same_path(a: &str, b: &Path) -> bool {
     key(Path::new(a)) == key(b)
 }
 
-fn key(path: &Path) -> String {
+pub(crate) fn key(path: &Path) -> String {
     let text = strip_verbatim(path).to_string_lossy().replace('\\', "/");
     let text = text.trim_end_matches('/').to_string();
     if cfg!(windows) {
@@ -385,7 +385,7 @@ fn one_line(text: &str) -> String {
 
 /// What to call a project: the folder's own name, or its whole path when it has
 /// no name of its own — a drive root does not.
-fn name_of(path: &Path) -> String {
+pub(crate) fn name_of(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())

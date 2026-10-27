@@ -342,6 +342,39 @@ impl Daemon {
         let _ = self.deltas.send(Event::Upserted(row));
     }
 
+    /// Say where a project's folder is now, what it is called there, and where
+    /// its checkouts are. Written down: the next daemon has nothing else to
+    /// find the folder by.
+    ///
+    /// One pass under the lock, so no client ever sees the project at its new
+    /// path with a checkout still at the old one.
+    pub(crate) fn rehome(
+        &self,
+        project: EntityId,
+        path: &str,
+        name: &str,
+        checkouts: &[(EntityId, String)],
+    ) {
+        {
+            let mut world = self.world.lock().expect("world lock");
+            for entity in world.entities.iter_mut() {
+                match entity {
+                    Entity::Project(row) if row.id == project => {
+                        row.path = path.to_string();
+                        row.name = name.to_string();
+                    }
+                    Entity::Worktree(row) => match checkouts.iter().find(|(id, _)| *id == row.id) {
+                        Some((_, to)) => row.path = to.clone(),
+                        None => continue,
+                    },
+                    _ => continue,
+                }
+                let _ = self.deltas.send(Event::Upserted(entity.clone()));
+            }
+        }
+        self.persist();
+    }
+
     /// Record which model a session is on: at launch, what it asked for; after
     /// that, whatever wrote its latest reply. Nothing known is not news — a
     /// transcript with no reply yet leaves the launch's answer standing.

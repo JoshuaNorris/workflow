@@ -1028,6 +1028,61 @@ turned out to be, once Layer 4 was real (M4.0—M4.5 in 04-agents.md):
 
 ---
 
+**M2.8 — Moving a project's folder.** ✔ **DONE 2026-10-27** *(not in the original plan; asked for
+by the machine cleanup, which needs to move projects without the app losing them)*
+
+**What it is for.** Josh can move a project to a new folder while the app keeps running. The
+project turns up at its new place in the list, with its past conversations and memory still there,
+and any checkouts linked to it still work. If something is running in it, or something is already
+at the new place, the app refuses and says so. If anything goes wrong part way, the app puts it all
+back. The cleanup asks for this from outside the app, so tidying the machine never costs a project
+its history and never means closing the app on other sessions.
+
+**Why it had to be the daemon's.** A project's path is written down in four places, and only one of
+them is ours: the row (which the daemon holds in memory and rewrites on every change, so an edit to
+`state.json` while it runs is lost), git's links at both ends of every linked checkout, and the
+CLI's conversation directory under every account, named after the folder. Moved in Explorer, the
+row points at nothing, a checkout says it is not a repository, and the history is listed nowhere.
+
+**Works now:** `Request::MoveProject { project, to }`, answered with `Event::Moved` (`moving.rs`).
+In order:
+
+1. Refuse before touching anything: a running session or a conversation open in another window,
+   a destination that exists, a folder inside a larger repository, a new conversation-directory
+   name already taken, or the app's own running copy inside the folder.
+2. One rename of the folder. Something outside the app with a file open is the usual reason it
+   fails, and Windows reports that here, before anything else has changed.
+3. `git worktree repair` from the new place: naming every linked checkout's new path when the
+   project is the repository, or with no arguments when it is itself a linked checkout.
+4. The conversation directories, under `projects` and `session-archive`, in every account's config
+   directory (`wf_agent::rehome`). Subfolders' directories go too, but only once a transcript
+   confirms they were started under the folder: a slug is lossy, and `C--code-app-` is also the
+   start of `C--code-app-old`.
+5. The rows, last, in one pass under the world lock.
+
+A failure at 3 or 4 puts the folder back and mends git's links from where it started.
+
+**`wf-daemon move <folder> <to>`** (`asking.rs`) is the way a script asks: a client of the daemon
+already serving, like `relay`, answering in its exit code — 0 moved, 1 refused (reason on stderr),
+2 usage, 3 not a project here, 4 no daemon or a different build.
+
+**Decisions taken while building it:**
+
+- **No menu entry in the app yet.** The cleanup only needs the request; a key for it can come
+  later.
+- **The trust record is not carried over.** The CLI keeps "this folder is trusted" by path in a
+  file it owns, and the app writes there only for checkouts it cut itself (L4's trust note). The
+  first conversation in a moved folder asks once.
+- **The accounts file is not written.** It belongs to the `claude-account` skill, and this crate
+  reads it and never writes it. A project whose account came from a binding on its old folder has
+  that account *chosen* instead (`pinned`), which survives the file saying something else about the
+  new folder. Updating the binding is the cleanup's job.
+- **Finished sessions of ours are dropped after a move.** Their recipe would start them again in a
+  folder that is not there; their transcripts come back as saved conversations on the scan that
+  follows.
+
+---
+
 ## Seams
 
 ### Consumed from Layer 1 (PTY)

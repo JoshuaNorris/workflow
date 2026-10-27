@@ -270,6 +270,25 @@ pub fn remove(repo: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Tell git where the checkouts are after a folder was moved by hand, from the
+/// checkout at `at`.
+///
+/// Every link between a repository and its linked checkouts is an absolute
+/// path written into a file at each end, so moving either end breaks the link.
+/// Run in a moved main checkout, naming where each linked one is now, this
+/// mends both ends of every link; run in a moved linked checkout with nothing
+/// named, it mends that one's own. `git worktree repair` is git's own tool for
+/// exactly this, and it changes nothing that is already right.
+pub fn repair(at: &Path, checkouts: &[PathBuf]) -> io::Result<()> {
+    let named: Vec<String> = checkouts
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let mut args = vec!["worktree", "repair"];
+    args.extend(named.iter().map(String::as_str));
+    git(at, &args).map(|_| ())
+}
+
 /// `origin/HEAD` if the remote has told us what it is, else this checkout's own
 /// HEAD.
 fn base_ref(repo: &Path) -> String {

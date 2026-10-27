@@ -9,6 +9,10 @@
 //!   to it, and putting its worktree away. Layer 4 used, never defined.
 //! * [`projects`] — the rows a person manages: adding a project, forgetting
 //!   one, and what git says is under it.
+//! * [`moving`] — moving a project's folder, with git's links to it and its
+//!   conversations, all or nothing.
+//! * [`asking`] — `wf-daemon move`: asking the daemon already serving here to
+//!   move one, from a script.
 //! * [`conversations`] — the conversations on disk for each project, as rows
 //!   that can be picked up.
 //! * [`restart`] — starting a session again once it has ended.
@@ -27,11 +31,13 @@
 
 pub mod agent;
 pub mod archiving;
+pub mod asking;
 pub mod console;
 pub mod contain;
 pub mod conversations;
 pub mod daemon;
 pub mod lifecycle;
+pub mod moving;
 pub mod projects;
 pub mod reap;
 pub mod reconcile;

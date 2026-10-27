@@ -170,8 +170,10 @@ pub fn event(m: &mut Model, host: HostNo, event: Event, fx: &mut Vec<Effect>) {
         // explained itself. Now a keypress can fail, and a keypress that does
         // nothing and says nothing is the worst answer available.
         Event::Error { message } => trouble(m, message),
-        // The handshake is the link task's business.
-        Event::Welcome { .. } | Event::Incompatible { .. } => {}
+        // The handshake is the link task's business. A move is asked for from
+        // outside the app (`wf-daemon move`), and the row's new path has
+        // already arrived as an `Upserted`.
+        Event::Welcome { .. } | Event::Incompatible { .. } | Event::Moved { .. } => {}
     }
 }
 

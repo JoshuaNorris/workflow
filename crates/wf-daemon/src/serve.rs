@@ -324,6 +324,21 @@ impl Connection {
                 });
                 true
             }
+            // Renames a folder, runs git and renames the conversations kept for
+            // it: disk work, and none of it for the thread that answers
+            // everyone else.
+            Request::MoveProject { project, to } => {
+                let daemon = Arc::clone(&self.daemon);
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let moved = tokio::task::spawn_blocking(move || {
+                        daemon.move_project(project, std::path::Path::new(&to))
+                    })
+                    .await;
+                    let _ = out.send(answer(moved, |()| Event::Moved { project })).await;
+                });
+                true
+            }
             // Everything stops: the connections, the sessions, the process. The
             // client that asked is about to lose this connection, which is the
             // answer.

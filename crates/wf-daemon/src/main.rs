@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use wf_agent::hooks::HookServer;
 use wf_core::{dirs, transport};
+use wf_daemon::asking::Outcome;
 use wf_daemon::store::Json;
 use wf_daemon::{agents, bind_error, log, reap, reconcile, run, Daemon, Shell};
 
@@ -28,6 +29,11 @@ async fn main() -> ExitCode {
     // start sessions or touch the store.
     if std::env::args().nth(1).as_deref() == Some("relay") {
         return relay(&name).await;
+    }
+    // `wf-daemon move <folder> <to>`: the same kind of client, asking the
+    // daemon serving here to move a project — what the cleanup script runs.
+    if std::env::args().nth(1).as_deref() == Some("move") {
+        return move_project(&name).await;
     }
     let listener = match transport::bind(&name) {
         Ok(listener) => listener,
@@ -111,6 +117,26 @@ async fn relay(name: &str) -> ExitCode {
         }
     };
     std::process::exit(code)
+}
+
+/// Ask the daemon serving here to move a project, and say what came of it in
+/// the exit code (see [`wf_daemon::asking`]) and one line.
+async fn move_project(name: &str) -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let [folder, to] = args.as_slice() else {
+        eprintln!("usage: wf-daemon move <project folder> <where it goes>");
+        return ExitCode::from(2);
+    };
+    let (folder, to) = (std::path::Path::new(folder), std::path::Path::new(to));
+    let outcome = wf_daemon::asking::move_project(name, folder, to).await;
+    match &outcome {
+        Outcome::Moved => println!("moved {} to {}", folder.display(), to.display()),
+        Outcome::Refused(why) | Outcome::NoDaemon(why) => eprintln!("wf-daemon move: {why}"),
+        Outcome::NotAProject => {
+            eprintln!("wf-daemon move: {} is not a project here", folder.display());
+        }
+    }
+    ExitCode::from(outcome.code())
 }
 
 /// Take a loopback port for agents to report on, and start listening.

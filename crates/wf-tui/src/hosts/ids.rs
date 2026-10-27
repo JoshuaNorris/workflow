@@ -93,6 +93,9 @@ pub fn tag_event(event: Event, host: HostNo) -> Event {
         Event::Added { project } => Event::Added {
             project: t(project),
         },
+        Event::Moved { project } => Event::Moved {
+            project: t(project),
+        },
         Event::Ordered { projects } => Event::Ordered {
             projects: projects.into_iter().map(t).collect(),
         },
@@ -238,6 +241,13 @@ pub fn untag_request(req: Request) -> (Option<HostNo>, Request) {
             Request::Forget {
                 project: untag(project),
                 put_away,
+            },
+        ),
+        Request::MoveProject { project, to } => (
+            h(project),
+            Request::MoveProject {
+                project: untag(project),
+                to,
             },
         ),
         Request::SetIsolated { project, on } => (

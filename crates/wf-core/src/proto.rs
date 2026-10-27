@@ -245,6 +245,15 @@ pub enum Request {
         /// and this is the person spending it.
         put_away: bool,
     },
+    /// Move a project's folder somewhere else on this machine, and everything
+    /// that is kept by its path with it: the row, the checkouts git links to
+    /// it, and its conversations under every account. Refused while anything
+    /// is running in it, and undone if any part of it fails. Answered, to the
+    /// one who asked, with `Moved`.
+    MoveProject {
+        project: EntityId,
+        to: String,
+    },
     /// Turn isolated checkouts on or off for a project. Nothing already cut is
     /// touched either way: this decides what the next task is offered.
     SetIsolated {
@@ -334,6 +343,7 @@ impl Request {
             Request::Reclaim { .. } => Keep::UntilSent("putting that checkout away"),
             Request::AddProject { .. } => Keep::UntilSent("adding that project"),
             Request::Forget { .. } => Keep::UntilSent("forgetting that project"),
+            Request::MoveProject { .. } => Keep::UntilSent("moving that project's folder"),
             Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
             Request::SetLater { .. } => Keep::UntilSent("moving that project"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
@@ -382,6 +392,12 @@ pub enum Event {
     /// The same, for a project: the client that asked for it gets its cursor
     /// put on it, and nobody else's cursor moves.
     Added {
+        project: EntityId,
+    },
+    /// A `MoveProject` finished. Everyone hears the row's new path as an
+    /// `Upserted`; this tells the one who asked that the whole move is done,
+    /// which a changed row on its own does not.
+    Moved {
         project: EntityId,
     },
     /// The projects are in a new order: every one there is, first to last. Sent
