@@ -1,5 +1,6 @@
 //! `wf-daemon move <folder> <to>`: asking the daemon serving here to move a
-//! project, from a script.
+//! project, from a script. And `wf-daemon same-wire`, asking it only whether it
+//! speaks this build's wire ([`same_wire`]).
 //!
 //! The cleanup that tidies this machine moves folders, and a folder that is a
 //! project here cannot be moved behind the daemon's back: the daemon keeps its
@@ -103,6 +104,24 @@ where
             Event::Error { message } => return Ok(Outcome::Refused(message)),
             _ => {}
         }
+    }
+}
+
+/// Whether the daemon at `address` speaks this binary's wire: `Some(true)` if
+/// it says welcome, `Some(false)` if it says incompatible, `None` if nothing
+/// answered. `wf-daemon same-wire` runs it, after a new build is installed and
+/// before deciding whether the daemon running has to be restarted for it.
+pub async fn same_wire(address: &str) -> Option<bool> {
+    let stream = transport::connect(address).await.ok()?;
+    let (mut r, mut w) = tokio::io::split(stream);
+    let fingerprint = WIRE_FINGERPRINT;
+    codec::write(&mut w, &Request::Hello { fingerprint })
+        .await
+        .ok()?;
+    match next(&mut r).await.ok()? {
+        Event::Welcome { .. } => Some(true),
+        Event::Incompatible { .. } => Some(false),
+        _ => None,
     }
 }
 

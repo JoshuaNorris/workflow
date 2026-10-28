@@ -5,6 +5,12 @@
 //! an exe that is running, so a plain `cargo build` after closing the TUI fails
 //! with "failed to remove file ...\wf-daemon.exe (os error 5)". A binary that
 //! is neither the daemon nor the TUI can stop them first.
+//!
+//! It also brings the machines in `hosts.json` up to date ([`hosts`]), so a
+//! change to what the app and a daemon say to each other does not leave them
+//! unreachable.
+
+mod hosts;
 
 use std::process::{exit, Command};
 
@@ -16,11 +22,18 @@ fn main() {
     match task.as_str() {
         "rebuild" => {
             stop_running();
-            run(&["build"]);
+            let updates = hosts::start();
+            let built = cargo(&["build"]);
+            hosts::finish(updates);
+            if !built {
+                exit(1);
+            }
             run(&["run", "-p", "wf-tui"]);
         }
         _ => {
-            eprintln!("usage: cargo rebuild   (stop a running daemon, build, start the app)");
+            eprintln!(
+                "usage: cargo rebuild   (stop a running daemon, build, update the hosts, start the app)"
+            );
             exit(2);
         }
     }
@@ -40,17 +53,23 @@ fn stop_running() {
     }
 }
 
-/// Runs cargo with these arguments, and ends this process with its status if
+/// Runs cargo with these arguments, and ends this process if
 /// it fails, so a broken build does not go on to start the old app.
 fn run(args: &[&str]) {
+    if !cargo(args) {
+        exit(1);
+    }
+}
+
+/// Runs cargo with these arguments and says whether it worked, for a step
+/// that has to wait for the hosts before giving up.
+fn cargo(args: &[&str]) -> bool {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let status = Command::new(cargo).args(args).status();
-    match status {
-        Ok(status) if status.success() => {}
-        Ok(status) => exit(status.code().unwrap_or(1)),
+    match Command::new(cargo).args(args).status() {
+        Ok(status) => status.success(),
         Err(err) => {
             eprintln!("could not run cargo: {err}");
-            exit(1);
+            false
         }
     }
 }

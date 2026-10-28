@@ -1663,6 +1663,19 @@ untouched.
    connection goes on without that forward; `ExitOnForwardFailure` was left off so a busy port cannot
    take the whole host away. Nothing in the app says which forwards failed.
 
+**Later, 2026-10-28: `cargo rebuild` updates the hosts too.** M2.9 changed the wire, the laptop was
+rebuilt, and merger-box read "out of date" until it was rebuilt by hand over ssh. Josh asked for that
+to be part of every rebuild. Now `xtask` reads `hosts.json` and, alongside the local build, runs on
+each host: pull `main` into `~/Workflow` (fast-forward only), `cargo build --release -p wf-daemon -p
+wf-tui`, `install` both into `~/.local/bin`, then `wf-daemon same-wire` — the new binary asks the
+daemon still running whether it speaks the new wire (exit 0 yes, 1 no, 4 nothing answered). Only on
+"no" or "nothing" is `wf-daemon.service` restarted, because a restart ends every session the host
+runs and a build that left the wire alone has no reason to. The app starts after the hosts finish; a
+host that fails is reported and left as it was, and never stops the app. The host builds what GitHub
+has, so unpushed commits here are named in a warning — a wire change has to be pushed before the
+rebuild, or the host stays out of date. The checkout path, the service name and the systemd user
+service are merger-box's setup, written into the script rather than the hosts file.
+
 **M3.22 — Put a project away for later.** ✔ **DONE 2026-10-20** *(not in the original plan; Josh asked for it.)*
 
 **Gate 1 — what will be different for the person using it.** One key marks the project under the

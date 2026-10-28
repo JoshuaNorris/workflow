@@ -23,5 +23,7 @@ lint = "clippy --all-targets --all-features -- -D warnings"
 
 # `cargo rebuild` — stop a daemon left running, build, then start the app. A
 # plain `cargo build` fails on Windows while wf-daemon.exe is still running,
-# and the daemon is built to outlive the TUI. See crates/xtask.
+# and the daemon is built to outlive the TUI. It also pulls, builds and
+# installs on each machine in hosts.json, restarting its daemon only when the
+# wire changed. See crates/xtask.
 rebuild = "run -q -p xtask -- rebuild"

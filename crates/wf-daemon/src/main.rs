@@ -35,6 +35,17 @@ async fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("move") {
         return move_project(&name).await;
     }
+    // `wf-daemon same-wire`: does the daemon serving here speak this build's
+    // wire? 0 yes, 1 no, 4 nothing answered — what `cargo rebuild` asks a
+    // remote host after installing a new build there, to restart its daemon
+    // (and end its sessions) only when the app could not talk to it otherwise.
+    if std::env::args().nth(1).as_deref() == Some("same-wire") {
+        return match wf_daemon::asking::same_wire(&name).await {
+            Some(true) => ExitCode::SUCCESS,
+            Some(false) => ExitCode::from(1),
+            None => ExitCode::from(4),
+        };
+    }
     let listener = match transport::bind(&name) {
         Ok(listener) => listener,
         Err(e) => {
