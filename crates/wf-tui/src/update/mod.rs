@@ -7,6 +7,7 @@
 
 mod agent;
 mod daemon;
+mod hours;
 mod mouse;
 mod overlay;
 mod pane;

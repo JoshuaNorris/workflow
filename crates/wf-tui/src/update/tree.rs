@@ -10,7 +10,8 @@ use crate::model::Model;
 use crate::msg::{Effect, Repaint};
 use crate::overlay::Confirm;
 
-use super::{agent, overlay, pane, projects};
+use super::{agent, hours, overlay, pane, projects};
+use crate::model::time::TimeView;
 
 pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
     match action {
@@ -59,6 +60,8 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::Later => projects::toggle_later(m, fx),
         Action::Priority => projects::toggle_priority(m, fx),
         Action::Elsewhere => projects::toggle_elsewhere(m, fx),
+        Action::Time => hours::show(m, TimeView::today(wf_core::clock::now()), fx),
+        Action::ShowTime(view) => hours::show(m, view, fx),
         Action::AddProject => projects::add(m),
         Action::Forget => projects::forget(m),
         Action::ToggleIsolated => agent::toggle_isolated(m),

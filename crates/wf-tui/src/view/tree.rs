@@ -74,6 +74,25 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Rect {
         }
         None => block,
     };
+    // Today's time, quietly, where the eye does not have to go looking for
+    // it: on the border under the list, left of anything the overflow says.
+    let today = m
+        .today
+        .as_ref()
+        .and_then(|t| crate::model::time::today_line(&t.spans, m.caps.separator()));
+    // On a narrow panel the accounts give way and the day's total stays.
+    let room = (area.width as usize).saturating_sub(4);
+    let today = today.map(|text| match text.split(m.caps.separator()).next() {
+        Some(total) if text.chars().count() > room => total.to_string(),
+        _ => text,
+    });
+    let block = match today {
+        Some(text) if text.chars().count() <= room => block.title_bottom(Line::styled(
+            format!(" {text} "),
+            m.theme.style(Role::Muted),
+        )),
+        _ => block,
+    };
     frame.render_widget(block, area);
 
     for (offset, row) in rows[first..first + visible].iter().enumerate() {

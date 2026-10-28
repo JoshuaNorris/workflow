@@ -22,6 +22,7 @@ pub mod confirm;
 pub mod form;
 pub mod fuzzy;
 pub mod help;
+pub mod hours;
 pub mod jump;
 pub mod shelf;
 
@@ -37,6 +38,7 @@ use crate::theme::{Caps, Role, Theme};
 pub use confirm::Confirm;
 pub use form::{Field, Form};
 pub use help::Help;
+pub use hours::Hours;
 pub use jump::Jump;
 pub use shelf::Shelf;
 

@@ -15,7 +15,7 @@ use crate::overlay::Confirm;
 /// to replace it rather than pile on.
 const TROUBLE: &str = "that did not work";
 
-use super::{pane, projects};
+use super::{hours, pane, projects};
 
 pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
     match event {
@@ -177,6 +177,7 @@ pub fn event(m: &mut Model, host: HostNo, event: Event, fx: &mut Vec<Effect>) {
         // Only this machine's: a record is kept where its sessions run, and
         // another machine's today would replace this one's every minute.
         Event::Today(report) if host == LOCAL => m.today = Some(report),
+        Event::Time(report) if host == LOCAL => hours::offer(m, report),
         Event::Today(_) | Event::Time(_) => {}
     }
 }

@@ -243,6 +243,13 @@ pub enum Action {
     /// `e`: say you are working on the project the cursor is in from another
     /// app, so its time counts, or that you have stopped.
     Elsewhere,
+    /// `c`: where the time went today, by account, project and ticket, and
+    /// the day as it happened.
+    Time,
+    /// Show the time for this day or week. Not bindable, like `Select`: it is
+    /// how the time panel steps from one day to the next through the same
+    /// dispatch as every key.
+    ShowTime(crate::model::time::TimeView),
     /// Point the app at another folder. It stays pointed at it, restarts
     /// included.
     AddProject,
@@ -308,6 +315,7 @@ impl Action {
             Action::Later => "move a project to later, or back",
             Action::Priority => "mark a project as top priority, or not",
             Action::Elsewhere => "working on a project in another app, or not",
+            Action::Time | Action::ShowTime(_) => "where the time went",
             Action::AddProject => "add a project",
             Action::Forget => "forget this project",
             Action::SetAccount => "choose this project's account",

@@ -193,7 +193,7 @@ fn the_mouse_rows_name_the_pane_and_the_key_that_takes_typing() {
     // list: a click into an unlocked pane moves the child's own cursor, so it
     // plainly worked — and the next key still goes to the tree, where an arrow
     // swaps the pane out from under the person who just clicked into it.
-    let mut app = App::new(90, 30);
+    let mut app = App::new(90, 36);
     open(&mut app);
     let click = app.line_containing("put the cursor in the pane");
     assert!(click.contains("click"), "{click:?}");

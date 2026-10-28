@@ -6,6 +6,7 @@
 
 pub mod pane;
 pub mod select;
+pub mod time;
 pub mod tree;
 pub mod world;
 
@@ -98,6 +99,8 @@ pub struct Model {
     /// `now` is also the clock anything counting up is drawn against, so a
     /// frame never has to ask the time itself.
     pub today: Option<wf_core::proto::TimeReport>,
+    /// The day or week whose time was asked for and has not come yet.
+    pub asked_time: Option<time::TimeView>,
 }
 
 impl Model {
@@ -125,6 +128,7 @@ impl Model {
             reordering: None,
             asked_shelf: None,
             today: None,
+            asked_time: None,
         }
     }
 

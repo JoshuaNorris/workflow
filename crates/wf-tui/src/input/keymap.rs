@@ -81,6 +81,9 @@ const DEFAULT: &[Binding] = &[
     // arrow says "I am in Studio Pro on this". `e` for elsewhere; it only
     // flips a mark, and `e` again flips it back.
     bind(KeyChord::char('e'), Action::Elsewhere),
+    // Where the time went. A letter, by the rule below: no arrow asks it. `c`
+    // for clock; it only opens a panel, so a mistyped one costs an Esc.
+    bind(KeyChord::char('c'), Action::Time),
     // And the letter M2 adds. Pointing the app at a folder is the first thing
     // anyone does with it and there is no arrow for it, which is the rule
     // below. Forgetting a project and stopping the daemon are in the jump list

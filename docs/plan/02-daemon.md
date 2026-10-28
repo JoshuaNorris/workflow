@@ -1083,7 +1083,7 @@ already serving, like `relay`, answering in its exit code — 0 moved, 1 refused
 
 ---
 
-**M2.9 — A record of working time.** ◐ **IN PROGRESS 2026-10-28** *(not in the original plan; Josh
+**M2.9 — A record of working time.** ✔ **DONE 2026-10-28** *(not in the original plan; Josh
 asked for it, to see where his time goes and to have real per-project numbers for titan before he
 decides what to log)*
 
@@ -1132,6 +1132,15 @@ but keeps only totals, and both a transcript reader and a global hook were dropp
   it), or after 15 minutes with nobody touching the keyboard or mouse anywhere on the machine
   (`GetLastInputInfo`, dated at the last touch). Unix has no portable idle time, so there only
   sleep or a keypress ends it.
+- **Seeing it.** Today's line sits on the sessions panel's bottom border — `today 3h40 · titan
+  2h55 · personal 45m`, or just the day's total when the panel is narrow — drawn from the
+  `Today` the daemon sends each minute (this machine's only). `c` opens *your time*: a day's
+  totals (busy, project time, then each account's busy and summed time, its projects, their
+  tickets and their time in another app), then the day as it happened, stretch by stretch with
+  real minutes. Tab swaps to the week (Monday to Sunday, totals only); left and right step a day
+  or a week. Each step asks the daemon again (`Action::ShowTime`, the same unbindable shape as
+  `Select`) and the answer replaces the panel, the archived list's pattern. The sums are pure and
+  tested in `wf-tui/src/model/time.rs`.
 - `wf_core::clock`: local midnight, the Monday a week starts on, and dates, from this machine's
   offset at that moment (`localtime_r`; `SystemTimeToTzSpecificLocalTime` on Windows).
 
