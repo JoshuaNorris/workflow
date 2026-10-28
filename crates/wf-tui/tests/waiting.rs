@@ -48,6 +48,7 @@ fn app() -> App {
                 account: String::new(),
                 pinned: false,
                 later: false,
+                priority: false,
             }),
             row(DONE, "finished one", status::FINISHED_UNREAD, false, 300),
             row(SAVED, "saved one", status::PAST, false, 200),

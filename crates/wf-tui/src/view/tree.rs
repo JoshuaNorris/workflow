@@ -18,6 +18,8 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use wf_core::proto::EntityId;
+
 use crate::harness::SessionView;
 use crate::model::tree::{NodeKind, Row};
 use crate::model::Model;
@@ -147,7 +149,12 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     // indent + twisty + dot + space
     let gutter = row.depth as usize * 2 + 4;
     let session = session(row);
+    let priority = is_priority(row, m);
     let mut badges = badges(session.as_ref(), m);
+    if priority {
+        let star = m.caps.pick('★', '*').to_string();
+        badges.insert(0, Span::styled(star, m.theme.style(Role::Priority)));
+    }
     // Badges are the harness's, so they keep their room and the label gives way
     // — a tag that says which model is running is useless cut in half, while a
     // session name reads fine with its tail missing. **Up to a point.** Past
@@ -172,7 +179,10 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
         Span::styled(twisty(row, m), theme.style(Role::Dim)),
         dot(row, m),
         Span::raw(" "),
-        Span::styled(label, label_style(row, session.as_ref(), m, is_selected)),
+        Span::styled(
+            label,
+            label_style(row, session.as_ref(), priority, m, is_selected),
+        ),
     ];
     for badge in badges {
         spans.push(Span::raw(" "));
@@ -266,8 +276,26 @@ fn dot(row: &Row, m: &Model) -> Span<'static> {
     Span::styled(glyph.to_string(), style)
 }
 
-fn label_style(row: &Row, session: Option<&SessionView>, m: &Model, is_selected: bool) -> Style {
+/// Whether this row is a project somebody marked as top priority.
+fn is_priority(row: &Row, m: &Model) -> bool {
+    row.kind == NodeKind::Project
+        && m.world
+            .project(EntityId(m.tree.node(row.id).key))
+            .is_some_and(|p| p.priority)
+}
+
+fn label_style(
+    row: &Row,
+    session: Option<&SessionView>,
+    priority: bool,
+    m: &Model,
+    is_selected: bool,
+) -> Style {
     let theme = &m.theme;
+    // Kept on the selection bar too, for the same reason as a model's colour.
+    if priority {
+        return theme.style(Role::Priority).add_modifier(Modifier::BOLD);
+    }
     // A name the harness colours keeps its colour on the selection bar too:
     // the bar is where the eye already is, and a Fable session that turns
     // ordinary the moment it is selected stops being one you can tell apart.

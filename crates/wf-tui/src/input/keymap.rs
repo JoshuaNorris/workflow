@@ -73,6 +73,10 @@ const DEFAULT: &[Binding] = &[
     // `t` again moves it back, so a mistyped one costs one more press. Not
     // `l`, which is a direction the arrows already cover (Q5).
     bind(KeyChord::char('t'), Action::Later),
+    // Marking a project as the one that matters most. A digit, which no name
+    // is typed with here any more than a letter is, and the one that reads as
+    // "first". It only flips a mark, and `1` again flips it back.
+    bind(KeyChord::char('1'), Action::Priority),
     // And the letter M2 adds. Pointing the app at a folder is the first thing
     // anyone does with it and there is no arrow for it, which is the rule
     // below. Forgetting a project and stopping the daemon are in the jump list

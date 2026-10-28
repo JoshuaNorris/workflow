@@ -54,6 +54,7 @@ impl Daemon {
                 account: String::new(),
                 pinned: false,
                 later: false,
+                priority: false,
             })
         });
         self.follow_accounts_file(id);

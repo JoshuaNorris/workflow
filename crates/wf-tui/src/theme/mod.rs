@@ -53,6 +53,10 @@ pub enum Role {
     /// the list. Teal, a hue no status and no structure uses, because it says
     /// nothing about state and must never be read as if it did.
     Model,
+    /// The name of a project marked as top priority. Pink, a hue no status
+    /// uses, for the same reason as a model's teal: it says what somebody
+    /// chose, not what anything is doing.
+    Priority,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,6 +192,7 @@ impl Theme {
             Role::Err => p.err,
             Role::Edge => p.edge,
             Role::Model => p.model,
+            Role::Priority => p.priority,
         }
     }
 
@@ -206,6 +211,9 @@ impl Theme {
             // A model is not a call to look, so not bold — but it has to stay
             // tellable from every other name, and italic is what is left.
             Role::Model => style.add_modifier(Modifier::ITALIC),
+            // The one choice a person makes to be seen, so it is seen: bold
+            // and underlined, which nothing else here is.
+            Role::Priority => style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
             _ => style,
         }
     }

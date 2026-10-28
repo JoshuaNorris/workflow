@@ -264,6 +264,13 @@ pub fn untag_request(req: Request) -> (Option<HostNo>, Request) {
                 on,
             },
         ),
+        Request::SetPriority { project, on } => (
+            h(project),
+            Request::SetPriority {
+                project: untag(project),
+                on,
+            },
+        ),
         Request::SetAccount { project, account } => (
             h(project),
             Request::SetAccount {
@@ -301,6 +308,7 @@ mod tests {
                     account: String::new(),
                     pinned: false,
                     later: false,
+                    priority: false,
                 }),
                 Entity::Session(Session {
                     id: EntityId(2),

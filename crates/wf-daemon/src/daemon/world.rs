@@ -246,6 +246,26 @@ impl Daemon {
         true
     }
 
+    /// Mark a project as top priority, or take the mark off. Written down: it
+    /// is a choice somebody made.
+    pub fn set_priority(&self, id: EntityId, on: bool) -> bool {
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return false;
+            };
+            if row.priority == on {
+                return true;
+            }
+            row.priority = on;
+            let row = Entity::Project(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+        }
+        self.persist();
+        true
+    }
+
     /// Put the projects in this order, and keep it. Only the projects' places
     /// among themselves change: whatever sits between them in the list stays
     /// where it is. One a client left out follows the ones it named, in the

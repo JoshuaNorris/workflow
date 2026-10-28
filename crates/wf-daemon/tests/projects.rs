@@ -769,3 +769,25 @@ fn a_project_put_away_for_later_is_still_away_after_the_daemon_restarts() {
     assert!(later(&second).is_empty());
     let _ = a;
 }
+
+#[test]
+fn a_project_marked_top_priority_is_still_marked_after_the_daemon_restarts() {
+    let at = scratch("priority");
+    let first_repo = repo(&at);
+    let state = at.join("state.json");
+
+    let first = Daemon::with_store(Arc::new(Json::at(&state)));
+    let a = first.add_project(&first_repo).expect("a project");
+    assert!(first.set_priority(a, true));
+    assert!(
+        !first.set_priority(EntityId(999), true),
+        "nobody has heard of it"
+    );
+    drop(first);
+
+    let second = Daemon::with_store(Arc::new(Json::at(&state)));
+    let marked = |d: &Arc<Daemon>| d.projects().into_iter().any(|p| p.id == a && p.priority);
+    assert!(marked(&second), "and it is still marked after a restart");
+    assert!(second.set_priority(a, false));
+    assert!(!marked(&second));
+}

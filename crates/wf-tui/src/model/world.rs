@@ -462,6 +462,7 @@ mod tests {
             account: String::new(),
             pinned: false,
             later: false,
+            priority: false,
         })
     }
 

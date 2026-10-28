@@ -1083,6 +1083,28 @@ already serving, like `relay`, answering in its exit code — 0 moved, 1 refused
 
 ---
 
+**M2.9 — A record of working time.** ◐ **IN PROGRESS 2026-10-28** *(not in the original plan; Josh
+asked for it, to see where his time goes and to have real per-project numbers for titan before he
+decides what to log)*
+
+**What it is for.** Workflow keeps a quiet record of when each project is live: someone typing in
+one of its sessions, an agent working in it, or a session waiting on its person for a short while
+(five minutes, fifteen for a top-priority project). Each project is credited every minute it was
+live, so three projects running at once all count that hour; the totals beside them say how long
+anything was going at all. A project can be marked as being worked on in another app. The record is
+a reference, never a timesheet: no export, no rounding, no editing.
+
+**Chosen over the alternatives** on the ideas page (2026-10-28): a running stopwatch was cheaper
+but keeps only totals, and both a transcript reader and a global hook were dropped by Josh.
+
+**Works now:**
+
+- **Top priority (`1`).** `Project.priority`, `Request::SetPriority`, written down like `later`.
+  The project's name is drawn in a colour of its own (`Role::Priority`, pink, kept on the
+  selection bar) with a star after it.
+
+---
+
 ## Seams
 
 ### Consumed from Layer 1 (PTY)

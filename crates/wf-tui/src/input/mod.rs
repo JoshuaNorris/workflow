@@ -237,6 +237,9 @@ pub enum Action {
     /// `t`: put the project the cursor is in below the second line, as one
     /// for later, or bring it back up.
     Later,
+    /// `1`: mark the project the cursor is in as top priority, or take the
+    /// mark off.
+    Priority,
     /// Point the app at another folder. It stays pointed at it, restarts
     /// included.
     AddProject,
@@ -300,6 +303,7 @@ impl Action {
             Action::Unarchive => "bring back an archived conversation",
             Action::Waiting => "mark as waiting",
             Action::Later => "move a project to later, or back",
+            Action::Priority => "mark a project as top priority, or not",
             Action::AddProject => "add a project",
             Action::Forget => "forget this project",
             Action::SetAccount => "choose this project's account",

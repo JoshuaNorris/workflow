@@ -30,6 +30,7 @@ fn world() -> Vec<Entity> {
             account: String::new(),
             pinned: false,
             later: false,
+            priority: false,
         }),
         Entity::Worktree(Worktree {
             id: WORKTREE,
@@ -156,6 +157,7 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         account: String::new(),
         pinned: false,
         later: false,
+        priority: false,
     }));
     app.send(Msg::Daemon(Event::Added { project: second }));
     app.send(Msg::Daemon(Event::Snapshot { entities: world }));
@@ -525,6 +527,7 @@ fn project_named(id: u64, name: &str) -> Entity {
         account: String::new(),
         pinned: false,
         later: false,
+        priority: false,
     })
 }
 
@@ -746,6 +749,7 @@ fn t_puts_the_project_away_for_later_and_t_again_brings_it_back() {
         account: String::new(),
         pinned: false,
         later: false,
+        priority: false,
     }))));
     app.draw();
     assert!(app.shows("-- later --"), "{}", app.dump());
@@ -754,6 +758,42 @@ fn t_puts_the_project_away_for_later_and_t_again_brings_it_back() {
     assert_eq!(
         requests(&app),
         [Request::SetLater {
+            project: PROJECT,
+            on: false
+        }]
+    );
+}
+
+#[test]
+fn one_marks_the_project_as_top_priority_and_it_stands_out() {
+    let mut app = app();
+    // From a session row: it is the project it is in that is marked.
+    app.feed(&[Key::Down]);
+    app.effects.clear();
+    app.feed(&[Key::Char('1')]);
+    assert_eq!(
+        requests(&app),
+        [Request::SetPriority {
+            project: PROJECT,
+            on: true
+        }]
+    );
+    let starred = |app: &App| app.shows("workflow \u{2605}") || app.shows("workflow *");
+    app.draw();
+    assert!(!starred(&app), "{}", app.dump());
+
+    let mut rows = world();
+    if let Entity::Project(p) = &mut rows[0] {
+        p.priority = true;
+    }
+    app.send(Msg::Daemon(Event::Upserted(rows[0].clone())));
+    app.draw();
+    assert!(starred(&app), "{}", app.dump());
+    app.effects.clear();
+    app.feed(&[Key::Char('1')]);
+    assert_eq!(
+        requests(&app),
+        [Request::SetPriority {
             project: PROJECT,
             on: false
         }]

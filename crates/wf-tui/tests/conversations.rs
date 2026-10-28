@@ -49,6 +49,7 @@ fn app() -> App {
                 account: String::new(),
                 pinned: false,
                 later: false,
+                priority: false,
             }),
             // Dated so the list reads: running, saved, elsewhere.
             row(RUNNING, "the live one", status::RUNNING, 300),
@@ -111,6 +112,7 @@ fn a_project_says_which_account_it_runs_as() {
             account: "merger".into(),
             pinned: false,
             later: false,
+            priority: false,
         })],
     }));
     app.draw();
@@ -204,6 +206,7 @@ fn a_saved_one_marked_waiting_is_still_not_attached_to() {
                 account: String::new(),
                 pinned: false,
                 later: false,
+                priority: false,
             }),
             Entity::Session(marked),
         ],

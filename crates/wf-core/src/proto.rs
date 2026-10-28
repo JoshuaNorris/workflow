@@ -58,6 +58,13 @@ pub struct Project {
     /// written before this existed reads as every project being current.
     #[serde(default)]
     pub later: bool,
+    /// Whether somebody marked this project as the one that matters most right
+    /// now. It stands out in the list, and its sessions are given longer to sit
+    /// waiting before the time record stops counting them, because it is the
+    /// one most likely to have sent its person off to another app. A default
+    /// on the wire for the same reason as the rest.
+    #[serde(default)]
+    pub priority: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -266,6 +273,11 @@ pub enum Request {
         project: EntityId,
         on: bool,
     },
+    /// Mark a project as top priority, or take the mark off.
+    SetPriority {
+        project: EntityId,
+        on: bool,
+    },
     /// Choose a project's account, or give the choice back to the accounts
     /// file with `None`. Nothing already running is touched: it decides what
     /// the project lists and what the next task starts as.
@@ -346,6 +358,7 @@ impl Request {
             Request::MoveProject { .. } => Keep::UntilSent("moving that project's folder"),
             Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
             Request::SetLater { .. } => Keep::UntilSent("moving that project"),
+            Request::SetPriority { .. } => Keep::UntilSent("marking that project"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
             Request::OrderProjects { .. } => Keep::UntilSent("putting the projects in that order"),
             // Never sent through the link at all: the binary writes this one
