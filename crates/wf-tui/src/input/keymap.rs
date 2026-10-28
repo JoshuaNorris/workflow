@@ -77,6 +77,10 @@ const DEFAULT: &[Binding] = &[
     // is typed with here any more than a letter is, and the one that reads as
     // "first". It only flips a mark, and `1` again flips it back.
     bind(KeyChord::char('1'), Action::Priority),
+    // Working on a project from another app. A letter, by the rule below: no
+    // arrow says "I am in Studio Pro on this". `e` for elsewhere; it only
+    // flips a mark, and `e` again flips it back.
+    bind(KeyChord::char('e'), Action::Elsewhere),
     // And the letter M2 adds. Pointing the app at a folder is the first thing
     // anyone does with it and there is no arrow for it, which is the rule
     // below. Forgetting a project and stopping the daemon are in the jump list

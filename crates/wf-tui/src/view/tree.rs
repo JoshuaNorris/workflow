@@ -155,6 +155,9 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
         let star = m.caps.pick('★', '*').to_string();
         badges.insert(0, Span::styled(star, m.theme.style(Role::Priority)));
     }
+    if let Some(away) = elsewhere(row, m) {
+        badges.insert(0, Span::styled(away, m.theme.style(Role::Accent)));
+    }
     // Badges are the harness's, so they keep their room and the label gives way
     // — a tag that says which model is running is useless cut in half, while a
     // session name reads fine with its tail missing. **Up to a point.** Past
@@ -274,6 +277,25 @@ fn dot(row: &Row, m: &Model) -> Span<'static> {
         style = style.add_modifier(Modifier::BOLD);
     }
     Span::styled(glyph.to_string(), style)
+}
+
+/// For a project somebody is working on from another app: how long for, as a
+/// clock that counts up. Counted against the daemon's last minute, so it moves
+/// once a minute and a frame never asks the time.
+fn elsewhere(row: &Row, m: &Model) -> Option<String> {
+    if row.kind != NodeKind::Project {
+        return None;
+    }
+    let since = m
+        .world
+        .project(EntityId(m.tree.node(row.id).key))?
+        .elsewhere;
+    if since == 0 {
+        return None;
+    }
+    let now = m.today.as_ref().map_or(since, |t| t.now);
+    let mins = now.saturating_sub(since) / 60;
+    Some(format!("elsewhere {}:{:02}", mins / 60, mins % 60))
 }
 
 /// Whether this row is a project somebody marked as top priority.

@@ -208,6 +208,19 @@ pub fn toggle_priority(m: &mut Model, fx: &mut Vec<Effect>) {
     fx.push(Effect::Send(Request::SetPriority { project, on }));
 }
 
+/// `e`: say you are working on the project the cursor is in from another app,
+/// or that you have stopped. No question: the same key undoes it.
+pub fn toggle_elsewhere(m: &mut Model, fx: &mut Vec<Effect>) {
+    let Some(project) = project_of(m) else {
+        return;
+    };
+    let Some(row) = m.world.project(project) else {
+        return;
+    };
+    let on = row.elsewhere == 0;
+    fx.push(Effect::Send(Request::SetElsewhere { project, on }));
+}
+
 /// `m`: pick the project the cursor is in up, to move it among the others.
 ///
 /// The cursor goes to the project itself, so the row being carried is the one

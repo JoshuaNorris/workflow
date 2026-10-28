@@ -185,9 +185,14 @@ impl Daemon {
             entities: Vec::new(),
             next_id: saved.next_id,
         };
-        world
-            .entities
-            .extend(saved.projects.into_iter().map(Entity::Project));
+        // Nobody is working in another app on behalf of a daemon that was not
+        // running: the mark starts again from nothing.
+        world.entities.extend(
+            saved
+                .projects
+                .into_iter()
+                .map(|p| Entity::Project(wf_core::proto::Project { elsewhere: 0, ..p })),
+        );
         world
             .entities
             .extend(saved.worktrees.into_iter().map(Entity::Worktree));

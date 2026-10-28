@@ -1123,6 +1123,15 @@ but keeps only totals, and both a transcript reader and a global hook were dropp
   everyone once a minute. A report is `Span`s — start, end, project, folder, account, ticket, and
   whether it was in another app — cut to the range asked. The last nine days are answered from
   memory; anything older is read from the files.
+- **Working in another app (`e`).** `Project.elsewhere` is when the mark went on (0 when off),
+  `Request::SetElsewhere`; the record gets `away` / `back`. The row shows `elsewhere 0:42`,
+  counted against the minute the daemon last sent, so it moves once a minute and a frame never
+  asks the time. **Not kept across a restart** — it is zeroed when the store is read, because a
+  daemon that was not running cannot vouch for anyone having worked. It also comes off by itself:
+  after a sleep (a minute that took longer than the 150 s gap, dated at the last minute before
+  it), or after 15 minutes with nobody touching the keyboard or mouse anywhere on the machine
+  (`GetLastInputInfo`, dated at the last touch). Unix has no portable idle time, so there only
+  sleep or a keypress ends it.
 - `wf_core::clock`: local midnight, the Monday a week starts on, and dates, from this machine's
   offset at that moment (`localtime_r`; `SystemTimeToTzSpecificLocalTime` on Windows).
 

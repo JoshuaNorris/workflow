@@ -94,6 +94,10 @@ pub struct Model {
     /// come yet. What lets the answer be told from one nobody asked this
     /// client for.
     pub asked_shelf: Option<wf_core::proto::EntityId>,
+    /// Today so far, as this machine's daemon last said, once a minute. Its
+    /// `now` is also the clock anything counting up is drawn against, so a
+    /// frame never has to ask the time itself.
+    pub today: Option<wf_core::proto::TimeReport>,
 }
 
 impl Model {
@@ -120,6 +124,7 @@ impl Model {
             layout: LayoutReport::default(),
             reordering: None,
             asked_shelf: None,
+            today: None,
         }
     }
 

@@ -791,3 +791,26 @@ fn a_project_marked_top_priority_is_still_marked_after_the_daemon_restarts() {
     assert!(second.set_priority(a, false));
     assert!(!marked(&second));
 }
+
+#[test]
+fn working_in_another_app_does_not_survive_the_daemon_restarting() {
+    let at = scratch("elsewhere");
+    let repo_dir = repo(&at);
+    let state = at.join("state.json");
+
+    let first = Daemon::with_store(Arc::new(Json::at(&state)));
+    let a = first.add_project(&repo_dir).expect("a project");
+    assert!(first.set_elsewhere(a, true, 1_000_000));
+    // Written down by something else changing, which is when it would leak.
+    assert!(first.set_later(a, true));
+    drop(first);
+
+    let second = Daemon::with_store(Arc::new(Json::at(&state)));
+    let p = second
+        .projects()
+        .into_iter()
+        .find(|p| p.id == a)
+        .expect("it");
+    assert_eq!(p.elsewhere, 0, "nobody vouches for time the daemon missed");
+    assert!(p.later, "while the marks that are kept still are");
+}

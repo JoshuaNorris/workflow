@@ -310,6 +310,7 @@ mod tests {
             pinned: false,
             later: false,
             priority: false,
+            elsewhere: 0,
         }
     }
 

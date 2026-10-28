@@ -15,7 +15,12 @@ use wf_core::proto::{Entity, EntityId, Event, TimeReport};
 use wf_core::status;
 
 use crate::daemon::Daemon;
-use crate::diary::{tally, Fact, Kind, Who};
+use crate::diary::{idle, tally, Fact, Kind, Who};
+
+/// How long nobody may touch the keyboard or mouse before a "working in
+/// another app" mark is taken off: the same quarter of an hour a top-priority
+/// project is given, since that is what the mark is for.
+pub const LEFT: Duration = Duration::from_secs(15 * 60);
 
 /// How often the clock comes round: the heartbeat, and the minute everyone is
 /// sent today's totals.
@@ -57,6 +62,17 @@ impl Daemon {
             Entity::Project(p) => (p.id, None),
             Entity::Session(_) => return None,
         };
+        self.who_of_project(entities, project, branch)
+    }
+
+    /// The same, for the project itself: on `branch` when a checkout says so,
+    /// and otherwise on whatever its own folder is on.
+    pub(crate) fn who_of_project(
+        &self,
+        entities: &[Entity],
+        project: EntityId,
+        branch: Option<String>,
+    ) -> Option<Who> {
         let branch = branch.unwrap_or_else(|| {
             self.branches
                 .lock()
@@ -117,6 +133,18 @@ impl Daemon {
         self.diary.write(Fact::new(at, kind, session.0, who));
     }
 
+    /// Somebody said they are working on a project in another app, or
+    /// stopped. `at` is when, which for a mark the daemon takes off by itself
+    /// is the moment the machine went quiet rather than the moment that was
+    /// noticed.
+    pub(crate) fn note_away(&self, who: Who, on: bool, at: u64) {
+        let kind = if on { Kind::Away } else { Kind::Back };
+        self.diary.write(Fact::new(at, kind, 0, Some(who)));
+        if self.diary.is_kept() {
+            self.announce(Event::Today(self.diary.today()));
+        }
+    }
+
     /// A session's row went. Whatever it was doing is over.
     pub(crate) fn note_gone(&self, session: EntityId) {
         if self.diary.is_kept() {
@@ -143,11 +171,35 @@ impl Daemon {
     /// The minute came round: a heartbeat if anything is live, and today's
     /// totals to everyone, which is also every client's clock.
     pub fn minute(&self) {
-        if !self.diary.is_kept() {
-            return;
+        let now = clock::now_ms();
+        let before = self.diary.tick();
+        // A minute that took much longer than a minute is a machine that
+        // slept, and nobody was working in another app through that.
+        if now.saturating_sub(before) > tally::RULES.gap {
+            self.forget_elsewhere(before);
+        } else if let Some(idle) = idle::idle().filter(|idle| *idle >= LEFT) {
+            // Nor through a quarter of an hour of nobody at the keyboard:
+            // ended at the last touch, not at the moment it was noticed.
+            self.forget_elsewhere(now.saturating_sub(idle.as_millis() as u64));
         }
-        self.diary.tick();
-        self.announce(Event::Today(self.diary.today()));
+        if self.diary.is_kept() {
+            self.announce(Event::Today(self.diary.today()));
+        }
+    }
+
+    /// Take every "working in another app" mark off, as of `at`.
+    fn forget_elsewhere(&self, at: u64) {
+        let marked: Vec<EntityId> = self.with_world(|rows| {
+            rows.iter()
+                .filter_map(|e| match e {
+                    Entity::Project(p) if p.elsewhere != 0 => Some(p.id),
+                    _ => None,
+                })
+                .collect()
+        });
+        for project in marked {
+            self.set_elsewhere(project, false, at);
+        }
     }
 }
 
@@ -172,6 +224,7 @@ mod tests {
                 pinned: false,
                 later: false,
                 priority: true,
+                elsewhere: 0,
             })
         });
         let checkout = daemon.insert_entity(|id| {
@@ -212,6 +265,53 @@ mod tests {
         assert_eq!(who.ticket, "TT-671");
         assert!(who.priority);
         assert!(facts.iter().skip(1).all(|f| f.s == session.0));
+    }
+
+    #[test]
+    fn working_in_another_app_is_counted_until_it_is_taken_off() {
+        let dir = std::env::temp_dir().join(format!("wf-elsewhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let daemon = Daemon::new();
+        daemon.keep_time_in(&dir);
+        let project = daemon.insert_entity(|id| {
+            Entity::Project(Project {
+                id,
+                name: "titan-time".into(),
+                path: "C:/code/titan-time".into(),
+                isolated: false,
+                account: "titan".into(),
+                pinned: false,
+                later: false,
+                priority: false,
+                elsewhere: 0,
+            })
+        });
+        daemon.note_branch(project, "TT-700-studio");
+        let at = clock::now_ms() - 20 * 60_000;
+        assert!(daemon.set_elsewhere(project, true, at));
+        let since = daemon.with_world(|rows| {
+            rows.iter().find_map(|e| match e {
+                Entity::Project(p) if p.id == project => Some(p.elsewhere),
+                _ => None,
+            })
+        });
+        assert_eq!(since, Some(at / 1000), "the row says since when");
+        assert!(daemon.set_elsewhere(project, false, at + 10 * 60_000));
+        assert!(
+            !daemon.set_elsewhere(EntityId(999), true, at),
+            "no such project"
+        );
+
+        let facts = daemon.diary.recent();
+        let away: Vec<(Kind, String)> = facts
+            .iter()
+            .filter(|f| matches!(f.k, Kind::Away | Kind::Back))
+            .map(|f| (f.k, f.who.clone().unwrap_or_default().ticket))
+            .collect();
+        assert_eq!(
+            away,
+            [(Kind::Away, "TT-700".into()), (Kind::Back, "TT-700".into())]
+        );
     }
 
     #[test]

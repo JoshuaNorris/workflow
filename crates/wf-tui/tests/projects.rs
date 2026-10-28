@@ -10,7 +10,7 @@ mod harness;
 
 use harness::App;
 
-use wf_core::proto::{Entity, EntityId, Event, Project, Request, Session, Worktree};
+use wf_core::proto::{Entity, EntityId, Event, Project, Request, Session, TimeReport, Worktree};
 use wf_tui::input::keymap::Binding;
 use wf_tui::model::tree::Tree;
 use wf_tui::theme::{Caps, Theme};
@@ -31,6 +31,7 @@ fn world() -> Vec<Entity> {
             pinned: false,
             later: false,
             priority: false,
+            elsewhere: 0,
         }),
         Entity::Worktree(Worktree {
             id: WORKTREE,
@@ -158,6 +159,7 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         pinned: false,
         later: false,
         priority: false,
+        elsewhere: 0,
     }));
     app.send(Msg::Daemon(Event::Added { project: second }));
     app.send(Msg::Daemon(Event::Snapshot { entities: world }));
@@ -528,6 +530,7 @@ fn project_named(id: u64, name: &str) -> Entity {
         pinned: false,
         later: false,
         priority: false,
+        elsewhere: 0,
     })
 }
 
@@ -750,6 +753,7 @@ fn t_puts_the_project_away_for_later_and_t_again_brings_it_back() {
         pinned: false,
         later: false,
         priority: false,
+        elsewhere: 0,
     }))));
     app.draw();
     assert!(app.shows("-- later --"), "{}", app.dump());
@@ -794,6 +798,43 @@ fn one_marks_the_project_as_top_priority_and_it_stands_out() {
     assert_eq!(
         requests(&app),
         [Request::SetPriority {
+            project: PROJECT,
+            on: false
+        }]
+    );
+}
+
+#[test]
+fn e_says_you_are_working_on_it_elsewhere_and_the_row_counts_up() {
+    let mut app = app();
+    app.feed(&[Key::Down]);
+    app.effects.clear();
+    app.feed(&[Key::Char('e')]);
+    assert_eq!(
+        requests(&app),
+        [Request::SetElsewhere {
+            project: PROJECT,
+            on: true
+        }]
+    );
+
+    let mut rows = world();
+    if let Entity::Project(p) = &mut rows[0] {
+        p.elsewhere = 1_000_000;
+    }
+    app.send(Msg::Daemon(Event::Upserted(rows[0].clone())));
+    app.send(Msg::Daemon(Event::Today(TimeReport {
+        now: 1_000_000 + 42 * 60 + 5,
+        ..TimeReport::default()
+    })));
+    app.draw();
+    assert!(app.shows("elsewhere 0:42"), "{}", app.dump());
+
+    app.effects.clear();
+    app.feed(&[Key::Char('e')]);
+    assert_eq!(
+        requests(&app),
+        [Request::SetElsewhere {
             project: PROJECT,
             on: false
         }]

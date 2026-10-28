@@ -40,6 +40,7 @@ fn project() -> Entity {
         pinned: false,
         later: false,
         priority: false,
+        elsewhere: 0,
     })
 }
 

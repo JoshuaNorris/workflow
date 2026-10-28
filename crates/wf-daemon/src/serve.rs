@@ -303,10 +303,15 @@ impl Connection {
             // A mark on a project: answered only when there is no project.
             Request::SetLater { project, on }
             | Request::SetPriority { project, on }
+            | Request::SetElsewhere { project, on }
             | Request::SetIsolated { project, on } => {
                 let found = match req {
                     Request::SetLater { .. } => self.daemon.set_later(project, on),
                     Request::SetPriority { .. } => self.daemon.set_priority(project, on),
+                    Request::SetElsewhere { .. } => {
+                        let now = wf_core::clock::now_ms();
+                        self.daemon.set_elsewhere(project, on, now)
+                    }
                     _ => self.daemon.set_isolated(project, on),
                 };
                 if !found {

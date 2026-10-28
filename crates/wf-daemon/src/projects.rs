@@ -55,6 +55,7 @@ impl Daemon {
                 pinned: false,
                 later: false,
                 priority: false,
+                elsewhere: 0,
             })
         });
         self.follow_accounts_file(id);

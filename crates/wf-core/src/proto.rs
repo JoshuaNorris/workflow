@@ -96,6 +96,13 @@ pub struct Project {
     /// on the wire for the same reason as the rest.
     #[serde(default)]
     pub priority: bool,
+    /// When somebody said they were working on this project in another app,
+    /// in seconds since the epoch, or 0 when nobody is. Time counts for it
+    /// until they say otherwise, the machine sleeps, or nobody touches it for
+    /// a quarter of an hour. Not kept across a restart: a daemon that was not
+    /// running cannot vouch for anyone having worked.
+    #[serde(default)]
+    pub elsewhere: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -309,6 +316,12 @@ pub enum Request {
         project: EntityId,
         on: bool,
     },
+    /// Say somebody is working on a project in another app, so its time
+    /// counts, or that they have stopped.
+    SetElsewhere {
+        project: EntityId,
+        on: bool,
+    },
     /// Choose a project's account, or give the choice back to the accounts
     /// file with `None`. Nothing already running is touched: it decides what
     /// the project lists and what the next task starts as.
@@ -396,6 +409,7 @@ impl Request {
             Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
             Request::SetLater { .. } => Keep::UntilSent("moving that project"),
             Request::SetPriority { .. } => Keep::UntilSent("marking that project"),
+            Request::SetElsewhere { .. } => Keep::UntilSent("marking that project"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
             Request::OrderProjects { .. } => Keep::UntilSent("putting the projects in that order"),
             // Asked for to be looked at, like the archived list.

@@ -28,6 +28,7 @@ fn app() -> App {
                 pinned: false,
                 later: false,
                 priority: false,
+                elsewhere: 0,
             }),
             Entity::Session(Session {
                 id: SESSION,

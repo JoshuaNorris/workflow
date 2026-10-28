@@ -1,6 +1,6 @@
 //! The marks a person puts on a project: its account, whether it gets
-//! checkouts of its own, whether it is for later, and whether it is top
-//! priority.
+//! checkouts of its own, whether it is for later, whether it is top
+//! priority, and whether somebody is working on it in another app.
 //!
 //! Split out of `world.rs` when that file reached the 500-line limit (Rule 3).
 //! The seam is the honest one: each of these is one flag on a project's row,
@@ -92,6 +92,31 @@ impl Daemon {
             let _ = self.deltas.send(Event::Upserted(row));
         }
         self.persist();
+        true
+    }
+
+    /// Say somebody is working on a project in another app, from `at`
+    /// (milliseconds), or that they stopped then. Not written down with the
+    /// rest — a restart ends it — but told to the record of working time,
+    /// which is the whole point of it. False for a project nobody has.
+    pub fn set_elsewhere(&self, id: EntityId, on: bool, at: u64) -> bool {
+        let who = {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return false;
+            };
+            if (row.elsewhere != 0) == on {
+                return true;
+            }
+            row.elsewhere = if on { at / 1000 } else { 0 };
+            let row = Entity::Project(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+            self.who_of_project(&world.entities, id, None)
+        };
+        if let Some(who) = who {
+            self.note_away(who, on, at);
+        }
         true
     }
 }

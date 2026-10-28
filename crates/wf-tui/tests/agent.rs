@@ -42,6 +42,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             pinned: false,
             later: false,
             priority: false,
+            elsewhere: 0,
         }),
         Entity::Worktree(Worktree {
             id: OURS,
@@ -416,6 +417,7 @@ fn a_session_in_auto_mode_says_so() {
                 pinned: false,
                 later: false,
                 priority: false,
+                elsewhere: 0,
             }),
             Entity::Session(Session {
                 id: IN_THE_PROJECT,
@@ -509,6 +511,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 pinned: false,
                 later: false,
                 priority: false,
+                elsewhere: 0,
             }),
             Entity::Session(Session {
                 id: IN_THE_PROJECT,
@@ -547,6 +550,7 @@ fn sessions_on(models: &[(&str, Option<&str>)]) -> Vec<Entity> {
         pinned: false,
         later: false,
         priority: false,
+        elsewhere: 0,
     })];
     for (n, (name, model)) in models.iter().enumerate() {
         all.push(Entity::Session(Session {
