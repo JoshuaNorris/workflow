@@ -30,6 +30,37 @@ pub struct Archived {
     pub updated: u64,
 }
 
+/// A stretch of time a project was live, as the record of working time keeps
+/// it: one project, one ticket, and whether the work was in another app.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Span {
+    /// Seconds since the epoch.
+    pub start: u64,
+    pub end: u64,
+    /// The project's name and folder as they were at the time, so a project
+    /// moved or forgotten since keeps the time it had.
+    pub project: String,
+    pub path: String,
+    /// The account it ran as, or empty where nothing said.
+    pub account: String,
+    /// The ticket its branch was named after (`TT-671`), or empty.
+    pub ticket: String,
+    /// True for time somebody said they were spending in another app.
+    pub away: bool,
+}
+
+/// What the record of working time says about a stretch of days: every span
+/// that falls inside it, cut to fit, earliest first.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct TimeReport {
+    /// The stretch asked about, in seconds since the epoch.
+    pub from: u64,
+    pub to: u64,
+    /// When the daemon answered. A span still going ends here.
+    pub now: u64,
+    pub spans: Vec<Span>,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Project {
     pub id: EntityId,
@@ -292,6 +323,12 @@ pub enum Request {
     OrderProjects {
         order: Vec<EntityId>,
     },
+    /// What the record of working time says about `from` to `to`, in seconds
+    /// since the epoch. Answered, to the one who asked, with `Time`.
+    Time {
+        from: u64,
+        to: u64,
+    },
     /// Stop the daemon and everything it holds.
     ///
     /// Sent by a client that has been rebuilt and found a daemon that has not,
@@ -361,6 +398,8 @@ impl Request {
             Request::SetPriority { .. } => Keep::UntilSent("marking that project"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
             Request::OrderProjects { .. } => Keep::UntilSent("putting the projects in that order"),
+            // Asked for to be looked at, like the archived list.
+            Request::Time { .. } => Keep::WhileConnected,
             // Never sent through the link at all: the binary writes this one
             // itself, on its way out, because it has to be on the socket
             // before the process goes. One held and delivered later would stop
@@ -425,6 +464,12 @@ pub enum Event {
         project: EntityId,
         conversations: Vec<Archived>,
     },
+    /// What `Time` asked for.
+    Time(TimeReport),
+    /// Today so far, from local midnight: sent to everyone once a minute, and
+    /// whenever something that changes it is marked. What a client shows
+    /// without having to ask, and its clock for anything that counts up.
+    Today(TimeReport),
     /// A session's child has gone. Its last screen stays.
     Exited {
         session: EntityId,

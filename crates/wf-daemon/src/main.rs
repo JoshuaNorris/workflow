@@ -89,6 +89,8 @@ async fn main() -> ExitCode {
         log(format_args!("{console}"));
     }
     daemon.with_conversations();
+    daemon.keep_time();
+    tokio::spawn(wf_daemon::timekeeping::clock(Arc::clone(&daemon)));
     tokio::spawn(reconcile::reconcile(Arc::clone(&daemon)));
     tokio::spawn(wf_daemon::conversations::watch(Arc::clone(&daemon)));
     tokio::spawn(reap::reap(Arc::clone(&daemon)));

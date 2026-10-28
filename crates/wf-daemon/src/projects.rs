@@ -213,6 +213,15 @@ impl Daemon {
         let Ok(found) = worktree::list(&root) else {
             return;
         };
+        // The branch the project's own folder is on, for the record of working
+        // time: a session there has no checkout row to read one off.
+        if let Some(own) = found
+            .iter()
+            .find(|c| same_path(&row.path, &c.path))
+            .filter(|c| c.named)
+        {
+            self.note_branch(project, &own.branch);
+        }
         // Never the project itself, and never the repository it sits in: a
         // project registered on a subdirectory — `crates/wf-tui` of this one —
         // would otherwise adopt its own repository as a checkout under it.

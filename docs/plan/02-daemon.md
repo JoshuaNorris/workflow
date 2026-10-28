@@ -1102,6 +1102,29 @@ but keeps only totals, and both a transcript reader and a global hook were dropp
 - **Top priority (`1`).** `Project.priority`, `Request::SetPriority`, written down like `later`.
   The project's name is drawn in a colour of its own (`Role::Priority`, pink, kept on the
   selection bar) with a star after it.
+- **The record** (`diary/`, `timekeeping.rs`). Facts, never totals: one JSON line per thing that
+  happened, appended to `time/YYYY-MM.jsonl` under the instance directory. A session's status
+  moving is `busy` / `wait` / `off` (taken in `set_status`, the one place every transition
+  passes, and in `remove`); typing into one, sending it a prompt or attaching to it is `typed`,
+  at most one per session per 30 s; a daemon starting is `start`; and while anything is live a
+  `beat` once a minute. Each fact carries who it was about at that moment — project name, folder,
+  account, branch, the ticket read out of the branch (`TT-671` from `tt-671-export`), and the
+  priority mark — so moving or forgetting a project rewrites nothing. A project's own folder's
+  branch is taken from the reconcile git already runs every two seconds.
+- **The arithmetic** (`diary/tally.rs`), pure, run whenever totals are asked for, so the rules can
+  change and every past day be read again. Live is: working; waiting on its person for less than
+  the grace (5 min, 15 for top priority); typed into less than the grace ago; marked as in
+  another app. Two sessions in one project count once; two projects at once both count. Nothing
+  is counted across a gap of more than 150 s between facts (a sleep, or no daemon), which is what
+  the heartbeat is for — and why "is anything live" for deciding whether to beat is asked with
+  the gap ignored, since the beat is the evidence. A stalled row's `wait` is dated from when its
+  screen last moved, not from when the silence was noticed.
+- **On the wire.** `Request::Time { from, to }` → `Event::Time(TimeReport)`; `Event::Today` to
+  everyone once a minute. A report is `Span`s — start, end, project, folder, account, ticket, and
+  whether it was in another app — cut to the range asked. The last nine days are answered from
+  memory; anything older is read from the files.
+- `wf_core::clock`: local midnight, the Monday a week starts on, and dates, from this machine's
+  offset at that moment (`localtime_r`; `SystemTimeToTzSpecificLocalTime` on Windows).
 
 ---
 

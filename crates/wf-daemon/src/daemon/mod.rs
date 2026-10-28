@@ -17,6 +17,7 @@
 //! them — goes to a [`Store`](crate::store::Store) as it changes. Sessions do
 //! not: they die with the daemon that started them.
 
+mod marks;
 mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -158,6 +159,13 @@ pub struct Daemon {
     /// watches it. A stored permit rather than a wake-up, so an ask that
     /// arrives before anyone is listening is still heard.
     stopping: tokio::sync::Notify,
+    /// The record of working time (M2.9). Keeps nothing until the binary says
+    /// where; see [`crate::diary`].
+    pub(crate) diary: crate::diary::Diary,
+    /// The branch each project's own folder is on, as git last said, for the
+    /// record: a session there has no checkout row to read one off. A leaf
+    /// lock, which may be taken under the world lock and never the other way.
+    pub(crate) branches: Mutex<HashMap<EntityId, String>>,
 }
 
 impl Daemon {
@@ -206,6 +214,8 @@ impl Daemon {
             config_root: Mutex::new(None),
             accounts_file: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),
+            diary: crate::diary::Diary::default(),
+            branches: Mutex::new(HashMap::new()),
         })
     }
 

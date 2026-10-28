@@ -22,7 +22,7 @@ use crate::daemon::Daemon;
 use crate::session::{Session, Watching};
 
 mod answer;
-use answer::{add_project, answer, trouble};
+use answer::{add_project, answer, report_time, trouble};
 
 /// The shortest gap between two screen frames to one client. A child printing
 /// flat out would otherwise be one frame per read; with the gap, everything
@@ -162,8 +162,10 @@ impl Connection {
                     let message = format!("no session {}", session.0);
                     return self.out.send(Event::Error { message }).await.is_ok();
                 };
-                // Looking at it is what makes "finished" stop being news.
+                // Looking at it is what makes "finished" stop being news, and
+                // it is time spent on it.
                 self.daemon.seen(session);
+                self.daemon.typed(session);
                 found.resize(cols, rows);
                 // Counted here rather than inside the task: the task is
                 // spawned, not run, and a sweep landing in between would let
@@ -184,6 +186,7 @@ impl Connection {
                 if let Some(found) = self.daemon.session(session) {
                     found.write(&data);
                 }
+                self.daemon.typed(session);
                 true
             }
             Request::Resize {
@@ -246,6 +249,11 @@ impl Connection {
             }
             Request::Prompt { session, text } => {
                 self.daemon.prompt(session, &text);
+                self.daemon.typed(session);
+                true
+            }
+            Request::Time { from, to } => {
+                report_time(Arc::clone(&self.daemon), self.out.clone(), from, to);
                 true
             }
             Request::StartAgain { session } => {
@@ -292,22 +300,16 @@ impl Connection {
                 self.daemon.order_projects(&order);
                 true
             }
-            Request::SetLater { project, on } => {
-                if !self.daemon.set_later(project, on) {
-                    let message = "that project is no longer in the list".to_string();
-                    return self.out.send(Event::Error { message }).await.is_ok();
-                }
-                true
-            }
-            Request::SetPriority { project, on } => {
-                if !self.daemon.set_priority(project, on) {
-                    let message = "that project is no longer in the list".to_string();
-                    return self.out.send(Event::Error { message }).await.is_ok();
-                }
-                true
-            }
-            Request::SetIsolated { project, on } => {
-                if !self.daemon.set_isolated(project, on) {
+            // A mark on a project: answered only when there is no project.
+            Request::SetLater { project, on }
+            | Request::SetPriority { project, on }
+            | Request::SetIsolated { project, on } => {
+                let found = match req {
+                    Request::SetLater { .. } => self.daemon.set_later(project, on),
+                    Request::SetPriority { .. } => self.daemon.set_priority(project, on),
+                    _ => self.daemon.set_isolated(project, on),
+                };
+                if !found {
                     let message = "that project is no longer in the list".to_string();
                     return self.out.send(Event::Error { message }).await.is_ok();
                 }

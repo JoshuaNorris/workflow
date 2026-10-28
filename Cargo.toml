@@ -54,6 +54,13 @@ windows-sys = { version = "0.61", features = [
     # to notice an escapee after the fact and never to decide a kill.
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
+    # What this machine's clock reads at a given moment, daylight saving
+    # included, for where a day of the time record starts (M2.9).
+    "Win32_System_Time",
+    # How long since anyone touched the keyboard or mouse, which is what ends
+    # an "I am working in another app" mark that was forgotten (M2.9).
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_SystemInformation",
     # Copying what was highlighted in the pane to the clipboard.
     "Win32_System_DataExchange",
     "Win32_System_Memory",

@@ -174,6 +174,8 @@ pub fn event(m: &mut Model, host: HostNo, event: Event, fx: &mut Vec<Effect>) {
         // outside the app (`wf-daemon move`), and the row's new path has
         // already arrived as an `Upserted`.
         Event::Welcome { .. } | Event::Incompatible { .. } | Event::Moved { .. } => {}
+        // Nothing shows the record of working time yet.
+        Event::Time(_) | Event::Today(_) => {}
     }
 }
 

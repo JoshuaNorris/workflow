@@ -7,6 +7,8 @@
 use std::io;
 use std::sync::Arc;
 
+use tokio::sync::mpsc;
+
 use wf_core::proto::{EntityId, Event};
 
 use crate::daemon::Daemon;
@@ -26,6 +28,22 @@ pub(super) fn add_project(daemon: &Arc<Daemon>, path: &str) -> io::Result<Entity
         )));
     }
     daemon.add_project(path)
+}
+
+/// What the record of working time says about `from` to `to`, sent back to
+/// the one who asked. It may mean reading files, which is not for the thread
+/// that answers everyone else.
+pub(super) fn report_time(daemon: Arc<Daemon>, out: mpsc::Sender<Event>, from: u64, to: u64) {
+    tokio::spawn(async move {
+        let made = tokio::task::spawn_blocking(move || daemon.time_report(from, to)).await;
+        let event = match made {
+            Ok(report) => Event::Time(report),
+            Err(_) => Event::Error {
+                message: "could not read the record of working time".to_string(),
+            },
+        };
+        let _ = out.send(event).await;
+    });
 }
 
 /// What to send back for a job that ran somewhere else: what it made, or why

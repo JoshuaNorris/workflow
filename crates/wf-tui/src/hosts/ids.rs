@@ -66,7 +66,13 @@ fn tag_entity(entity: Entity, host: HostNo) -> Entity {
 pub fn tag_event(event: Event, host: HostNo) -> Event {
     let t = |id| tag(id, host);
     match event {
-        Event::Welcome { .. } | Event::Incompatible { .. } | Event::Error { .. } => event,
+        // The record of working time names no entity: it is kept by name and
+        // folder so it outlives the rows.
+        Event::Welcome { .. }
+        | Event::Incompatible { .. }
+        | Event::Error { .. }
+        | Event::Time(_)
+        | Event::Today(_) => event,
         Event::Snapshot { entities } => Event::Snapshot {
             entities: entities.into_iter().map(|e| tag_entity(e, host)).collect(),
         },
@@ -123,6 +129,7 @@ pub fn untag_request(req: Request) -> (Option<HostNo>, Request) {
         | Request::Subscribe
         | Request::AddProject { .. }
         | Request::OrderProjects { .. }
+        | Request::Time { .. }
         | Request::Shutdown => (None, req),
         Request::Attach {
             session,

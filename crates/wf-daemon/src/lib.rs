@@ -28,6 +28,8 @@
 //! * [`serve`] — one client connection.
 //! * [`relay`] — the daemon's socket on stdin and stdout, for the app on
 //!   another machine, which reaches it over ssh (M3.21).
+//! * [`diary`] — the record of working time, and its arithmetic (M2.9).
+//! * [`timekeeping`] — what the daemon tells that record, and when.
 
 pub mod agent;
 pub mod archiving;
@@ -36,6 +38,7 @@ pub mod console;
 pub mod contain;
 pub mod conversations;
 pub mod daemon;
+pub mod diary;
 pub mod lifecycle;
 pub mod moving;
 pub mod projects;
@@ -47,6 +50,7 @@ pub mod serve;
 pub mod session;
 pub mod shell;
 pub mod store;
+pub mod timekeeping;
 
 use std::future::Future;
 use std::io;

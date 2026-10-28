@@ -5,6 +5,7 @@
 //!   they change. The emulator runs in the daemon (L1 D3); a client only ever
 //!   draws what it is sent.
 //! * [`status`] — the status strings a session row may carry.
+//! * [`clock`] — the time, and where this machine's days begin.
 //! * [`codec`] — length-prefixed MessagePack frames (L2 D2).
 //! * [`dirs`] — where our own files live, per instance.
 //! * [`transport`] — the local socket: a named pipe on Windows, a unix socket
@@ -12,6 +13,7 @@
 //!
 //! Nothing here knows about a terminal, a PTY, or a UI.
 
+pub mod clock;
 pub mod codec;
 pub mod dirs;
 pub mod proto;

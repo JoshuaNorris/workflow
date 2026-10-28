@@ -65,7 +65,7 @@ impl Daemon {
     /// Say a session is in a new state. Broadcast only when it really changed,
     /// so a client is woken by news rather than by repetition.
     pub(crate) fn set_status(&self, id: EntityId, status: &str) {
-        let cleared = {
+        let (cleared, who) = {
             let mut world = self.world.lock().expect("world lock");
             let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id)
             else {
@@ -83,11 +83,12 @@ impl Daemon {
             }
             let row = Entity::Session(row.clone());
             let _ = self.deltas.send(Event::Upserted(row));
-            cleared
+            (cleared, self.who_of(&world.entities, id))
         };
         if cleared {
             self.remember_waiting(id, false);
         }
+        self.note_status(id, status, who);
     }
 
     /// The conversation a session row stands for: the one this daemon launched
@@ -181,89 +182,6 @@ impl Daemon {
         row.name = name.to_string();
         let row = Entity::Session(row.clone());
         let _ = self.deltas.send(Event::Upserted(row));
-    }
-
-    /// Say which account a project belongs to, and whether that was somebody's
-    /// choice. Written down when it changes: a choice must survive a restart,
-    /// and a reading of the file is cheap to take again but saves the first
-    /// look at it being wrong.
-    pub(crate) fn set_account(&self, id: EntityId, account: &str, pinned: bool) -> bool {
-        {
-            let mut world = self.world.lock().expect("world lock");
-            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
-            else {
-                return false;
-            };
-            if row.account == account && row.pinned == pinned {
-                return true;
-            }
-            row.account = account.to_string();
-            row.pinned = pinned;
-            let row = Entity::Project(row.clone());
-            let _ = self.deltas.send(Event::Upserted(row));
-        }
-        self.persist();
-        true
-    }
-
-    /// Turn isolated checkouts on or off for a project. Written down: it is a
-    /// choice somebody made, not something the next daemon can work out.
-    pub(crate) fn set_isolated(&self, id: EntityId, on: bool) -> bool {
-        {
-            let mut world = self.world.lock().expect("world lock");
-            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
-            else {
-                return false;
-            };
-            if row.isolated == on {
-                return true;
-            }
-            row.isolated = on;
-            let row = Entity::Project(row.clone());
-            let _ = self.deltas.send(Event::Upserted(row));
-        }
-        self.persist();
-        true
-    }
-
-    /// Move a project below the second line, or back above it. Written down
-    /// for the same reason as the order: it is a choice somebody made.
-    pub fn set_later(&self, id: EntityId, on: bool) -> bool {
-        {
-            let mut world = self.world.lock().expect("world lock");
-            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
-            else {
-                return false;
-            };
-            if row.later == on {
-                return true;
-            }
-            row.later = on;
-            let row = Entity::Project(row.clone());
-            let _ = self.deltas.send(Event::Upserted(row));
-        }
-        self.persist();
-        true
-    }
-
-    /// Mark a project as top priority, or take the mark off. Written down: it
-    /// is a choice somebody made.
-    pub fn set_priority(&self, id: EntityId, on: bool) -> bool {
-        {
-            let mut world = self.world.lock().expect("world lock");
-            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
-            else {
-                return false;
-            };
-            if row.priority == on {
-                return true;
-            }
-            row.priority = on;
-            let row = Entity::Project(row.clone());
-            let _ = self.deltas.send(Event::Upserted(row));
-        }
-        self.persist();
-        true
     }
 
     /// Put the projects in this order, and keep it. Only the projects' places
@@ -451,17 +369,18 @@ impl Daemon {
     pub(crate) fn remove(&self, id: EntityId) {
         self.recipes.lock().expect("recipes lock").remove(&id);
         self.past.lock().expect("past lock").remove(&id);
-        let keep = {
+        let (keep, session) = {
             let mut world = self.world.lock().expect("world lock");
-            let keep = world
-                .entities
-                .iter()
-                .find(|e| e.id() == id)
-                .is_some_and(outlives_us);
+            let row = world.entities.iter().find(|e| e.id() == id);
+            let keep = row.is_some_and(outlives_us);
+            let session = matches!(row, Some(Entity::Session(_)));
             world.entities.retain(|e| e.id() != id);
             let _ = self.deltas.send(Event::Removed(id));
-            keep
+            (keep, session)
         };
+        if session {
+            self.note_gone(id);
+        }
         if keep {
             self.persist();
         }
