@@ -162,10 +162,10 @@ impl Connection {
                     let message = format!("no session {}", session.0);
                     return self.out.send(Event::Error { message }).await.is_ok();
                 };
-                // Looking at it is what makes "finished" stop being news, and
-                // it is time spent on it.
+                // Looking at it is what makes "finished" stop being news. Time
+                // spent on it only if the pane stays: the record decides.
                 self.daemon.seen(session);
-                self.daemon.typed(session);
+                self.daemon.looked(session);
                 found.resize(cols, rows);
                 // Counted here rather than inside the task: the task is
                 // spawned, not run, and a sweep landing in between would let
@@ -444,6 +444,7 @@ impl Connection {
         if let Some((id, task)) = &self.attached {
             if only.is_none_or(|want| want == *id) {
                 task.abort();
+                self.daemon.left(*id);
                 self.attached = None;
             }
         }

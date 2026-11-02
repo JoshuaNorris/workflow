@@ -12,7 +12,10 @@
 //! * one of its sessions is working;
 //! * one of them has been waiting on its person for less than the grace —
 //!   five minutes, or fifteen for a project marked top priority;
-//! * somebody typed into or looked at one of them less than the grace ago;
+//! * somebody typed into one of them less than the grace ago;
+//! * somebody stayed on one for [`Rules::dwell`] or longer, less than the
+//!   grace ago — the pane follows the cursor, so a row the cursor only went
+//!   past was never looked at;
 //! * somebody said they were working on it in another app.
 //!
 //! **And only while the daemon was there to see it.** It writes a heartbeat
@@ -40,8 +43,13 @@ pub enum Kind {
     Wait,
     /// A session ended, or its row went.
     Off,
-    /// Somebody typed into a session, or opened it to look.
+    /// Somebody typed into a session. Before 2026-11-02 this also meant the
+    /// pane landed on it, which is why those days read high.
     Typed,
+    /// The pane landed on a session.
+    Looked,
+    /// And moved off it, or the client went.
+    Left,
     /// Somebody said they are working on a project in another app.
     Away,
     /// And stopped saying so.
@@ -92,7 +100,7 @@ impl Fact {
     }
 }
 
-/// The three numbers the arithmetic turns on, in milliseconds.
+/// The four numbers the arithmetic turns on, in milliseconds.
 #[derive(Clone, Copy, Debug)]
 pub struct Rules {
     /// How long a session may wait on its person, or go untouched after
@@ -104,13 +112,17 @@ pub struct Rules {
     /// The longest silence between two facts that is still the daemon
     /// watching. Two and a half heartbeats, so one late beat is not a sleep.
     pub gap: u64,
+    /// How long the pane must stay on a session for that to be looking at it
+    /// rather than going past it.
+    pub dwell: u64,
 }
 
-/// The rules Josh asked for (2026-10-28).
+/// The rules Josh asked for (2026-10-28; `dwell`, 2026-11-02).
 pub const RULES: Rules = Rules {
     grace: 5 * 60_000,
     priority_grace: 15 * 60_000,
     gap: 150_000,
+    dwell: 30_000,
 };
 
 impl Rules {
@@ -231,6 +243,7 @@ fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
     let mut out = Vec::new();
     let mut busy: HashMap<u64, (u64, Who)> = HashMap::new();
     let mut away: HashMap<String, (u64, Who)> = HashMap::new();
+    let mut looks: HashMap<u64, (u64, Who)> = HashMap::new();
     let close = |out: &mut Vec<Raw>, (start, who): (u64, Who), end: u64, away: bool| {
         out.push(Raw {
             start,
@@ -238,6 +251,18 @@ fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
             who,
             away,
         });
+    };
+    // A look ending: the grace from when it began, if it lasted.
+    let looked = |out: &mut Vec<Raw>, (start, who): (u64, Who), until: u64| {
+        if until.saturating_sub(start) >= rules.dwell {
+            let end = start + rules.grace(&who);
+            out.push(Raw {
+                start,
+                end,
+                who,
+                away: false,
+            });
+        }
     };
     for f in facts {
         match (f.k, &f.who) {
@@ -247,6 +272,9 @@ fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
                 }
                 for (_, open) in away.drain() {
                     close(&mut out, open, f.t, true);
+                }
+                for (_, open) in looks.drain() {
+                    looked(&mut out, open, f.t);
                 }
             }
             (Kind::Busy, Some(who)) => {
@@ -265,6 +293,14 @@ fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
                 let end = f.t + rules.grace(who);
                 close(&mut out, (f.t, who.clone()), end, false);
             }
+            (Kind::Looked, Some(who)) => {
+                looks.entry(f.s).or_insert((f.t, who.clone()));
+            }
+            (Kind::Left, _) => {
+                if let Some(open) = looks.remove(&f.s) {
+                    looked(&mut out, open, f.t);
+                }
+            }
             (Kind::Away, Some(who)) => {
                 away.entry(who.path.clone()).or_insert((f.t, who.clone()));
             }
@@ -281,6 +317,9 @@ fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
     }
     for (_, open) in away {
         close(&mut out, open, end, true);
+    }
+    for (_, open) in looks {
+        looked(&mut out, open, end);
     }
     out
 }
@@ -328,162 +367,4 @@ pub fn ticket(branch: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MIN: u64 = 60_000;
-
-    fn who(name: &str) -> Who {
-        Who {
-            path: format!("C:/code/{name}"),
-            name: name.into(),
-            account: "titan".into(),
-            ..Who::default()
-        }
-    }
-
-    fn fact(min: u64, k: Kind, s: u64, w: Option<&Who>) -> Fact {
-        Fact::new(min * MIN, k, s, w.cloned())
-    }
-
-    /// A heartbeat every minute from `a` to `b`, as the daemon writes them.
-    fn beats(a: u64, b: u64) -> Vec<Fact> {
-        (a..=b).map(|m| fact(m, Kind::Beat, 0, None)).collect()
-    }
-
-    fn minutes(spans: &[Span]) -> Vec<(String, u64, u64)> {
-        spans
-            .iter()
-            .map(|s| (s.project.clone(), s.start / 60, s.end / 60))
-            .collect()
-    }
-
-    #[test]
-    fn working_then_waiting_counts_the_grace_and_no_more() {
-        let a = who("app");
-        let mut facts = vec![
-            fact(0, Kind::Busy, 1, Some(&a)),
-            fact(20, Kind::Wait, 1, Some(&a)),
-        ];
-        facts.extend(beats(1, 26));
-        let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
-        assert_eq!(minutes(&spans), [("app".to_string(), 0, 25)]);
-    }
-
-    #[test]
-    fn a_top_priority_project_is_given_fifteen_minutes() {
-        let a = Who {
-            priority: true,
-            ..who("app")
-        };
-        let mut facts = vec![fact(0, Kind::Wait, 1, Some(&a))];
-        facts.extend(beats(1, 20));
-        let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
-        assert_eq!(minutes(&spans), [("app".to_string(), 0, 15)]);
-    }
-
-    #[test]
-    fn typing_keeps_a_session_live_for_the_grace_after() {
-        let a = who("app");
-        let mut facts = vec![
-            fact(0, Kind::Typed, 1, Some(&a)),
-            fact(3, Kind::Typed, 1, Some(&a)),
-        ];
-        facts.extend(beats(1, 10));
-        let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
-        assert_eq!(minutes(&spans), [("app".to_string(), 0, 8)]);
-    }
-
-    #[test]
-    fn two_sessions_in_one_project_count_once_and_two_projects_both_count() {
-        let (a, b) = (who("app"), who("site"));
-        let mut facts = vec![
-            fact(0, Kind::Busy, 1, Some(&a)),
-            fact(0, Kind::Busy, 2, Some(&a)),
-            fact(0, Kind::Busy, 3, Some(&b)),
-            fact(30, Kind::Off, 1, Some(&a)),
-            fact(30, Kind::Off, 2, Some(&a)),
-            fact(30, Kind::Off, 3, Some(&b)),
-        ];
-        facts.extend(beats(1, 30));
-        let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
-        assert_eq!(
-            minutes(&spans),
-            [("app".to_string(), 0, 30), ("site".to_string(), 0, 30)]
-        );
-    }
-
-    #[test]
-    fn nothing_is_counted_across_a_sleep() {
-        let a = who("app");
-        let mut facts = vec![fact(0, Kind::Busy, 1, Some(&a))];
-        facts.extend(beats(1, 10));
-        // Asleep from minute 10 to 70; the agent was still working before and
-        // after, and nobody saw the hour between.
-        facts.extend(beats(70, 80));
-        facts.push(fact(80, Kind::Off, 1, Some(&a)));
-        let spans = tally(&facts, 0, 120 * MIN, 120 * MIN, &RULES);
-        assert_eq!(
-            minutes(&spans),
-            [("app".to_string(), 0, 10), ("app".to_string(), 70, 80)]
-        );
-    }
-
-    #[test]
-    fn a_daemon_starting_again_ends_what_the_last_one_held() {
-        let a = who("app");
-        let mut facts = vec![fact(0, Kind::Busy, 1, Some(&a))];
-        facts.extend(beats(1, 5));
-        facts.push(fact(6, Kind::Start, 0, None));
-        facts.extend(beats(7, 9));
-        let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
-        assert_eq!(minutes(&spans), [("app".to_string(), 0, 6)]);
-    }
-
-    #[test]
-    fn work_in_another_app_is_its_own_kind_of_span() {
-        let a = who("app");
-        let mut facts = vec![
-            fact(0, Kind::Away, 0, Some(&a)),
-            fact(40, Kind::Back, 0, Some(&a)),
-        ];
-        facts.extend(beats(1, 40));
-        let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
-        assert_eq!(minutes(&spans), [("app".to_string(), 0, 40)]);
-        assert!(spans[0].away);
-    }
-
-    #[test]
-    fn a_span_still_going_ends_now_and_one_from_before_starts_at_from() {
-        let a = who("app");
-        let mut facts = vec![fact(0, Kind::Busy, 1, Some(&a))];
-        facts.extend(beats(1, 50));
-        let spans = tally(&facts, 30 * MIN, 120 * MIN, 50 * MIN, &RULES);
-        assert_eq!(minutes(&spans), [("app".to_string(), 30, 50)]);
-    }
-
-    #[test]
-    fn a_ticket_is_read_out_of_the_branch() {
-        assert_eq!(ticket("tt-671-export-fix"), "TT-671");
-        assert_eq!(ticket("feature/MER-421"), "MER-421");
-        assert_eq!(ticket("main"), "");
-        assert_eq!(ticket("m3-tree"), "");
-        assert_eq!(ticket("v2-1"), "");
-        assert_eq!(ticket("fix-12"), "FIX-12");
-        assert_eq!(ticket("xtt-1"), "XTT-1");
-        assert_eq!(ticket("abtt-"), "");
-    }
-
-    #[test]
-    fn live_now_ignores_the_heartbeats_it_decides_on() {
-        let a = who("app");
-        // Working since minute 0, and the machine slept from 5 to now: still
-        // working, so the beat that proves it should be written.
-        let mut facts = vec![fact(0, Kind::Busy, 1, Some(&a))];
-        facts.extend(beats(1, 5));
-        assert!(live_at(&facts, 90 * MIN, &RULES));
-        facts.push(fact(91, Kind::Wait, 1, Some(&a)));
-        assert!(live_at(&facts, 95 * MIN, &RULES));
-        assert!(!live_at(&facts, 97 * MIN, &RULES));
-    }
-}
+mod tests;

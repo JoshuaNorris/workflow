@@ -153,7 +153,27 @@ impl Daemon {
         }
     }
 
-    /// Somebody typed into a session, or opened it to look.
+    /// The pane landed on a session. Whether that was looking at it or going
+    /// past it is the arithmetic's to say, from when it [`Daemon::left`].
+    pub fn looked(&self, session: EntityId) {
+        if !self.diary.is_kept() {
+            return;
+        }
+        if let Some(who) = self.with_world(|rows| self.who_of(rows, session)) {
+            let fact = Fact::new(clock::now_ms(), Kind::Looked, session.0, Some(who));
+            self.diary.write(fact);
+        }
+    }
+
+    /// The pane moved off a session, or the client showing it went.
+    pub fn left(&self, session: EntityId) {
+        if self.diary.is_kept() {
+            let fact = Fact::new(clock::now_ms(), Kind::Left, session.0, None);
+            self.diary.write(fact);
+        }
+    }
+
+    /// Somebody typed into a session.
     pub fn typed(&self, session: EntityId) {
         if !self.diary.is_kept() {
             return;
@@ -250,6 +270,11 @@ mod tests {
         });
         daemon.set_status(session, status::RUNNING);
         daemon.set_status(session, status::FINISHED_UNREAD);
+        // Being read is not the session stopping again: the pane going past a
+        // finished row must not start a second grace.
+        daemon.set_status(session, status::FINISHED);
+        daemon.looked(session);
+        daemon.left(session);
         daemon.typed(session);
         daemon.remove(session);
 
@@ -257,7 +282,15 @@ mod tests {
         let kinds: Vec<Kind> = facts.iter().map(|f| f.k).collect();
         assert_eq!(
             kinds,
-            [Kind::Start, Kind::Busy, Kind::Wait, Kind::Typed, Kind::Off]
+            [
+                Kind::Start,
+                Kind::Busy,
+                Kind::Wait,
+                Kind::Looked,
+                Kind::Left,
+                Kind::Typed,
+                Kind::Off
+            ]
         );
         let who = facts[1].who.clone().expect("who it was about");
         assert_eq!(who.name, "titan-time");

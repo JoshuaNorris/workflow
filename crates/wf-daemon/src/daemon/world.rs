@@ -65,7 +65,7 @@ impl Daemon {
     /// Say a session is in a new state. Broadcast only when it really changed,
     /// so a client is woken by news rather than by repetition.
     pub(crate) fn set_status(&self, id: EntityId, status: &str) {
-        let (cleared, who) = {
+        let (cleared, read, who) = {
             let mut world = self.world.lock().expect("world lock");
             let Some(Entity::Session(row)) = world.entities.iter_mut().find(|e| e.id() == id)
             else {
@@ -74,6 +74,10 @@ impl Daemon {
             if row.status == status {
                 return;
             }
+            // Being read is news to the row and not to the record of working
+            // time: nothing stopped, somebody's pane arrived.
+            let read = row.status == wf_core::status::FINISHED_UNREAD
+                && status == wf_core::status::FINISHED;
             row.status = status.to_string();
             // Working again is the end of waiting: the mark said "nothing is
             // happening here", and that stopped being true.
@@ -83,12 +87,14 @@ impl Daemon {
             }
             let row = Entity::Session(row.clone());
             let _ = self.deltas.send(Event::Upserted(row));
-            (cleared, self.who_of(&world.entities, id))
+            (cleared, read, self.who_of(&world.entities, id))
         };
         if cleared {
             self.remember_waiting(id, false);
         }
-        self.note_status(id, status, who);
+        if !read {
+            self.note_status(id, status, who);
+        }
     }
 
     /// The conversation a session row stands for: the one this daemon launched
