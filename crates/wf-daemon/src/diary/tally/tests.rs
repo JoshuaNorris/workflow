@@ -126,6 +126,41 @@ fn work_in_another_app_is_its_own_kind_of_span() {
 }
 
 #[test]
+fn time_in_another_app_is_not_also_counted_as_its_sessions_time() {
+    let a = who("app");
+    let mut facts = vec![
+        fact(0, Kind::Busy, 1, Some(&a)),
+        fact(10, Kind::Away, 0, Some(&a)),
+        fact(25, Kind::Back, 0, Some(&a)),
+        fact(40, Kind::Off, 1, Some(&a)),
+    ];
+    facts.extend(beats(1, 40));
+    let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
+    let got: Vec<(u64, u64, bool)> = spans
+        .iter()
+        .map(|s| (s.start / 60, s.end / 60, s.away))
+        .collect();
+    assert_eq!(got, [(0, 10, false), (10, 25, true), (25, 40, false)]);
+}
+
+#[test]
+fn another_project_running_meanwhile_still_counts() {
+    let (a, b) = (who("app"), who("site"));
+    let mut facts = vec![
+        fact(0, Kind::Away, 0, Some(&a)),
+        fact(0, Kind::Busy, 1, Some(&b)),
+        fact(30, Kind::Back, 0, Some(&a)),
+        fact(30, Kind::Off, 1, Some(&b)),
+    ];
+    facts.extend(beats(1, 30));
+    let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
+    assert_eq!(
+        minutes(&spans),
+        [("app".to_string(), 0, 30), ("site".to_string(), 0, 30)]
+    );
+}
+
+#[test]
 fn a_span_still_going_ends_now_and_one_from_before_starts_at_from() {
     let a = who("app");
     let mut facts = vec![fact(0, Kind::Busy, 1, Some(&a))];

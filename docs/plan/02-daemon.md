@@ -1126,6 +1126,13 @@ but keeps only totals, and both a transcript reader and a global hook were dropp
   `looked`, and only a look of 30 s or more counts, as the grace from when it began. Days before
   this keep their inflated `typed` facts: a look and a keystroke were written the same way, so
   they cannot be told apart.
+- **A minute has one label (2026-11-04).** A project marked as in another app while its own
+  sessions were also live produced two spans over the same minutes, one of each kind. The project
+  total was already a union and counted them once, but the day's list showed both and the
+  "in another app" line read as time on top: 4 November showed mendix-agentic's 2h10 in Studio
+  Pro twice. Its sessions' stretches are now cut where the mark begins and resume where it ends
+  (`minus` in `tally`), so the spans of a day add up to the project's time. Another project
+  running meanwhile still counts in full.
 - **On the wire.** `Request::Time { from, to }` → `Event::Time(TimeReport)`; `Event::Today` to
   everyone once a minute. A report is `Span`s — start, end, project, folder, account, ticket, and
   whether it was in another app — cut to the range asked. The last nine days are answered from

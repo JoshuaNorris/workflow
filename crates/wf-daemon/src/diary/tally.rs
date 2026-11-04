@@ -18,6 +18,11 @@
 //!   past was never looked at;
 //! * somebody said they were working on it in another app.
 //!
+//! **A minute has one label.** While a project is marked as in another app,
+//! that is what its minutes are, and its sessions are not credited for them as
+//! well: their stretches are cut where the mark begins and pick up where it
+//! ends, so a day's spans add up to the project's time.
+//!
 //! **And only while the daemon was there to see it.** It writes a heartbeat
 //! once a minute while anything is live, and a gap between two facts longer
 //! than [`Rules::gap`] is a machine that slept, or a daemon that was not
@@ -184,9 +189,31 @@ pub fn tally(facts: &[Fact], from: u64, to: u64, now: u64, rules: &Rules) -> Vec
         }
     }
 
+    // Each project's time in another app, whatever the ticket, which its
+    // sessions' own stretches give way to.
+    let mut elsewhere: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
+    for ((path, _, away), (_, stretches)) in &groups {
+        if *away {
+            elsewhere
+                .entry(path.clone())
+                .or_default()
+                .extend(stretches.iter().copied());
+        }
+    }
+    let elsewhere: HashMap<String, Vec<(u64, u64)>> = elsewhere
+        .into_iter()
+        .map(|(path, s)| (path, union(s)))
+        .collect();
+
     let mut spans = Vec::new();
-    for ((_, _, away), (who, stretches)) in groups {
-        for (a, b) in union(stretches) {
+    for ((path, _, away), (who, stretches)) in groups {
+        let mut stretches = union(stretches);
+        if !away {
+            if let Some(cuts) = elsewhere.get(&path) {
+                stretches = minus(&stretches, cuts);
+            }
+        }
+        for (a, b) in stretches {
             let (start, end) = (a / 1000, b / 1000);
             if end > start {
                 spans.push(Span {
@@ -332,6 +359,30 @@ fn union(mut stretches: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
         match out.last_mut() {
             Some(last) if a <= last.1 => last.1 = last.1.max(b),
             _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// `stretches` with every part `cuts` covers taken out. Both already one
+/// stretch per unbroken run, in order, as [`union`] leaves them.
+fn minus(stretches: &[(u64, u64)], cuts: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    for &(mut a, b) in stretches {
+        for &(x, y) in cuts {
+            if y <= a || x >= b {
+                continue;
+            }
+            if x > a {
+                out.push((a, x));
+            }
+            a = a.max(y);
+            if a >= b {
+                break;
+            }
+        }
+        if a < b {
+            out.push((a, b));
         }
     }
     out
