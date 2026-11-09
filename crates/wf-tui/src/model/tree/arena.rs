@@ -9,6 +9,10 @@ use crate::harness::{Harness, StatusId, BUILTIN};
 
 use super::Tree;
 
+/// The archive folder's key: up in the range no entity id reaches, well below
+/// the few dividers counting down from the very top.
+pub const FOLDER_KEY: u64 = u64::MAX - 0xFFFF;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct NodeId(pub u32);
 
@@ -17,6 +21,10 @@ pub enum NodeKind {
     Project,
     Worktree,
     Session,
+    /// The archive: a row at the very bottom holding the archived projects,
+    /// opened and folded like a project. It starts folded — what is in it is
+    /// what somebody wanted out of sight.
+    Folder,
     /// A line between two groups of projects, named by its label when it has
     /// one. It takes a row so the scroll and the click maths stay in rows, but
     /// it is never somewhere the cursor can be.
@@ -119,6 +127,12 @@ impl TreeBuilder {
             .filter(|n| n.kind == NodeKind::Divider)
             .count() as u64;
         self.keyed(u64::MAX - before, None, NodeKind::Divider, label, None)
+    }
+
+    /// The archive folder, as a root of its own, under a key no entity id
+    /// reaches and no divider takes.
+    pub fn folder(&mut self, label: &str) -> NodeId {
+        self.keyed(FOLDER_KEY, None, NodeKind::Folder, label, None)
     }
 
     /// Any node, with a key of the caller's choosing. A node without a parent

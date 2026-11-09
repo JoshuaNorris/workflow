@@ -81,6 +81,7 @@ impl Daemon {
                 account: String::new(),
                 pinned: false,
                 later: false,
+                archived: false,
                 priority: false,
                 elsewhere: 0,
                 agent: agent.to_string(),

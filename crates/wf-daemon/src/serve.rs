@@ -22,7 +22,7 @@ use crate::daemon::Daemon;
 use crate::session::{Session, Watching};
 
 mod answer;
-use answer::{add_project, answer, report_time, trouble};
+use answer::{add_project, answer, in_background, report_time, trouble};
 
 /// The shortest gap between two screen frames to one client. A child printing
 /// flat out would otherwise be one frame per read; with the gap, everything
@@ -408,27 +408,23 @@ impl Connection {
             // what comes back here is only the case where it could not be.
             Request::Unarchive { project, id } => {
                 let daemon = Arc::clone(&self.daemon);
-                let out = self.out.clone();
-                tokio::spawn(async move {
-                    let done =
-                        tokio::task::spawn_blocking(move || daemon.unarchive(project, &id)).await;
-                    if let Err(message) = trouble(done) {
-                        let _ = out.send(Event::Error { message }).await;
-                    }
+                in_background(self.out.clone(), move || daemon.unarchive(project, &id));
+                true
+            }
+            // Puts a project's conversations away, which ends sessions and
+            // moves files: not for the thread that answers everyone else.
+            Request::SetArchived { project, on } => {
+                let daemon = Arc::clone(&self.daemon);
+                in_background(self.out.clone(), move || {
+                    daemon.archive_project(project, on)
                 });
                 true
             }
+            // Nothing to say when it worked: the rows going away is the whole
+            // of the news, and every client hears that.
             Request::Reclaim { worktree } => {
                 let daemon = Arc::clone(&self.daemon);
-                let out = self.out.clone();
-                tokio::spawn(async move {
-                    let done = tokio::task::spawn_blocking(move || daemon.reclaim(worktree)).await;
-                    // Nothing to say when it worked: the rows going away is the
-                    // whole of the news, and every client hears that.
-                    if let Err(message) = trouble(done) {
-                        let _ = out.send(Event::Error { message }).await;
-                    }
-                });
+                in_background(self.out.clone(), move || daemon.reclaim(worktree));
                 true
             }
         }

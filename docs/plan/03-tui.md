@@ -1702,6 +1702,31 @@ opens at 32 rows: the extra key line pushed the legend just past a 30-row screen
 still be scrolled to. The daemon's connection file went past 500 lines with the new request, so
 the helpers that turn a finished job into an answer moved into a file of their own beside it.
 
+**M3.23 — Archive a project.** ✔ **DONE 2026-11-09** *(not in the original plan; Josh asked for it.)*
+
+**Gate 1 — what will be different for the person using it.** A whole project can be archived. It
+leaves the main list and goes into an **archive** folder that always sits at the very bottom, below
+the later group. The folder starts closed, opens the same way a project does, and the archived
+projects inside open in turn. Archiving a project puts all its conversations away with it, ending
+anything running there, except a conversation open in another window, which is not ours to end.
+Starting a new session in an archived project brings it out by itself; the key that archived it
+brings it back too, without its old conversations, which stay put away to be picked out one at a
+time.
+
+| Entry | What was built |
+|---|---|
+| Backspace on a project | Asks, then archives it: the project moves to the folder and every conversation in it is put away, the way Backspace does one. A conversation open elsewhere and a session that never saved a conversation are left where they are; one that would not move does not stop the rest, and the error says how many. |
+| Backspace on an archived project | Brings it back, with no question, because only its place changes. On the folder itself it does nothing. |
+| The folder | A row of a kind of its own (`NodeKind::Folder`), a root under a fixed key no entity id reaches, there only while something is in it. It starts folded, in a new tree and when it first appears in a running one; once opened it keeps however it was left. Inside, each archived project and its sessions as anywhere else. |
+| What outranks what | The archive outranks everything: a project in it stays in it even with a conversation open elsewhere, since that is the one kind archiving leaves alone. |
+| Coming out by itself | The daemon clears the mark when a session it starts in the project has started. `n` on an archived project starts one there; on the folder there is nowhere to start one. |
+| Where it lives | `Project.archived`, written to the state file like `later`, so it survives a restart. `SetArchived` on the wire, routed to a host's daemon like the other marks, and run off the connection's thread because it ends sessions and moves files. |
+
+**Diverged from the ask.** Nothing in what it does. Backspace was kept off projects until now so it
+could not remove one by accident; archiving a project asks first for that reason, which a single
+conversation does not. The connection file was a line short of the limit, so the "run this
+elsewhere and only say if it failed" shape that three requests repeated became one helper.
+
 ---
 
 ## Seams

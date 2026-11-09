@@ -103,6 +103,74 @@ impl Daemon {
         })
     }
 
+    /// **Archive a project, or bring it back.**
+    ///
+    /// Archiving moves the project into the folder at the bottom of the list
+    /// and puts every conversation in it away, the way Backspace does one:
+    /// whatever is running them is ended first. A conversation open in another
+    /// window is left alone, because it is not ours to end, and so is a session
+    /// that never saved a conversation — there is nothing to put away, and its
+    /// last screen is the only record of why.
+    ///
+    /// Bringing it back only moves the project. Its conversations stay put
+    /// away, to be picked out one at a time like any other.
+    ///
+    /// **Every conversation is tried**, and one that would not move does not
+    /// stop the rest: the error says how many, and why the first one did not.
+    pub fn archive_project(&self, project: EntityId, on: bool) -> std::io::Result<()> {
+        if !self.set_archived(project, on) {
+            return Err(std::io::Error::other(
+                "that project is no longer in the list",
+            ));
+        }
+        if !on {
+            return Ok(());
+        }
+        let sessions = self.with_world(|entities| {
+            entities
+                .iter()
+                .filter_map(|e| match e {
+                    Entity::Session(s) => Some((s.id, s.parent)),
+                    _ => None,
+                })
+                .filter(|(_, parent)| {
+                    *parent == project
+                        || entities.iter().any(|e| {
+                            matches!(e, Entity::Worktree(w) if w.id == *parent && w.project == project)
+                        })
+                })
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        });
+        let mut failed = Vec::new();
+        for session in sessions {
+            if self.is_elsewhere(session) || !self.has_conversation(session) {
+                continue;
+            }
+            if let Err(e) = self.archive_anyway(session) {
+                failed.push(e);
+            }
+        }
+        match failed.first() {
+            None => Ok(()),
+            Some(first) => Err(std::io::Error::other(format!(
+                "the project is archived, but {} of its conversations could not be put away                  ({first})",
+                failed.len()
+            ))),
+        }
+    }
+
+    /// Whether there is a conversation behind this session to put away: one
+    /// found on the disk, or one this daemon started.
+    fn has_conversation(&self, session: EntityId) -> bool {
+        self.past_of(session).is_some()
+            || self
+                .agents
+                .lock()
+                .expect("agents lock")
+                .contains_key(&session)
+    }
+
     /// **The conversations put away for a project**, most recently written
     /// first. Read off the disk each time it is asked, because the archive tool
     /// in a terminal adds to it without telling anyone.

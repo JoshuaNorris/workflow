@@ -24,7 +24,7 @@ use std::collections::HashSet;
 
 use crate::harness::{Harness, StatusId, BUILTIN};
 
-pub use arena::{Node, NodeId, NodeKind, Row, TreeBuilder};
+pub use arena::{Node, NodeId, NodeKind, Row, TreeBuilder, FOLDER_KEY};
 
 pub struct Tree {
     /// Arena; `NodeId(i)` indexes it directly.
@@ -53,11 +53,12 @@ impl Tree {
         harness: &'static dyn Harness,
     ) -> Tree {
         let selected = roots.first().copied().unwrap_or(NodeId(0));
+        let collapsed = folders(&nodes).collect();
         let mut tree = Tree {
             nodes,
             roots,
             harness,
-            collapsed: HashSet::new(),
+            collapsed,
             selected,
             scroll: 0,
             rows: Vec::new(),
@@ -155,10 +156,16 @@ impl Tree {
         if let Some(id) = selected {
             next.selected = id;
         }
+        // A folder this tree did not have arrives folded, as it does in a new
+        // tree; one it had keeps however the person left it.
+        let fresh: Vec<NodeId> = folders(&next.nodes)
+            .filter(|&id| self.find(next.node(id).key).is_none())
+            .collect();
         next.collapsed = self
             .collapsed
             .iter()
             .filter_map(|&id| next.find(self.node(id).key))
+            .chain(fresh)
             .collect();
         next.scroll = self.scroll;
         next.rebuild();
@@ -414,4 +421,12 @@ impl Tree {
         }
         (best, best.is_some())
     }
+}
+
+/// The folders among `nodes`: the rows that start folded.
+fn folders(nodes: &[Node]) -> impl Iterator<Item = NodeId> + '_ {
+    nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Folder)
+        .map(|n| n.id)
 }

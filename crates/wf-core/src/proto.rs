@@ -61,6 +61,12 @@ pub struct Project {
     /// written before this existed reads as every project being current.
     #[serde(default)]
     pub later: bool,
+    /// Whether somebody archived this project: it is listed in the folder at
+    /// the bottom rather than among the others, and its conversations were put
+    /// away with it. Starting a new session in it takes it back out. A default
+    /// on the wire for the same reason as the rest.
+    #[serde(default)]
+    pub archived: bool,
     /// Whether somebody marked this project as the one that matters most right
     /// now. It stands out in the list, and its sessions are given longer to sit
     /// waiting before the time record stops counting them, because it is the
@@ -295,6 +301,14 @@ pub enum Request {
         project: EntityId,
         on: bool,
     },
+    /// Archive a project, or bring it back. Archiving puts every conversation
+    /// in it away and ends whatever is running them, except one open in
+    /// another window, which is not ours to end. Bringing it back only moves
+    /// the project: its conversations stay put away.
+    SetArchived {
+        project: EntityId,
+        on: bool,
+    },
     /// Mark a project as top priority, or take the mark off.
     SetPriority {
         project: EntityId,
@@ -392,6 +406,7 @@ impl Request {
             Request::MoveProject { .. } => Keep::UntilSent("moving that project's folder"),
             Request::SetIsolated { .. } => Keep::UntilSent("changing that project's setting"),
             Request::SetLater { .. } => Keep::UntilSent("moving that project"),
+            Request::SetArchived { .. } => Keep::UntilSent("archiving that project"),
             Request::SetPriority { .. } => Keep::UntilSent("marking that project"),
             Request::SetElsewhere { .. } => Keep::UntilSent("marking that project"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),

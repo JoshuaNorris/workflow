@@ -51,6 +51,20 @@ pub(super) fn report_time(daemon: Arc<Daemon>, out: mpsc::Sender<Event>, from: u
     });
 }
 
+/// Run a job on a thread where blocking is allowed, and tell the one who asked
+/// only when it did not work: whatever it changed, every client hears about
+/// from the tree.
+pub(super) fn in_background<T: Send + 'static>(
+    out: mpsc::Sender<Event>,
+    job: impl FnOnce() -> io::Result<T> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        if let Err(message) = trouble(tokio::task::spawn_blocking(job).await) {
+            let _ = out.send(Event::Error { message }).await;
+        }
+    });
+}
+
 /// What to send back for a job that ran somewhere else: what it made, or why
 /// it did not.
 pub(super) fn answer<T>(

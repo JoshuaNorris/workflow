@@ -226,7 +226,8 @@ pub enum Action {
     /// Say something to the selected session without taking its pane.
     Prompt,
     /// Backspace: put the selected conversation away. Its row goes at once and
-    /// the daemon moves it out of `--resume`'s list in the background.
+    /// the daemon moves it out of `--resume`'s list in the background. On a
+    /// project, archive it after asking, or bring an archived one back.
     Archive,
     /// `u`: list the conversations this project has had put away, recent ones
     /// first, and bring the chosen one back as a row.
@@ -309,7 +310,7 @@ impl Action {
             Action::Jump => "jump to",
             Action::NewTask => "new task",
             Action::Prompt => "say something",
-            Action::Archive => "archive",
+            Action::Archive => "archive, or bring a project back",
             Action::Unarchive => "bring back an archived conversation",
             Action::Waiting => "mark as waiting",
             Action::Later => "move a project to later, or back",

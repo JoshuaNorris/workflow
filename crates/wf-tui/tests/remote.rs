@@ -269,6 +269,7 @@ fn a_host_s_snapshot_and_link_are_its_own() {
             account: String::new(),
             pinned: false,
             later: false,
+            archived: false,
             priority: false,
             elsewhere: 0,
             agent: String::new(),

@@ -1,5 +1,5 @@
 //! The marks a person puts on a project: its account, whether it gets
-//! checkouts of its own, whether it is for later, whether it is top
+//! checkouts of its own, whether it is for later or archived, whether it is top
 //! priority, and whether somebody is working on it in another app.
 //!
 //! Split out of `world.rs` when that file reached the 500-line limit (Rule 3).
@@ -68,6 +68,28 @@ impl Daemon {
                 return true;
             }
             row.later = on;
+            let row = Entity::Project(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+        }
+        self.persist();
+        true
+    }
+
+    /// Put a project in the archive folder, or take it out. Only the mark: what
+    /// archiving does to the project's conversations is
+    /// [`Daemon::archive_project`]'s. Written down: it is a choice somebody
+    /// made.
+    pub fn set_archived(&self, id: EntityId, on: bool) -> bool {
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return false;
+            };
+            if row.archived == on {
+                return true;
+            }
+            row.archived = on;
             let row = Entity::Project(row.clone());
             let _ = self.deltas.send(Event::Upserted(row));
         }

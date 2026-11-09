@@ -49,6 +49,7 @@ fn app() -> App {
                 account: String::new(),
                 pinned: false,
                 later: false,
+                archived: false,
                 priority: false,
                 elsewhere: 0,
                 agent: String::new(),
@@ -114,6 +115,7 @@ fn a_project_says_which_account_it_runs_as() {
             account: "merger".into(),
             pinned: false,
             later: false,
+            archived: false,
             priority: false,
             elsewhere: 0,
             agent: String::new(),
@@ -210,6 +212,7 @@ fn a_saved_one_marked_waiting_is_still_not_attached_to() {
                 account: String::new(),
                 pinned: false,
                 later: false,
+                archived: false,
                 priority: false,
                 elsewhere: 0,
                 agent: String::new(),
@@ -321,7 +324,7 @@ fn backspace_on_a_conversation_archives_it_without_asking() {
 }
 
 #[test]
-fn backspace_on_one_open_elsewhere_asks_and_on_a_project_does_nothing() {
+fn backspace_on_one_open_elsewhere_asks_and_on_a_project_archives_no_conversation() {
     let mut app = app();
     app.feed(&[Key::Down, Key::Down, Key::Down, Key::Backspace]);
     assert_eq!(app.selected_label(), "in a terminal");
@@ -348,5 +351,10 @@ fn backspace_on_one_open_elsewhere_asks_and_on_a_project_does_nothing() {
             .all(|r| !matches!(r, Request::Archive { .. })),
         "a project is not a conversation: {:?}",
         requests(&app)
+    );
+    assert!(
+        app.overlay_shows("Archive workflow?"),
+        "it asks about archiving the project instead: {}",
+        app.dump()
     );
 }

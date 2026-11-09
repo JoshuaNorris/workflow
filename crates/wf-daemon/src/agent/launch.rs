@@ -237,6 +237,9 @@ impl Daemon {
                 return Err(e);
             }
         };
+        // A new session in an archived project is somebody working on it
+        // again, so it comes out of the archive by itself.
+        self.set_archived(project, false);
         self.note_freedoms(id, freedoms);
         self.note_model(id, model);
         Ok(id)

@@ -350,6 +350,7 @@ fn label_style(
     }
     match row.kind {
         NodeKind::Project => theme.style(Role::Text).add_modifier(Modifier::BOLD),
+        NodeKind::Folder => theme.style(Role::Muted).add_modifier(Modifier::BOLD),
         NodeKind::Worktree => theme.style(Role::Muted),
         NodeKind::Session => theme.style(Role::Text),
         NodeKind::Divider => theme.style(Role::Dim),

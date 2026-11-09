@@ -57,7 +57,9 @@ const DEFAULT: &[Binding] = &[
     bind(KeyChord::char('p'), Action::Prompt),
     // Backspace puts a conversation away. Not a letter, so mistyping a name
     // cannot do it, and it is undone by `restore`, not by pressing it again —
-    // which is why it is one key with no question: nothing is deleted.
+    // which is why it is one key with no question: nothing is deleted. On a
+    // project it archives the whole project, which does ask, and on an
+    // archived one it brings it back.
     bind(KeyChord::plain(Key::Backspace), Action::Archive),
     // And the way back. A letter, by the rule below, because nothing else
     // lists what has been put away; it only opens a list to choose from, so a

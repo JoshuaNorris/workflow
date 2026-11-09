@@ -693,6 +693,60 @@ name: hanz
     }
 
     #[test]
+    fn archiving_a_project_puts_away_every_conversation_but_one_open_elsewhere() {
+        let s = Setup::new("archive-project");
+        s.write("aaa", "saved one");
+        s.write("live", "somebody has this open");
+        std::fs::create_dir_all(s.config.join("sessions")).unwrap();
+        std::fs::write(
+            s.config.join("sessions").join("1.json"),
+            format!(
+                "{{\"pid\":{},\"sessionId\":\"live\",\"cwd\":\"x\"}}",
+                std::process::id()
+            ),
+        )
+        .unwrap();
+        let (running, uuid) = started(&s, &steady());
+        s.write(&uuid, "running one");
+        s.daemon.scan_conversations();
+
+        s.daemon.archive_project(s.project, true).unwrap();
+        let archived = |s: &Setup| s.daemon.project_row_of(s.project).unwrap().archived;
+        assert!(archived(&s));
+        let names: Vec<_> = s.rows().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["somebody has this open"], "only the one not ours");
+        assert!(!s.daemon.agents.lock().unwrap().contains_key(&running));
+        assert!(!s.transcripts().join("aaa.jsonl").exists());
+        assert!(!s.transcripts().join(format!("{uuid}.jsonl")).exists());
+        assert!(s.transcripts().join("live.jsonl").is_file());
+
+        // Brought back, the project moves and its conversations stay away.
+        s.daemon.archive_project(s.project, false).unwrap();
+        assert!(!archived(&s));
+        s.daemon.scan_conversations();
+        assert_eq!(s.rows().len(), 1, "{:?}", s.rows());
+        assert_eq!(s.daemon.archived(s.project).len(), 2);
+        s.clean_up();
+    }
+
+    #[test]
+    fn starting_a_session_in_an_archived_project_takes_it_out_of_the_archive() {
+        let s = Setup::new("archive-start");
+        s.daemon.archive_project(s.project, true).unwrap();
+        assert!(s.daemon.project_row_of(s.project).unwrap().archived);
+        started(&s, &steady());
+        assert!(!s.daemon.project_row_of(s.project).unwrap().archived);
+        s.clean_up();
+    }
+
+    #[test]
+    fn archiving_a_project_nobody_has_is_refused() {
+        let s = Setup::new("archive-nobody");
+        assert!(s.daemon.archive_project(EntityId(999), true).is_err());
+        s.clean_up();
+    }
+
+    #[test]
     fn a_put_away_conversation_is_offered_back_and_returns_as_a_row_at_once() {
         let s = Setup::new("unarchive-action");
         s.write("aaa", "keep me");

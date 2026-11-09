@@ -271,6 +271,13 @@ pub fn untag_request(req: Request) -> (Option<HostNo>, Request) {
                 on,
             },
         ),
+        Request::SetArchived { project, on } => (
+            h(project),
+            Request::SetArchived {
+                project: untag(project),
+                on,
+            },
+        ),
         Request::SetPriority { project, on } => (
             h(project),
             Request::SetPriority {
@@ -322,6 +329,7 @@ mod tests {
                     account: String::new(),
                     pinned: false,
                     later: false,
+                    archived: false,
                     priority: false,
                     elsewhere: 0,
                     agent: String::new(),

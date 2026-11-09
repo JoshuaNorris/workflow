@@ -22,7 +22,7 @@ pub struct HostLine {
     pub link: Link,
 }
 
-/// The three groups the projects are listed in, top to bottom.
+/// The groups the projects are listed in, top to bottom.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Band {
     /// Something going in it.
@@ -31,6 +31,8 @@ pub enum Band {
     Current,
     /// Put away for later, and nothing going.
     Later,
+    /// Archived: in the folder at the very bottom, whatever it has.
+    Archived,
 }
 
 #[derive(Default)]
@@ -188,12 +190,16 @@ impl World {
         true
     }
 
-    /// Which of the three groups a project is listed in. Something running
-    /// outranks the mark: a project somebody put away for later that has a
-    /// session going again is listed with the others that do, and goes back
-    /// below the line when it stops.
+    /// Which group a project is listed in. Something running outranks the
+    /// later mark: a project somebody put away for later that has a session
+    /// going again is listed with the others that do, and goes back below the
+    /// line when it stops. Nothing outranks the archive — starting a session
+    /// takes a project out of it, and what is left running in one is a
+    /// conversation open in another window, which is not a reason to list it.
     pub fn band(&self, project: EntityId, harness: &'static dyn Harness, offline: bool) -> Band {
-        if self.is_active(project, harness, offline) {
+        if self.project(project).is_some_and(|p| p.archived) {
+            Band::Archived
+        } else if self.is_active(project, harness, offline) {
             Band::Running
         } else if self.project(project).is_some_and(|p| p.later) {
             Band::Later
@@ -296,19 +302,20 @@ impl World {
     /// checkout and [`World::checkout_of`] still finds it.
     pub fn tree(&self, harness: &'static dyn Harness, offline: bool) -> Tree {
         let mut b = TreeBuilder::new().harness(harness);
-        // Three groups, two lines. First: a project with a session that is not
-        // waiting. Then the ones with nothing going that are still current,
-        // and the other machines with nothing listed. Last, under a line of
-        // its own, the ones somebody put away for later. Each group keeps the
-        // order the projects were put in, and a line is only drawn between two
-        // groups that both have something in them.
-        let mut groups: [Vec<&Project>; 3] = Default::default();
+        // Three groups, two lines, and a folder. First: a project with a
+        // session that is not waiting. Then the ones with nothing going that
+        // are still current, and the other machines with nothing listed. Then,
+        // under a line of its own, the ones somebody put away for later. Each
+        // group keeps the order the projects were put in, and a line is only
+        // drawn between two groups that both have something in them. Below
+        // everything, the archive folder.
+        let mut groups: [Vec<&Project>; 4] = Default::default();
         for p in self.order.iter().filter_map(|id| self.project(*id)) {
             groups[self.band(p.id, harness, offline) as usize].push(p);
         }
-        let [running, current, later] = groups;
+        let [running, current, later, archived] = groups;
         for p in &running {
-            self.project_rows(&mut b, harness, p, offline);
+            self.project_rows(&mut b, harness, p, None, offline);
         }
         let missing = self.hosts_without_projects();
         let middle = !current.is_empty() || !missing.is_empty();
@@ -316,7 +323,7 @@ impl World {
             b.divider("");
         }
         for p in &current {
-            self.project_rows(&mut b, harness, p, offline);
+            self.project_rows(&mut b, harness, p, None, offline);
         }
         for (host, line) in missing {
             Self::placeholder(&mut b, host, line);
@@ -325,7 +332,15 @@ impl World {
             b.divider("later");
         }
         for p in &later {
-            self.project_rows(&mut b, harness, p, offline);
+            self.project_rows(&mut b, harness, p, None, offline);
+        }
+        // Last of all, the archive: one row, there only when something is in
+        // it, with the archived projects inside to open like any other.
+        if !archived.is_empty() {
+            let folder = b.folder("archive");
+            for p in &archived {
+                self.project_rows(&mut b, harness, p, Some(folder), offline);
+            }
         }
         b.build()
     }
@@ -353,12 +368,14 @@ impl World {
         );
     }
 
-    /// A project and, under it, its conversations.
+    /// A project and, under it, its conversations: a root of its own, or
+    /// inside the archive folder.
     fn project_rows(
         &self,
         b: &mut TreeBuilder,
         harness: &'static dyn Harness,
         p: &Project,
+        folder: Option<crate::model::tree::NodeId>,
         offline: bool,
     ) {
         // Which account it runs as, beside its name: the same folder name
@@ -376,7 +393,7 @@ impl World {
                 label.push_str(&format!(" ({})", line.link.mark()));
             }
         }
-        let node = b.keyed(p.id.0, None, NodeKind::Project, &label, None);
+        let node = b.keyed(p.id.0, folder, NodeKind::Project, &label, None);
         let mut sessions: Vec<&Session> = self
             .entities
             .values()
@@ -462,6 +479,7 @@ mod tests {
             account: String::new(),
             pinned: false,
             later: false,
+            archived: false,
             priority: false,
             elsewhere: 0,
             agent: String::new(),

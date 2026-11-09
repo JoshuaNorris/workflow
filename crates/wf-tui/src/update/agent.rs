@@ -80,11 +80,17 @@ pub fn pick_up(m: &mut Model, fx: &mut Vec<Effect>) -> bool {
 }
 
 /// Backspace on a conversation: put it away. No question first — nothing is
-/// deleted, and the row going at once is the point. Anything but a
-/// conversation is left alone, so the key cannot remove a project by accident.
-/// One open in another window is explained rather than attempted, the same
-/// answer picking it up gives.
+/// deleted, and the row going at once is the point. One open in another window
+/// is explained rather than attempted, the same answer picking it up gives.
+///
+/// On a project it archives the project, or brings an archived one back.
+/// Archiving asks first, because it puts away every conversation in the
+/// project at once and ends whatever is running them; bringing one back only
+/// moves it, so it does not ask. The folder itself is left alone.
 pub fn archive(m: &mut Model, fx: &mut Vec<Effect>) {
+    if let Some(project) = selected(m, NodeKind::Project) {
+        return archive_project(m, fx, project);
+    }
     let Some(session) = selected(m, NodeKind::Session) else {
         return;
     };
@@ -97,6 +103,25 @@ pub fn archive(m: &mut Model, fx: &mut Vec<Effect>) {
         return;
     }
     fx.push(Effect::Send(Request::Archive { session }));
+}
+
+fn archive_project(m: &mut Model, fx: &mut Vec<Effect>, project: EntityId) {
+    let Some(row) = m.world.project(project) else {
+        return;
+    };
+    if row.archived {
+        fx.push(Effect::Send(Request::SetArchived { project, on: false }));
+        return;
+    }
+    let what = format!(
+        "Archive {}? Every conversation in it is put away and anything running in it is          ended; one open in another window is left alone. Starting a new session in it, or          Backspace on it in the archive, brings it back.",
+        row.name
+    );
+    m.overlays.push(Box::new(Confirm::ask(
+        "archive project",
+        what,
+        Effect::Send(Request::SetArchived { project, on: true }),
+    )));
 }
 
 /// `w`: mark the selected conversation as waiting, or clear the mark. Anything
@@ -288,6 +313,10 @@ fn work_in(m: &Model) -> Option<EntityId> {
     let mut at: Option<NodeId> = Some(m.tree.selected());
     while let Some(id) = at {
         let node = m.tree.node(id);
+        // The archive folder is not somewhere work happens.
+        if node.kind == NodeKind::Folder {
+            return None;
+        }
         if node.kind != NodeKind::Session {
             return Some(EntityId(node.key));
         }
