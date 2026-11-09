@@ -271,6 +271,7 @@ fn a_host_s_snapshot_and_link_are_its_own() {
             later: false,
             priority: false,
             elsewhere: 0,
+            agent: String::new(),
         })
     };
     let session = |id: u64, parent: u64, name: &str| {

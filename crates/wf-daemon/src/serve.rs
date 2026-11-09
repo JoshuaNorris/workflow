@@ -271,12 +271,13 @@ impl Connection {
             // Registering a folder canonicalises it and asks git what is under
             // it; forgetting one ends what is running in it. Neither belongs on
             // the thread that answers everyone else.
-            Request::AddProject { path } => {
+            Request::AddProject { path, agent } => {
                 let daemon = Arc::clone(&self.daemon);
                 let out = self.out.clone();
                 tokio::spawn(async move {
                     let added =
-                        tokio::task::spawn_blocking(move || add_project(&daemon, &path)).await;
+                        tokio::task::spawn_blocking(move || add_project(&daemon, &path, &agent))
+                            .await;
                     let _ = out
                         .send(answer(added, |project| Event::Added { project }))
                         .await;

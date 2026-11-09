@@ -1158,6 +1158,51 @@ but keeps only totals, and both a transcript reader and a global hook were dropp
 - `wf_core::clock`: local midnight, the Monday a week starts on, and dates, from this machine's
   offset at that moment (`localtime_r`; `SystemTimeToTzSpecificLocalTime` on Windows).
 
+**M2.10 — Agents as projects.** ✔ **DONE 2026-11-09** *(not in the original plan; Josh asked for
+it, to open Pennyworth's agents — Hanz, Consuela, Doris — from the list instead of typing
+`claude --agent hanz` in a terminal)*
+
+**What it is for.** A folder that defines agents can be added once per agent, beside its ordinary
+project. Hanz is then a project of his own, under his own name: everything started in it is a
+conversation with Hanz, picking an old one up brings Hanz back with it, and its list holds every
+conversation had as Hanz — started in the app or in a terminal. Conversations with no agent stay
+with the folder's ordinary project. Each agent's time is counted as its own.
+
+**Works now:**
+
+- **Adding one.** The add form (`a`) has a second, optional field for the agent. The daemon checks
+  it against the folder's `.claude/agents/*.md` (the `name:` in each file's front matter, else
+  the file name; `wf_agent::agents`) and refuses one the folder does not define, naming the ones
+  it does. `Project.agent` holds it (empty for an ordinary project); `Request::AddProject` gained
+  `agent`. The project is called after the agent, a word at a time with a capital (`doris-titan`
+  is *Doris Titan*). **The gate said the app would *offer* the folder's agents; it checks them
+  instead.** A list to pick from would mean the client reading a folder that may be on another
+  machine, and the refusal names every agent the folder has, so a wrong name costs one retry.
+- **One folder, several projects.** A project is its folder *and* its agent now: `project_as`
+  finds one by both, `project_at` (the daemon's own start-up registration, the moving tool's
+  lookup) still means the ordinary one, and adding the same agent twice is refused like adding the
+  same folder twice.
+- **Launching as the agent.** `Harness.agent_flag` (`--agent`) and `Plan.agent`, filled from the
+  project on a start and on a resume. **Said on the resume too, because the CLI does not carry
+  it**: checked against 2.1.321 (another session's probe, 2026-11-09), `--resume <id>` without
+  `--agent` reopens the conversation as plain Claude even though the transcript records the agent.
+- **Whose conversation it is.** The CLI writes `{"type":"agent-setting","agentSetting":"hanz"}`
+  as a transcript's first line (and again later); a resume without `--agent` adds none.
+  `conversations::agent_of` reads the last one, only from a line that *is* one — a transcript
+  quoting another's is not that agent — and `Found.agent` carries it. The scan filters each
+  project's list to its own agent before anything else sees it, so to every other project on the
+  folder the conversation is not on disk at all. The archived list (`u`) is filtered the same way.
+  The `agent-name` lines are the session's title, not its agent.
+- **No checkouts under an agent.** The reconcile does not adopt a folder's checkouts into an
+  agent's project: they belong to the ordinary one, and listing them under every agent is the same
+  directories under several projects.
+- **Moving a shared folder is refused** while any other project uses it, naming them: moving them
+  all from one row would move projects nobody picked, and moving one would strand the rest. An
+  agent's project that is moved alone keeps the agent's name.
+- **Time.** `Who.agent` and `Span.agent`: the record keys a project by folder *and* agent, the
+  "in another app" mark included, and the time panel groups the same way. Facts written before
+  this have no agent and read as the folder's ordinary project, which is what they were.
+
 ---
 
 ## Seams

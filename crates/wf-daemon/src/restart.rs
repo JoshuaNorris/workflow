@@ -121,6 +121,9 @@ impl Daemon {
         let (parent, name) = self.row(session)?;
         let (project, cwd) = self.locate(parent)?;
         let (account_env, account_unset) = self.account_env(project);
+        // Said again on the way back in: the CLI brings back the conversation
+        // but not the agent it was having it as.
+        let agent = self.agent_of(project);
         let hooks = self.hooks.get().cloned();
         let dir = self.state_dir();
         let mut settings = None;
@@ -143,6 +146,7 @@ impl Daemon {
                 settings: file,
                 name: name.clone(),
                 resume: true,
+                agent: agent.clone(),
                 // **The same freedoms as a launch from nothing**, because
                 // they come with the plan rather than from here. They did not
                 // until 2026-09-25: this path asked for `bypassPermissions`,

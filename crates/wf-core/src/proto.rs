@@ -30,36 +30,8 @@ pub struct Archived {
     pub updated: u64,
 }
 
-/// A stretch of time a project was live, as the record of working time keeps
-/// it: one project, one ticket, and whether the work was in another app.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct Span {
-    /// Seconds since the epoch.
-    pub start: u64,
-    pub end: u64,
-    /// The project's name and folder as they were at the time, so a project
-    /// moved or forgotten since keeps the time it had.
-    pub project: String,
-    pub path: String,
-    /// The account it ran as, or empty where nothing said.
-    pub account: String,
-    /// The ticket its branch was named after (`TT-671`), or empty.
-    pub ticket: String,
-    /// True for time somebody said they were spending in another app.
-    pub away: bool,
-}
-
-/// What the record of working time says about a stretch of days: every span
-/// that falls inside it, cut to fit, earliest first.
-#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct TimeReport {
-    /// The stretch asked about, in seconds since the epoch.
-    pub from: u64,
-    pub to: u64,
-    /// When the daemon answered. A span still going ends here.
-    pub now: u64,
-    pub spans: Vec<Span>,
-}
+mod time;
+pub use time::{Span, TimeReport};
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Project {
@@ -103,6 +75,14 @@ pub struct Project {
     /// running cannot vouch for anyone having worked.
     #[serde(default)]
     pub elsewhere: u64,
+    /// The Claude agent this project talks to (`hanz`, for `claude --agent
+    /// hanz`), or empty for an ordinary project. An agent project is its
+    /// folder seen through one agent: everything started in it is started as
+    /// that agent, and only the conversations that agent had are listed in it
+    /// — so one folder can be several projects, one per agent, beside the
+    /// ordinary one. A default on the wire for the same reason as the rest.
+    #[serde(default)]
+    pub agent: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -273,6 +253,10 @@ pub enum Request {
     /// forgotten, daemon restarts included.
     AddProject {
         path: String,
+        /// An agent the folder defines, to add the folder as that agent's
+        /// project rather than as an ordinary one. Empty for an ordinary one.
+        #[serde(default)]
+        agent: String,
     },
     /// Take a project out of the list, with its checkouts' rows and whatever is
     /// running in it. **Nothing on disk is touched** unless `put_away` says so

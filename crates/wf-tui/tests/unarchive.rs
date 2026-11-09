@@ -29,6 +29,7 @@ fn app() -> App {
                 later: false,
                 priority: false,
                 elsewhere: 0,
+                agent: String::new(),
             }),
             Entity::Session(Session {
                 id: SESSION,

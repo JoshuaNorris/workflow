@@ -65,6 +65,8 @@ impl Daemon {
     ) -> io::Result<EntityId> {
         let (project, mut cwd) = self.locate(parent)?;
         let (account_env, account_unset) = self.account_env(project);
+        // An agent's project starts everything as that agent.
+        let agent = self.agent_of(project);
         let mut parent = parent;
         // **Before anything is cut.** Finding out that the CLI is missing after
         // a branch and a checkout exist leaves the person to clean up after a
@@ -158,6 +160,7 @@ impl Daemon {
                 settings: file,
                 name: name.clone(),
                 prompt: prompt.clone(),
+                agent: agent.clone(),
                 // The freedoms are not spelled here. They come with
                 // `Plan::default()` — **not bypass** (Josh, 2026-09-24,
                 // reversing his answer of 2026-09-23): free to edit files in
@@ -290,6 +293,7 @@ mod tests {
             effort_flag: None,
             permission_mode_flag: None,
             resume_flag: None,
+            agent_flag: None,
             positional_prompt: false,
             asks_about_new_directories: false,
             extra_args: if cfg!(windows) {

@@ -42,6 +42,35 @@ fn working_then_waiting_counts_the_grace_and_no_more() {
     assert_eq!(minutes(&spans), [("app".to_string(), 0, 25)]);
 }
 
+/// **Two agents in one folder are two projects' time.** The folder alone was
+/// the key until agent projects shared one; keyed by it still, Hanz's minutes
+/// and Consuela's would be one span under whichever name came last.
+#[test]
+fn two_agents_in_one_folder_keep_their_own_time() {
+    let agent = |name: &str| Who {
+        path: "C:/code/pennyworth".into(),
+        name: name.into(),
+        agent: name.to_lowercase(),
+        ..Who::default()
+    };
+    let (hanz, consuela) = (agent("Hanz"), agent("Consuela"));
+    let mut facts = vec![
+        fact(0, Kind::Busy, 1, Some(&hanz)),
+        fact(0, Kind::Busy, 2, Some(&consuela)),
+        fact(10, Kind::Off, 1, Some(&hanz)),
+        fact(20, Kind::Off, 2, Some(&consuela)),
+    ];
+    facts.extend(beats(1, 30));
+    let spans = tally(&facts, 0, 60 * MIN, 60 * MIN, &RULES);
+    let mut got = minutes(&spans);
+    got.sort();
+    assert_eq!(
+        got,
+        [("Consuela".to_string(), 0, 20), ("Hanz".to_string(), 0, 10)]
+    );
+    assert!(spans.iter().all(|s| s.agent == s.project.to_lowercase()));
+}
+
 #[test]
 fn a_top_priority_project_is_given_fifteen_minutes() {
     let a = Who {

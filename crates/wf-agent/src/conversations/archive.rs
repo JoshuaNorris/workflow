@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use super::{dir_under, named_title_of, slug, transcripts_dir};
+use super::{agent_of, dir_under, named_title_of, slug, transcripts_dir};
 
 /// Put one conversation away: its transcript, and the folder of tool output
 /// beside it, move out of the CLI's `projects` directory into
@@ -80,7 +80,10 @@ pub struct Shelved {
 /// Reads the same place [`archive_in`] writes, so what the `archive-session`
 /// skill put away is listed with what the app did. One whose title cannot be
 /// found is left out, as in [`list_in`]: a blank row is not something to pick.
-pub fn archived_in(config: &Path, folder: &str, limit: usize) -> Vec<Shelved> {
+///
+/// Only the ones that ran as `agent` — empty for the CLI's plain self — since
+/// an agent's project lists that agent's conversations and no others.
+pub fn archived_in(config: &Path, folder: &str, agent: &str, limit: usize) -> Vec<Shelved> {
     let Some(dir) = dir_under(&config.join("session-archive"), folder) else {
         return Vec::new();
     };
@@ -108,7 +111,11 @@ pub fn archived_in(config: &Path, folder: &str, limit: usize) -> Vec<Shelved> {
         .into_iter()
         .filter_map(|(id, updated, path)| {
             let bytes = std::fs::read(path).ok()?;
-            let (title, _) = named_title_of(&String::from_utf8_lossy(&bytes))?;
+            let text = String::from_utf8_lossy(&bytes);
+            if agent_of(&text).unwrap_or_default() != agent {
+                return None;
+            }
+            let (title, _) = named_title_of(&text)?;
             Some(Shelved { id, title, updated })
         })
         .take(limit)

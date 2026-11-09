@@ -128,13 +128,22 @@ pub fn totals(spans: &[Span]) -> Totals {
 }
 
 fn projects(spans: &[&Span]) -> Vec<ProjectTime> {
-    let mut paths: Vec<&str> = spans.iter().map(|s| s.path.as_str()).collect();
-    paths.sort_unstable();
-    paths.dedup();
-    let mut out: Vec<ProjectTime> = paths
+    // A project is its folder and the agent it talks to there: several agents
+    // can share a folder, and each one's time is its own.
+    let mut keys: Vec<(&str, &str)> = spans
+        .iter()
+        .map(|s| (s.path.as_str(), s.agent.as_str()))
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let mut out: Vec<ProjectTime> = keys
         .into_iter()
-        .map(|path| {
-            let mine: Vec<&Span> = spans.iter().copied().filter(|s| s.path == path).collect();
+        .map(|(path, agent)| {
+            let mine: Vec<&Span> = spans
+                .iter()
+                .copied()
+                .filter(|s| s.path == path && s.agent == agent)
+                .collect();
             let away: Vec<&Span> = mine.iter().copied().filter(|s| s.away).collect();
             let mut tickets: Vec<&str> = mine
                 .iter()
@@ -213,6 +222,7 @@ mod tests {
             account: account.into(),
             ticket: ticket.into(),
             away: false,
+            agent: String::new(),
         }
     }
 
@@ -235,6 +245,33 @@ mod tests {
         );
         assert_eq!(titan.projects[0].name, "demo");
         assert_eq!(titan.projects[1].tickets, [("TT-671".to_string(), 3600)]);
+    }
+
+    #[test]
+    fn two_agents_in_one_folder_are_two_projects() {
+        let agent = |name: &str, agent: &str, start, end| Span {
+            path: "C:/code/pennyworth".into(),
+            agent: agent.into(),
+            ..span(name, "personal", "", start, end)
+        };
+        let spans = [
+            agent("Hanz", "hanz", 0, 30),
+            agent("Consuela", "consuela", 0, 10),
+            agent("Pennyworth", "", 40, 45),
+        ];
+        let names: Vec<(String, u64)> = totals(&spans).accounts[0]
+            .projects
+            .iter()
+            .map(|p| (p.name.clone(), p.secs / 60))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Hanz".to_string(), 30),
+                ("Consuela".to_string(), 10),
+                ("Pennyworth".to_string(), 5)
+            ]
+        );
     }
 
     #[test]

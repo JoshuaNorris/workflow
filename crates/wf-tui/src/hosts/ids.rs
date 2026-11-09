@@ -324,6 +324,7 @@ mod tests {
                     later: false,
                     priority: false,
                     elsewhere: 0,
+                    agent: String::new(),
                 }),
                 Entity::Session(Session {
                     id: EntityId(2),

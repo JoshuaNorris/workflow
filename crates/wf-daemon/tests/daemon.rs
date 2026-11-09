@@ -344,7 +344,10 @@ async fn a_folder_is_added_over_the_wire_and_the_second_ask_says_it_is_already_t
     let path = folder.display().to_string();
 
     client
-        .send(Request::AddProject { path: path.clone() })
+        .send(Request::AddProject {
+            path: path.clone(),
+            agent: String::new(),
+        })
         .await;
     let added = timeout(PATIENCE, async {
         loop {
@@ -358,7 +361,12 @@ async fn a_folder_is_added_over_the_wire_and_the_second_ask_says_it_is_already_t
     .await
     .expect("the project is added");
 
-    client.send(Request::AddProject { path }).await;
+    client
+        .send(Request::AddProject {
+            path,
+            agent: String::new(),
+        })
+        .await;
     let told = timeout(PATIENCE, async {
         loop {
             match client.next().await {

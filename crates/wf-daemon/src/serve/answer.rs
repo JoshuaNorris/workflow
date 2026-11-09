@@ -19,15 +19,20 @@ use crate::daemon::Daemon;
 /// directory it already knows must find its project rather than grow a second
 /// one. A person pressing "add a project" on one that is already there has
 /// asked a different question, and deserves the answer to it.
-pub(super) fn add_project(daemon: &Arc<Daemon>, path: &str) -> io::Result<EntityId> {
+///
+/// An agent's project is a different project from its folder's ordinary one,
+/// so the folder being in the list already does not stop one being added.
+pub(super) fn add_project(daemon: &Arc<Daemon>, path: &str, agent: &str) -> io::Result<EntityId> {
     let path = std::path::Path::new(path);
-    if daemon.project_at(path).is_some() {
-        return Err(io::Error::other(format!(
-            "{} is already in the list",
-            path.display()
-        )));
+    let agent = agent.trim();
+    if daemon.project_as(path, agent).is_some() {
+        return Err(io::Error::other(if agent.is_empty() {
+            format!("{} is already in the list", path.display())
+        } else {
+            format!("{agent} in {} is already in the list", path.display())
+        }));
     }
-    daemon.add_project(path)
+    daemon.add_project_as(path, agent)
 }
 
 /// What the record of working time says about `from` to `to`, sent back to

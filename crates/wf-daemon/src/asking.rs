@@ -125,11 +125,12 @@ pub async fn same_wire(address: &str) -> Option<bool> {
     }
 }
 
-/// The project registered on this folder, however it is spelled.
+/// The ordinary project registered on this folder, however it is spelled —
+/// not an agent's project on it.
 fn project_on(entities: &[Entity], folder: &Path) -> Option<EntityId> {
     let folder = crate::projects::tidy(folder).unwrap_or_else(|_| folder.to_path_buf());
     entities.iter().find_map(|e| match e {
-        Entity::Project(p) if same_path(&p.path, &folder) => Some(p.id),
+        Entity::Project(p) if same_path(&p.path, &folder) && p.agent.is_empty() => Some(p.id),
         _ => None,
     })
 }

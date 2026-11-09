@@ -89,6 +89,7 @@ impl Daemon {
                 ticket: tally::ticket(&branch),
                 branch: branch.clone(),
                 priority: p.priority,
+                agent: p.agent.clone(),
             }),
             _ => None,
         })
@@ -245,6 +246,7 @@ mod tests {
                 later: false,
                 priority: true,
                 elsewhere: 0,
+                agent: String::new(),
             })
         });
         let checkout = daemon.insert_entity(|id| {
@@ -317,6 +319,7 @@ mod tests {
                 later: false,
                 priority: false,
                 elsewhere: 0,
+                agent: String::new(),
             })
         });
         daemon.note_branch(project, "TT-700-studio");

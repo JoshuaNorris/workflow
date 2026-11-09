@@ -172,10 +172,10 @@ impl Diary {
         let mut open: Vec<Who> = Vec::new();
         for f in &inner.recent {
             match (f.k, &f.who) {
-                (Kind::Away, Some(who)) if !open.iter().any(|w| w.path == who.path) => {
+                (Kind::Away, Some(who)) if !open.iter().any(|w| w.project() == who.project()) => {
                     open.push(who.clone());
                 }
-                (Kind::Back, Some(who)) => open.retain(|w| w.path != who.path),
+                (Kind::Back, Some(who)) => open.retain(|w| w.project() != who.project()),
                 (Kind::Start, _) => open.clear(),
                 _ => {}
             }

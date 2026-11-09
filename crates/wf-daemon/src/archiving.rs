@@ -110,7 +110,7 @@ impl Daemon {
         let Some((row, dir)) = self.shelf_of(project) else {
             return Vec::new();
         };
-        conversations::archived_in(&dir, &row.path, SHELF)
+        conversations::archived_in(&dir, &row.path, &row.agent, SHELF)
             .into_iter()
             .map(|s| Archived {
                 id: s.id,

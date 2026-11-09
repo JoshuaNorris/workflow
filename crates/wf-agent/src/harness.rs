@@ -42,6 +42,10 @@ pub struct Harness {
     pub effort_flag: Option<&'static str>,
     pub permission_mode_flag: Option<&'static str>,
     pub resume_flag: Option<&'static str>,
+    /// The flag that names one of the agents a folder defines, so the session
+    /// is that agent rather than the CLI's plain self. `None` drops a plan's
+    /// agent like any other flag this CLI lacks.
+    pub agent_flag: Option<&'static str>,
     /// Whether a positional prompt may follow a `--` separator. Without it the
     /// first prompt has to be typed in after the session is up.
     pub positional_prompt: bool,
@@ -67,6 +71,7 @@ pub const CLAUDE_CODE: Harness = Harness {
     effort_flag: Some("--effort"),
     permission_mode_flag: Some("--permission-mode"),
     resume_flag: Some("--resume"),
+    agent_flag: Some("--agent"),
     positional_prompt: true,
     // Every worktree we cut is a directory it has not seen (T3).
     asks_about_new_directories: true,
@@ -140,6 +145,11 @@ pub struct Plan {
     pub permission_mode: Option<String>,
     /// Continue the session with `session_id` rather than start it.
     pub resume: bool,
+    /// The agent to be (`hanz`), or `None` for the CLI's plain self. **Said on
+    /// a resume too**: checked against the CLI (2.1.321), picking a
+    /// conversation up without it brings back the conversation and not the
+    /// agent, even though the transcript records which agent it was.
+    pub agent: Option<String>,
 }
 
 impl Default for Plan {
@@ -156,6 +166,7 @@ impl Default for Plan {
             effort: None,
             permission_mode: Some(LAUNCH_MODE.to_string()),
             resume: false,
+            agent: None,
         }
     }
 }
@@ -198,6 +209,7 @@ impl Harness {
         flag(self.model_flag, plan.model.as_deref());
         flag(self.effort_flag, plan.effort.as_deref());
         flag(self.permission_mode_flag, plan.permission_mode.as_deref());
+        flag(self.agent_flag, plan.agent.as_deref());
 
         // After a separator, so a prompt that begins with a dash is a prompt
         // rather than an unknown flag. Checked against the CLI: it takes the
@@ -483,6 +495,24 @@ mod tests {
     fn the_model_a_launch_asked_for_is_read_back_out_of_it() {
         let launch = local().launch(&Plan::default()).unwrap();
         assert_eq!(local().model_of(&launch).as_deref(), Some(LAUNCH_MODEL));
+    }
+
+    /// **An agent project's sessions are that agent, picked up again too.**
+    /// The CLI does not bring the agent back on a resume by itself, so a
+    /// resume that dropped the flag would reopen Hanz's conversation as plain
+    /// Claude.
+    #[test]
+    fn an_agent_is_named_on_a_start_and_on_a_resume() {
+        for resume in [false, true] {
+            let mut plan = plan();
+            plan.resume = resume;
+            plan.agent = Some("hanz".into());
+            let args = args(&local(), &plan);
+            let flags = args.iter().position(|a| a == "--").unwrap_or(args.len());
+            let at = args[..flags].iter().position(|a| a == "--agent");
+            assert_eq!(at.map(|i| args[i + 1].as_str()), Some("hanz"), "{args:?}");
+        }
+        assert!(!args(&local(), &plan()).iter().any(|a| a == "--agent"));
     }
 
     #[test]

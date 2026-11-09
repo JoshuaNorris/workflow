@@ -75,6 +75,21 @@ pub struct Who {
     pub ticket: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub priority: bool,
+    /// The agent the project talks to, or empty for an ordinary project.
+    /// Several agents can share a folder, so the folder alone is not the
+    /// project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent: String,
+}
+
+/// Which project a fact is about, for telling one project's time from
+/// another's: its folder, and the agent it talks to there.
+pub type Project = (String, String);
+
+impl Who {
+    pub fn project(&self) -> Project {
+        (self.path.clone(), self.agent.clone())
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -140,9 +155,9 @@ impl Rules {
     }
 }
 
-/// What a span is counted under: a project's folder, the ticket, and whether
-/// the work was in another app.
-type Key = (String, String, bool);
+/// What a span is counted under: a project (its folder and agent), the ticket,
+/// and whether the work was in another app.
+type Key = (Project, String, bool);
 
 /// One stretch of something being live, before it is cut to what the daemon
 /// actually saw.
@@ -175,7 +190,7 @@ pub fn tally(facts: &[Fact], from: u64, to: u64, now: u64, rules: &Rules) -> Vec
         if stop <= start {
             continue;
         }
-        let key = (raw.who.path.clone(), raw.who.ticket.clone(), raw.away);
+        let key = (raw.who.project(), raw.who.ticket.clone(), raw.away);
         let group = groups
             .entry(key)
             .or_insert_with(|| (raw.who.clone(), Vec::new()));
@@ -191,25 +206,25 @@ pub fn tally(facts: &[Fact], from: u64, to: u64, now: u64, rules: &Rules) -> Vec
 
     // Each project's time in another app, whatever the ticket, which its
     // sessions' own stretches give way to.
-    let mut elsewhere: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
-    for ((path, _, away), (_, stretches)) in &groups {
+    let mut elsewhere: HashMap<Project, Vec<(u64, u64)>> = HashMap::new();
+    for ((project, _, away), (_, stretches)) in &groups {
         if *away {
             elsewhere
-                .entry(path.clone())
+                .entry(project.clone())
                 .or_default()
                 .extend(stretches.iter().copied());
         }
     }
-    let elsewhere: HashMap<String, Vec<(u64, u64)>> = elsewhere
+    let elsewhere: HashMap<Project, Vec<(u64, u64)>> = elsewhere
         .into_iter()
-        .map(|(path, s)| (path, union(s)))
+        .map(|(project, s)| (project, union(s)))
         .collect();
 
     let mut spans = Vec::new();
-    for ((path, _, away), (who, stretches)) in groups {
+    for ((project, _, away), (who, stretches)) in groups {
         let mut stretches = union(stretches);
         if !away {
-            if let Some(cuts) = elsewhere.get(&path) {
+            if let Some(cuts) = elsewhere.get(&project) {
                 stretches = minus(&stretches, cuts);
             }
         }
@@ -224,11 +239,12 @@ pub fn tally(facts: &[Fact], from: u64, to: u64, now: u64, rules: &Rules) -> Vec
                     account: who.account.clone(),
                     ticket: who.ticket.clone(),
                     away,
+                    agent: who.agent.clone(),
                 });
             }
         }
     }
-    spans.sort_by(|a, b| (a.start, &a.path).cmp(&(b.start, &b.path)));
+    spans.sort_by(|a, b| (a.start, &a.path, &a.agent).cmp(&(b.start, &b.path, &b.agent)));
     spans
 }
 
@@ -269,7 +285,7 @@ fn coverage(facts: &[&Fact], now: u64, gap: u64) -> Vec<(u64, u64)> {
 fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
     let mut out = Vec::new();
     let mut busy: HashMap<u64, (u64, Who)> = HashMap::new();
-    let mut away: HashMap<String, (u64, Who)> = HashMap::new();
+    let mut away: HashMap<Project, (u64, Who)> = HashMap::new();
     let mut looks: HashMap<u64, (u64, Who)> = HashMap::new();
     let close = |out: &mut Vec<Raw>, (start, who): (u64, Who), end: u64, away: bool| {
         out.push(Raw {
@@ -329,10 +345,10 @@ fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
                 }
             }
             (Kind::Away, Some(who)) => {
-                away.entry(who.path.clone()).or_insert((f.t, who.clone()));
+                away.entry(who.project()).or_insert((f.t, who.clone()));
             }
             (Kind::Back, Some(who)) => {
-                if let Some(open) = away.remove(&who.path) {
+                if let Some(open) = away.remove(&who.project()) {
                     close(&mut out, open, f.t, true);
                 }
             }

@@ -4,6 +4,8 @@
 //! meaning: how to launch the harness CLI, what it is doing right now, the
 //! worktree it works in, and how to say something to it while it runs.
 //!
+//! * [`agents`] — the agents a folder defines for `claude --agent`, so one can
+//!   be checked for before a project is made of it.
 //! * [`conversations`] — the conversations the CLI has kept for a folder,
 //!   listed off the disk, however they were started.
 //! * [`harness`] — what a harness is, and how its argv is built. One entry,
@@ -29,6 +31,7 @@
 //! [`status::Machine::progress`] takes.
 
 pub mod accounts;
+pub mod agents;
 pub mod conversations;
 pub mod harness;
 pub mod hooks;

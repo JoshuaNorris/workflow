@@ -32,6 +32,7 @@ fn world() -> Vec<Entity> {
             later: false,
             priority: false,
             elsewhere: 0,
+            agent: String::new(),
         }),
         Entity::Worktree(Worktree {
             id: WORKTREE,
@@ -112,7 +113,38 @@ fn a_folder_is_typed_in_and_the_daemon_is_asked_to_register_it() {
     app.feed(&[Key::Enter]);
 
     assert!(
-        requests(&app).contains(&Request::AddProject { path: other.into() }),
+        requests(&app).contains(&Request::AddProject {
+            path: other.into(),
+            agent: String::new()
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+/// **A folder can be added as one of its agents' project**: the second field
+/// names the agent, and the daemon is asked for that project rather than the
+/// folder's ordinary one.
+#[test]
+fn an_agent_typed_under_the_folder_asks_for_that_agents_project() {
+    let mut app = app();
+    app.feed(&[Key::Char('a')]);
+    assert!(app.overlay_shows("agent"), "{}", app.dump());
+    let other = if cfg!(windows) {
+        "C:/code/pennyworth"
+    } else {
+        "/code/pennyworth"
+    };
+    type_in(&mut app, other);
+    app.feed(&[Key::Tab]);
+    type_in(&mut app, " hanz ");
+    app.feed(&[Key::Enter]);
+
+    assert!(
+        requests(&app).contains(&Request::AddProject {
+            path: other.into(),
+            agent: "hanz".into()
+        }),
         "{:?}",
         requests(&app)
     );
@@ -132,7 +164,10 @@ fn a_path_pasted_with_quotes_round_it_is_still_that_path() {
     app.feed(&[Key::Enter]);
 
     assert!(
-        requests(&app).contains(&Request::AddProject { path: other.into() }),
+        requests(&app).contains(&Request::AddProject {
+            path: other.into(),
+            agent: String::new()
+        }),
         "{:?}",
         requests(&app)
     );
@@ -160,6 +195,7 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         later: false,
         priority: false,
         elsewhere: 0,
+        agent: String::new(),
     }));
     app.send(Msg::Daemon(Event::Added { project: second }));
     app.send(Msg::Daemon(Event::Snapshot { entities: world }));
@@ -531,6 +567,7 @@ fn project_named(id: u64, name: &str) -> Entity {
         later: false,
         priority: false,
         elsewhere: 0,
+        agent: String::new(),
     })
 }
 
@@ -754,6 +791,7 @@ fn t_puts_the_project_away_for_later_and_t_again_brings_it_back() {
         later: false,
         priority: false,
         elsewhere: 0,
+        agent: String::new(),
     }))));
     app.draw();
     assert!(app.shows("-- later --"), "{}", app.dump());

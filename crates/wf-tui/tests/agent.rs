@@ -43,6 +43,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             later: false,
             priority: false,
             elsewhere: 0,
+            agent: String::new(),
         }),
         Entity::Worktree(Worktree {
             id: OURS,
@@ -418,6 +419,7 @@ fn a_session_in_auto_mode_says_so() {
                 later: false,
                 priority: false,
                 elsewhere: 0,
+                agent: String::new(),
             }),
             Entity::Session(Session {
                 id: IN_THE_PROJECT,
@@ -512,6 +514,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 later: false,
                 priority: false,
                 elsewhere: 0,
+                agent: String::new(),
             }),
             Entity::Session(Session {
                 id: IN_THE_PROJECT,
@@ -551,6 +554,7 @@ fn sessions_on(models: &[(&str, Option<&str>)]) -> Vec<Entity> {
         later: false,
         priority: false,
         elsewhere: 0,
+        agent: String::new(),
     })];
     for (n, (name, model)) in models.iter().enumerate() {
         all.push(Entity::Session(Session {

@@ -57,6 +57,23 @@ impl Daemon {
             .ok_or_else(|| io::Error::other("that project is no longer in the list"))?;
         let from = PathBuf::from(&row.path);
         let to = destination(&from, to)?;
+        // **One folder, one row to move it from.** A folder that is also an
+        // agent's project, or several, would leave the others at a path that
+        // is no longer there — and moving them all from one row is moving
+        // projects the person did not pick.
+        let sharing: Vec<String> = self
+            .projects()
+            .into_iter()
+            .filter(|p| p.id != project && same_path(&p.path, &from))
+            .map(|p| p.name)
+            .collect();
+        if !sharing.is_empty() {
+            return Err(io::Error::other(format!(
+                "{} is also {} in the list; forget those first, then move it",
+                from.display(),
+                sharing.join(", ")
+            )));
+        }
         self.nothing_running_in(project)?;
         let linked = linked_checkouts(&from)?;
 
@@ -95,7 +112,13 @@ impl Daemon {
             })
             .collect();
         let path = to.display().to_string();
-        self.rehome(project, &path, &name_of(&to), &checkouts);
+        // An agent's project is called after the agent, wherever it lives.
+        let name = if row.agent.is_empty() {
+            name_of(&to)
+        } else {
+            row.name.clone()
+        };
+        self.rehome(project, &path, &name, &checkouts);
         self.keep_account(project, &row.account, &path);
         drop(settling);
 

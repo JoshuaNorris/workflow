@@ -33,6 +33,14 @@ impl Daemon {
     /// should find its project, not grow a second one. Whether that counts as
     /// news for the person who asked is decided where the asking is.
     pub fn add_project(&self, path: &Path) -> io::Result<EntityId> {
+        self.add_project_as(path, "")
+    }
+
+    /// The same, as the project of one of the agents the folder defines — or
+    /// an ordinary one, for an empty `agent`. Refused, naming the ones it does
+    /// define, for an agent the folder does not: the CLI would otherwise start
+    /// every session there as something that does not exist.
+    pub fn add_project_as(&self, path: &Path, agent: &str) -> io::Result<EntityId> {
         let path = tidy(path)?;
         if !path.is_dir() {
             return Err(io::Error::other(format!(
@@ -40,10 +48,29 @@ impl Daemon {
                 path.display()
             )));
         }
-        if let Some(already) = self.project_at(&path) {
+        let agent = agent.trim();
+        if !agent.is_empty() {
+            let defined = wf_agent::agents::in_folder(&path);
+            if !defined.iter().any(|d| d.name == agent) {
+                let names: Vec<String> = defined.into_iter().map(|d| d.name).collect();
+                return Err(io::Error::other(if names.is_empty() {
+                    format!("{} defines no agents", path.display())
+                } else {
+                    format!(
+                        "{} has no agent called {agent}; it has {}",
+                        path.display(),
+                        names.join(", ")
+                    )
+                }));
+            }
+        }
+        if let Some(already) = self.project_as(&path, agent) {
             return Ok(already);
         }
-        let name = name_of(&path);
+        let name = match agent {
+            "" => name_of(&path),
+            agent => wf_agent::agents::title_of(agent),
+        };
         let text = path.display().to_string();
         let id = self.insert(|id| {
             Entity::Project(Project {
@@ -56,6 +83,7 @@ impl Daemon {
                 later: false,
                 priority: false,
                 elsewhere: 0,
+                agent: agent.to_string(),
             })
         });
         self.follow_accounts_file(id);
@@ -66,15 +94,28 @@ impl Daemon {
         Ok(id)
     }
 
-    /// The project on this folder, if there is one.
+    /// The ordinary project on this folder, if there is one.
     pub fn project_at(&self, path: &Path) -> Option<EntityId> {
+        self.project_as(path, "")
+    }
+
+    /// The project on this folder for `agent`, or the ordinary one for an
+    /// empty `agent`. A folder can be several projects, one per agent.
+    pub fn project_as(&self, path: &Path, agent: &str) -> Option<EntityId> {
         let path = tidy(path).unwrap_or_else(|_| path.to_path_buf());
         self.with_world(|entities| {
             entities.iter().find_map(|e| match e {
-                Entity::Project(p) if same_path(&p.path, &path) => Some(p.id),
+                Entity::Project(p) if same_path(&p.path, &path) && p.agent == agent => Some(p.id),
                 _ => None,
             })
         })
+    }
+
+    /// The agent a project talks to, or `None` for an ordinary one.
+    pub(crate) fn agent_of(&self, project: EntityId) -> Option<String> {
+        self.project_row(project)
+            .map(|p| p.agent)
+            .filter(|agent| !agent.is_empty())
     }
 
     /// Every project, as a row.
@@ -264,9 +305,15 @@ impl Daemon {
         // a tree that lies and a "put away" that is accepted from one row and
         // refused from the other. Rows we cut ourselves are kept either way:
         // they are in the list above, which is what decides removals.
-        if !found
-            .first()
-            .is_some_and(|main| same_path(&row.path, &main.path))
+        //
+        // **Nor does an agent's project.** It is its folder seen through one
+        // agent, beside the folder's ordinary project; the checkouts belong to
+        // that one, and listing them again under every agent is the same
+        // directories under several projects.
+        if !row.agent.is_empty()
+            || !found
+                .first()
+                .is_some_and(|main| same_path(&row.path, &main.path))
         {
             return;
         }

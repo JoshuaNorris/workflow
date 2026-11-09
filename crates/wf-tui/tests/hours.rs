@@ -27,6 +27,7 @@ fn app() -> App {
             later: false,
             priority: false,
             elsewhere: 0,
+            agent: String::new(),
         })],
     }));
     app.draw();
@@ -52,6 +53,7 @@ fn span(project: &str, account: &str, ticket: &str, start: u64, mins: u64) -> Sp
         account: account.into(),
         ticket: ticket.into(),
         away: false,
+        agent: String::new(),
     }
 }
 

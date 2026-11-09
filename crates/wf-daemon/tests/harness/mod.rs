@@ -69,6 +69,7 @@ pub fn quiet_shell() -> Harness {
         effort_flag: None,
         permission_mode_flag: None,
         resume_flag: None,
+        agent_flag: None,
         positional_prompt: false,
         // Nothing invented by a test ever reaches the CLI's own config.
         asks_about_new_directories: false,
@@ -84,6 +85,7 @@ pub fn flagged_shell() -> Harness {
     Harness {
         permission_mode_flag: Some("--permission-mode"),
         resume_flag: Some("--resume"),
+        agent_flag: None,
         ..quiet_shell()
     }
 }

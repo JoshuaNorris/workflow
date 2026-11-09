@@ -41,6 +41,7 @@ fn project() -> Entity {
         later: false,
         priority: false,
         elsewhere: 0,
+        agent: String::new(),
     })
 }
 

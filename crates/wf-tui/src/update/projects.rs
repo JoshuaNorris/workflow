@@ -32,15 +32,27 @@ pub fn add(m: &mut Model) {
         None => "folder — a path on this machine".to_string(),
         Some(first) => format!("folder — a path on this machine, or {first}:/path there"),
     };
-    let form = Form::new("add a project", vec![Field::new(label)], move |values| {
+    // A second, optional field makes the folder one of its agents' projects
+    // — `hanz` for what `claude --agent hanz` starts there. Which agents the
+    // folder has is the daemon's to check, because the folder may be on
+    // another machine; one it does not have comes back naming the ones it does.
+    let fields = vec![
+        Field::new(label),
+        Field::new("agent — optional, one the folder defines (hanz)"),
+    ];
+    let form = Form::new("add a project", fields, move |values| {
         let typed = values.first().map(|p| unquote(p)).unwrap_or_default();
         let path = if crate::hosts::split_path(&hosts, &typed).is_some() {
             typed
         } else {
             here(&typed, std::env::current_dir().ok())
         };
+        let agent = values
+            .get(1)
+            .map(|a| a.trim().to_string())
+            .unwrap_or_default();
         // Nothing typed, nothing sent.
-        (!path.is_empty()).then_some(Effect::Send(Request::AddProject { path }))
+        (!path.is_empty()).then_some(Effect::Send(Request::AddProject { path, agent }))
     });
     m.overlays.push(Box::new(form));
 }

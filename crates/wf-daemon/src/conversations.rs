@@ -234,6 +234,16 @@ impl Daemon {
                 None => conversations::list(&project.path, &mut cache),
             }
         };
+        // **One folder, several projects.** An agent's project lists the
+        // conversations had as that agent, and the folder's ordinary project
+        // the ones had with no agent at all — whether this app started them or
+        // a terminal did, because the transcript says which. Filtered before
+        // anything below sees the list, so a conversation another project
+        // lists is, to this one, not on disk at all.
+        let found: Vec<conversations::Found> = found
+            .into_iter()
+            .filter(|f| f.agent.as_deref().unwrap_or_default() == project.agent)
+            .collect();
         let archiving = self.archiving.lock().expect("archiving lock").clone();
         // Ours already: launched here, with this id. Taken as a copy so no lock
         // is held while the rows are changed (the order `agents` is held in is
@@ -486,6 +496,82 @@ mod tests {
             let base: &Path = self.config.parent().unwrap();
             let _ = std::fs::remove_dir_all(base);
         }
+    }
+
+    /// **One folder, a project per agent.** A conversation had as Hanz is
+    /// listed under Hanz's project and nowhere else, one with no agent under
+    /// the folder's ordinary project — wherever either was started, because
+    /// the transcript is what says.
+    #[test]
+    fn an_agents_conversations_are_listed_under_its_project_alone() {
+        let s = Setup::new("agents");
+        let agents = s.folder.join(".claude").join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("hanz.md"),
+            "---
+name: hanz
+---
+You are Hanz.",
+        )
+        .unwrap();
+        let hanz = s
+            .daemon
+            .add_project_as(&s.folder, "hanz")
+            .expect("Hanz's project");
+        assert_ne!(hanz, s.project, "a second project on the same folder");
+        assert_eq!(s.daemon.project_row_of(hanz).unwrap().name, "Hanz");
+
+        s.write("plain", "fix the flaky test");
+        let with_hanz = [
+            r#"{"type":"agent-setting","agentSetting":"hanz","sessionId":"x"}"#,
+            r#"{"type":"user","message":{"role":"user","content":"plan my meals"}}"#,
+        ]
+        .join(
+            "
+",
+        );
+        std::fs::write(s.transcripts().join("withhanz.jsonl"), with_hanz).unwrap();
+        s.daemon.scan_conversations();
+
+        let mut rows: Vec<_> = s.rows().into_iter().map(|r| (r.name, r.parent)).collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                ("fix the flaky test".into(), s.project),
+                ("plan my meals".into(), hanz),
+            ]
+        );
+        s.clean_up();
+    }
+
+    #[test]
+    fn an_agent_the_folder_does_not_define_is_refused_by_name() {
+        let s = Setup::new("no-agent");
+        let none = s
+            .daemon
+            .add_project_as(&s.folder, "hanz")
+            .expect_err("no agents");
+        assert!(none.to_string().contains("defines no agents"), "{none}");
+
+        let agents = s.folder.join(".claude").join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("hanz.md"),
+            "---
+name: hanz
+---
+",
+        )
+        .unwrap();
+        let wrong = s
+            .daemon
+            .add_project_as(&s.folder, "hans")
+            .expect_err("a typo");
+        assert!(wrong.to_string().contains("it has hanz"), "{wrong}");
+        assert_eq!(s.daemon.projects().len(), 1, "nothing was added");
+        s.clean_up();
     }
 
     #[test]
@@ -827,6 +913,7 @@ mod tests {
             effort_flag: None,
             permission_mode_flag: None,
             resume_flag: None,
+            agent_flag: None,
             positional_prompt: false,
             asks_about_new_directories: false,
             extra_args: if cfg!(windows) {

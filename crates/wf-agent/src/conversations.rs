@@ -46,6 +46,10 @@ pub struct Found {
     /// (`claude-opus-5-5`). `None` before the first reply. The latest rather
     /// than the first, because `/model` changes it partway through.
     pub model: Option<String>,
+    /// The agent it was started as (`claude --agent hanz`), from the
+    /// transcript's own record of it. `None` for a conversation with the CLI's
+    /// plain self.
+    pub agent: Option<String>,
     /// The process that has it open, if the CLI's registry names one. Whether
     /// that process is still there is for the caller to ask; this layer holds
     /// no handle to a process and the registry keeps stale entries.
@@ -79,11 +83,14 @@ pub struct Proc {
 /// A title, and whether a person chose it.
 type Title = (String, bool);
 
+/// What one read of a transcript gives: a title, the latest model, the agent.
+type Read = (Option<Title>, Option<String>, Option<String>);
+
 /// What was worked out about each transcript, and what it was worked out from,
 /// so a file that has not been written to is not read again.
 #[derive(Default)]
 pub struct Cache {
-    seen: HashMap<PathBuf, (SystemTime, u64, Option<Title>, Option<String>)>,
+    seen: HashMap<PathBuf, (SystemTime, u64, Read)>,
 }
 
 /// The directory the CLI keeps its state in: `CLAUDE_CONFIG_DIR`, else `.claude`
@@ -151,21 +158,20 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
         let (Ok(modified), len) = (meta.modified(), meta.len()) else {
             continue;
         };
-        let (title, model) = match cache.seen.get(&path) {
-            Some((at, size, title, model)) if *at == modified && *size == len => {
-                (title.clone(), model.clone())
-            }
+        let read: Read = match cache.seen.get(&path) {
+            Some((at, size, read)) if *at == modified && *size == len => read.clone(),
             _ => match std::fs::read(&path) {
                 Ok(bytes) => {
                     let text = String::from_utf8_lossy(&bytes);
-                    (named_title_of(&text), model_of(&text))
+                    (named_title_of(&text), model_of(&text), agent_of(&text))
                 }
-                Err(_) => (None, None),
+                Err(_) => (None, None, None),
             },
         };
         cache
             .seen
-            .insert(path.clone(), (modified, len, title.clone(), model.clone()));
+            .insert(path.clone(), (modified, len, read.clone()));
+        let (title, model, agent) = read;
         still_there.push(path);
         let Some((title, named)) = title else {
             continue;
@@ -186,6 +192,7 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
             model,
+            agent,
         });
     }
     // An archived transcript is a file that has gone, and its entry with it.
@@ -339,6 +346,29 @@ pub fn model_of(transcript: &str) -> Option<String> {
         })
 }
 
+/// Which agent a conversation runs as, from its transcript: the CLI writes an
+/// `agent-setting` line naming it (checked against 2.1.321 — first, and again
+/// later). The last one, so a conversation picked up as another agent is that
+/// agent now. `None` where there is no such line: the CLI's plain self.
+///
+/// Only a line that *is* one counts. Text that merely mentions one — a
+/// tool's output quoting another transcript — sits inside a string, where its
+/// quotes are escaped and the cheap test does not match it.
+pub fn agent_of(transcript: &str) -> Option<String> {
+    transcript
+        .lines()
+        .rev()
+        .filter(|line| line.contains("\"type\":\"agent-setting\""))
+        .find_map(|line| {
+            let value: Value = serde_json::from_str(line).ok()?;
+            if value.get("type")?.as_str()? != "agent-setting" {
+                return None;
+            }
+            let agent = value.get("agentSetting")?.as_str()?.trim();
+            (!agent.is_empty()).then(|| agent.to_string())
+        })
+}
+
 fn string_at(line: &str, key: &str) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
     let text = value.get(key)?.as_str()?.trim();
@@ -375,6 +405,28 @@ fn one_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_conversation_knows_which_agent_it_was_started_as() {
+        let setting = |name: &str| {
+            format!(r#"{{"type":"agent-setting","agentSetting":"{name}","sessionId":"x"}}"#)
+        };
+        let t = [setting("hanz"), user("plan my week"), setting("hanz")].join(
+            "
+",
+        );
+        assert_eq!(agent_of(&t).as_deref(), Some("hanz"));
+        assert_eq!(agent_of(&user("hello")), None);
+        // A transcript that quotes another one is not that agent.
+        let quoted = format!(
+            r#"{{"type":"user","message":{{"content":{}}}}}"#,
+            serde_json::to_string(&setting("probe")).unwrap()
+        );
+        assert_eq!(agent_of(&quoted), None);
+        // The session's title is not its agent.
+        let title = r#"{"type":"agent-name","agentName":"hanz","sessionId":"x"}"#;
+        assert_eq!(agent_of(title), None);
+    }
 
     fn user(text: &str) -> String {
         format!(
@@ -526,15 +578,15 @@ mod tests {
             .set_modified(later)
             .unwrap();
 
-        let listed = archived_in(&config, folder, 10);
+        let listed = archived_in(&config, folder, "", 10);
         let ids: Vec<_> = listed.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["bbb", "aaa"], "newest first, untitled left out");
         assert_eq!(
-            archived_in(&config, folder, 1).len(),
+            archived_in(&config, folder, "", 1).len(),
             1,
             "and no more than asked"
         );
-        assert!(archived_in(&config, r"C:\work\other", 10).is_empty());
+        assert!(archived_in(&config, r"C:\work\other", "", 10).is_empty());
 
         assert!(unarchive_in(&config, folder, "aaa").unwrap());
         let kept = config.join("projects").join(slug(folder));

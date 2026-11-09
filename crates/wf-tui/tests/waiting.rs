@@ -50,6 +50,7 @@ fn app() -> App {
                 later: false,
                 priority: false,
                 elsewhere: 0,
+                agent: String::new(),
             }),
             row(DONE, "finished one", status::FINISHED_UNREAD, false, 300),
             row(SAVED, "saved one", status::PAST, false, 200),

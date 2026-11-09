@@ -60,14 +60,15 @@ impl Router {
 impl Outbox for Router {
     fn send(&mut self, req: Request) {
         match req {
-            Request::AddProject { path } => match super::split_path(&self.names, &path) {
+            Request::AddProject { path, agent } => match super::split_path(&self.names, &path) {
                 Some((host, there)) => self.to(
                     host,
                     Request::AddProject {
                         path: there.to_string(),
+                        agent,
                     },
                 ),
-                None => self.to(LOCAL, Request::AddProject { path }),
+                None => self.to(LOCAL, Request::AddProject { path, agent }),
             },
             Request::OrderProjects { order } => {
                 let mut per: Vec<Vec<EntityId>> = vec![Vec::new(); self.links.len()];
@@ -180,20 +181,24 @@ mod tests {
         let (mut r, local, remote) = router();
         r.send(Request::AddProject {
             path: "box:/home/josh/app".into(),
+            agent: "hanz".into(),
         });
         r.send(Request::AddProject {
             path: r"C:\code\app".into(),
+            agent: String::new(),
         });
         assert_eq!(
             remote.take(),
             [Request::AddProject {
-                path: "/home/josh/app".into()
+                path: "/home/josh/app".into(),
+                agent: "hanz".into(),
             }]
         );
         assert_eq!(
             local.take(),
             [Request::AddProject {
-                path: r"C:\code\app".into()
+                path: r"C:\code\app".into(),
+                agent: String::new(),
             }]
         );
     }
