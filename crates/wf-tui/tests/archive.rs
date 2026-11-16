@@ -32,6 +32,7 @@ fn project(id: EntityId, name: &str, archived: bool) -> Entity {
         later: false,
         archived,
         priority: false,
+        muted: false,
         elsewhere: 0,
         agent: String::new(),
     })
@@ -54,6 +55,7 @@ fn app(old_archived: bool) -> App {
                 permission_mode: None,
                 model: None,
                 waiting: false,
+                muted: false,
                 updated: 100,
             }),
         ],

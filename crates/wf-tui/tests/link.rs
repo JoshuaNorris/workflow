@@ -41,6 +41,7 @@ fn project() -> Entity {
         later: false,
         archived: false,
         priority: false,
+        muted: false,
         elsewhere: 0,
         agent: String::new(),
     })
@@ -55,6 +56,7 @@ fn session(id: EntityId, name: &str, status: &str) -> Entity {
         permission_mode: None,
         model: None,
         waiting: false,
+        muted: false,
         // The list is newest first, so the earlier row is dated later: these
         // tests read "first" and "second" top to bottom.
         updated: 100 - id.0,

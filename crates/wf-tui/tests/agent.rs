@@ -43,6 +43,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             later: false,
             archived: false,
             priority: false,
+            muted: false,
             elsewhere: 0,
             agent: String::new(),
         }),
@@ -68,6 +69,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             permission_mode: Some("acceptEdits".into()),
             model: None,
             waiting: false,
+            muted: false,
             updated: 0,
         }),
         Entity::Session(Session {
@@ -78,6 +80,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             permission_mode: None,
             model: None,
             waiting: false,
+            muted: false,
             updated: 0,
         }),
         Entity::Session(Session {
@@ -88,6 +91,7 @@ fn world_with(isolated: bool) -> Vec<Entity> {
             permission_mode: None,
             model: None,
             waiting: false,
+            muted: false,
             updated: 0,
         }),
     ]
@@ -334,6 +338,7 @@ fn the_session_this_client_started_is_the_one_it_ends_up_on() {
         permission_mode: None,
         model: None,
         waiting: false,
+        muted: false,
         updated: 0,
     }))));
     app.draw();
@@ -420,6 +425,7 @@ fn a_session_in_auto_mode_says_so() {
                 later: false,
                 archived: false,
                 priority: false,
+                muted: false,
                 elsewhere: 0,
                 agent: String::new(),
             }),
@@ -431,6 +437,7 @@ fn a_session_in_auto_mode_says_so() {
                 permission_mode: Some("auto".into()),
                 model: None,
                 waiting: false,
+                muted: false,
                 updated: 0,
             }),
         ],
@@ -516,6 +523,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 later: false,
                 archived: false,
                 priority: false,
+                muted: false,
                 elsewhere: 0,
                 agent: String::new(),
             }),
@@ -527,6 +535,7 @@ fn an_unfamiliar_mode_is_cut_to_fit_rather_than_dropped() {
                 permission_mode: Some("someUnheardOfMode".into()),
                 model: None,
                 waiting: false,
+                muted: false,
                 updated: 0,
             }),
         ],
@@ -557,6 +566,7 @@ fn sessions_on(models: &[(&str, Option<&str>)]) -> Vec<Entity> {
         later: false,
         archived: false,
         priority: false,
+        muted: false,
         elsewhere: 0,
         agent: String::new(),
     })];
@@ -569,6 +579,7 @@ fn sessions_on(models: &[(&str, Option<&str>)]) -> Vec<Entity> {
             permission_mode: None,
             model: model.map(str::to_string),
             waiting: false,
+            muted: false,
             updated: 0,
         }));
     }

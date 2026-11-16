@@ -341,6 +341,7 @@ impl Daemon {
                             permission_mode: None,
                             model: f.model.clone(),
                             waiting,
+                            muted: self.is_muted(&f.id),
                             updated: f.updated,
                         })
                     });
@@ -361,6 +362,7 @@ impl Daemon {
                 self.remove_entity(id);
                 if !launched.contains(&uuid) && !found.iter().any(|f| f.id == uuid) {
                     self.forget_waiting(&uuid);
+                    self.forget_muted(&uuid);
                     self.put_away.lock().expect("put-away lock").insert(uuid);
                 }
             }

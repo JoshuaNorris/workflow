@@ -177,6 +177,9 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
     if let Some(away) = elsewhere(row, m) {
         badges.insert(0, Span::styled(away, m.theme.style(Role::Accent)));
     }
+    if is_muted(row, m) {
+        badges.push(Span::styled("muted", m.theme.style(Role::Dim)));
+    }
     // Badges are the harness's, so they keep their room and the label gives way
     // — a tag that says which model is running is useless cut in half, while a
     // session name reads fine with its tail missing. **Up to a point.** Past
@@ -323,6 +326,13 @@ fn is_priority(row: &Row, m: &Model) -> bool {
         && m.world
             .project(EntityId(m.tree.node(row.id).key))
             .is_some_and(|p| p.priority)
+}
+
+/// Whether this row is a session or project somebody muted. The one thing
+/// muting shows: everything else about the row is drawn as it always is.
+fn is_muted(row: &Row, m: &Model) -> bool {
+    matches!(row.kind, NodeKind::Project | NodeKind::Session)
+        && m.world.is_muted(EntityId(m.tree.node(row.id).key))
 }
 
 fn label_style(

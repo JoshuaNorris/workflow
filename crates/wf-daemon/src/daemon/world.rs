@@ -100,7 +100,7 @@ impl Daemon {
     /// The conversation a session row stands for: the one this daemon launched
     /// for it, or the one it found on disk. None for anything that is not a
     /// conversation.
-    fn conversation_of(&self, id: EntityId) -> Option<String> {
+    pub(super) fn conversation_of(&self, id: EntityId) -> Option<String> {
         let launched = self
             .agents
             .lock()
@@ -412,6 +412,14 @@ impl Daemon {
             .cloned()
             .collect();
         saved.waiting.sort();
+        saved.muted = self
+            .muted
+            .lock()
+            .expect("muted lock")
+            .iter()
+            .cloned()
+            .collect();
+        saved.muted.sort();
         self.store.save(&saved);
     }
 }
@@ -442,6 +450,7 @@ mod tests {
                 model: None,
                 updated: 0,
                 waiting: false,
+                muted: false,
             })
         })
     }

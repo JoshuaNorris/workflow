@@ -69,6 +69,11 @@ const DEFAULT: &[Binding] = &[
     // "I am waiting on this". It only flips a mark on the row under the cursor
     // and `w` again flips it back, so a mistyped one costs one more press.
     bind(KeyChord::char('w'), Action::Waiting),
+    // Muting. A letter, by the rule below: no arrow says "stop ringing for
+    // this". `s` for silence, because `m` already picks a project up. It only
+    // flips a mark, on the session under the cursor or else its project, and
+    // `s` again flips it back.
+    bind(KeyChord::char('s'), Action::Mute),
     // Putting a project away for later. A letter, by the rule below: no arrow
     // says "not this week", and `t` is for "this week": it moves the project
     // between "this week" and later. It only moves it between the lines, and

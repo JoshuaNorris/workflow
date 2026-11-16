@@ -22,6 +22,7 @@ use crate::daemon::Daemon;
 use crate::session::{Session, Watching};
 
 mod answer;
+mod marks;
 use answer::{add_project, answer, in_background, report_time, trouble};
 
 /// The shortest gap between two screen frames to one client. A child printing
@@ -290,33 +291,18 @@ impl Connection {
                 }
                 true
             }
-            Request::SetWaiting { session, on } => {
-                if !self.daemon.set_waiting(session, on) {
-                    let message = "that session is no longer there".to_string();
-                    return self.out.send(Event::Error { message }).await.is_ok();
-                }
-                true
-            }
             Request::OrderProjects { order } => {
                 self.daemon.order_projects(&order);
                 true
             }
-            // A mark on a project: answered only when there is no project.
-            Request::SetLater { project, on }
-            | Request::SetPriority { project, on }
-            | Request::SetElsewhere { project, on }
-            | Request::SetIsolated { project, on } => {
-                let found = match req {
-                    Request::SetLater { .. } => self.daemon.set_later(project, on),
-                    Request::SetPriority { .. } => self.daemon.set_priority(project, on),
-                    Request::SetElsewhere { .. } => {
-                        let now = wf_core::clock::now_ms();
-                        self.daemon.set_elsewhere(project, on, now)
-                    }
-                    _ => self.daemon.set_isolated(project, on),
-                };
-                if !found {
-                    let message = "that project is no longer in the list".to_string();
+            // A mark on a row: answered only when the row is not there.
+            Request::SetWaiting { .. }
+            | Request::SetMuted { .. }
+            | Request::SetLater { .. }
+            | Request::SetPriority { .. }
+            | Request::SetElsewhere { .. }
+            | Request::SetIsolated { .. } => {
+                if let Err(message) = marks::mark(&self.daemon, &req) {
                     return self.out.send(Event::Error { message }).await.is_ok();
                 }
                 true

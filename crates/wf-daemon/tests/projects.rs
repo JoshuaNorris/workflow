@@ -796,6 +796,24 @@ fn an_archived_project_is_still_archived_after_the_daemon_restarts() {
 }
 
 #[test]
+fn a_muted_project_is_still_muted_after_the_daemon_restarts() {
+    let at = scratch("muted");
+    let first_repo = repo(&at);
+    let state = at.join("state.json");
+
+    let first = Daemon::with_store(Arc::new(Json::at(&state)));
+    let a = first.add_project(&first_repo).expect("a project");
+    assert!(first.set_muted(a, true));
+    drop(first);
+
+    let second = Daemon::with_store(Arc::new(Json::at(&state)));
+    let muted = |d: &Arc<Daemon>| d.projects().into_iter().any(|p| p.id == a && p.muted);
+    assert!(muted(&second), "and it is still muted after a restart");
+    assert!(second.set_muted(a, false));
+    assert!(!muted(&second));
+}
+
+#[test]
 fn a_project_marked_top_priority_is_still_marked_after_the_daemon_restarts() {
     let at = scratch("priority");
     let first_repo = repo(&at);

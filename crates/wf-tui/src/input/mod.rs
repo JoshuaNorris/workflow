@@ -235,6 +235,9 @@ pub enum Action {
     /// `w`: mark the selected session as waiting on something outside the app,
     /// or take the mark off again.
     Waiting,
+    /// `s`: mute the selected session, or the project the cursor is in, so it
+    /// makes no sound; or unmute it.
+    Mute,
     /// `t`: put the project the cursor is in below the second line, as one
     /// for later, or bring it back up.
     Later,
@@ -313,6 +316,7 @@ impl Action {
             Action::Archive => "archive, or bring a project back",
             Action::Unarchive => "bring back an archived conversation",
             Action::Waiting => "mark as waiting",
+            Action::Mute => "mute or unmute a session or project",
             Action::Later => "move a project to later, or back",
             Action::Priority => "mark a project as top priority, or not",
             Action::Elsewhere => "working on a project in another app, or not",

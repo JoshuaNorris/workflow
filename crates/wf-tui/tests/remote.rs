@@ -271,6 +271,7 @@ fn a_host_s_snapshot_and_link_are_its_own() {
             later: false,
             archived: false,
             priority: false,
+            muted: false,
             elsewhere: 0,
             agent: String::new(),
         })
@@ -285,6 +286,7 @@ fn a_host_s_snapshot_and_link_are_its_own() {
             model: None,
             updated: 0,
             waiting: false,
+            muted: false,
         })
     };
     let tagged = |e: Entity| match wf_tui::hosts::ids::tag_event(Event::Upserted(e), 1) {

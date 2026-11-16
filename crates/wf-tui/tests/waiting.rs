@@ -30,6 +30,7 @@ fn row(id: EntityId, name: &str, state: &str, waiting: bool, updated: u64) -> En
         permission_mode: None,
         model: None,
         waiting,
+        muted: false,
         updated,
     })
 }
@@ -50,6 +51,7 @@ fn app() -> App {
                 later: false,
                 archived: false,
                 priority: false,
+                muted: false,
                 elsewhere: 0,
                 agent: String::new(),
             }),

@@ -246,6 +246,7 @@ mod tests {
                 later: false,
                 archived: false,
                 priority: true,
+                muted: false,
                 elsewhere: 0,
                 agent: String::new(),
             })
@@ -269,6 +270,7 @@ mod tests {
                 model: None,
                 updated: 0,
                 waiting: false,
+                muted: false,
             })
         });
         daemon.set_status(session, status::RUNNING);
@@ -320,6 +322,7 @@ mod tests {
                 later: false,
                 archived: false,
                 priority: false,
+                muted: false,
                 elsewhere: 0,
                 agent: String::new(),
             })

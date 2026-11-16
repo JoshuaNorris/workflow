@@ -32,6 +32,7 @@ fn world() -> Vec<Entity> {
             later: false,
             archived: false,
             priority: false,
+            muted: false,
             elsewhere: 0,
             agent: String::new(),
         }),
@@ -50,6 +51,7 @@ fn world() -> Vec<Entity> {
             permission_mode: None,
             model: None,
             waiting: false,
+            muted: false,
             updated: 0,
         }),
     ]
@@ -196,6 +198,7 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         later: false,
         archived: false,
         priority: false,
+        muted: false,
         elsewhere: 0,
         agent: String::new(),
     }));
@@ -554,6 +557,7 @@ fn session_in(id: u64, parent: EntityId, name: &str, status: &str, waiting: bool
         permission_mode: None,
         model: None,
         waiting,
+        muted: false,
         updated: 0,
     })
 }
@@ -569,6 +573,7 @@ fn project_named(id: u64, name: &str) -> Entity {
         later: false,
         archived: false,
         priority: false,
+        muted: false,
         elsewhere: 0,
         agent: String::new(),
     })
@@ -794,6 +799,7 @@ fn t_puts_the_project_away_for_later_and_t_again_brings_it_back() {
         later: false,
         archived: false,
         priority: false,
+        muted: false,
         elsewhere: 0,
         agent: String::new(),
     }))));

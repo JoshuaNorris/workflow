@@ -31,6 +31,7 @@ fn row(id: EntityId, name: &str, state: &str, updated: u64) -> Entity {
         permission_mode: None,
         model: None,
         waiting: false,
+        muted: false,
         updated,
     })
 }
@@ -51,6 +52,7 @@ fn app() -> App {
                 later: false,
                 archived: false,
                 priority: false,
+                muted: false,
                 elsewhere: 0,
                 agent: String::new(),
             }),
@@ -117,6 +119,7 @@ fn a_project_says_which_account_it_runs_as() {
             later: false,
             archived: false,
             priority: false,
+            muted: false,
             elsewhere: 0,
             agent: String::new(),
         })],
@@ -214,6 +217,7 @@ fn a_saved_one_marked_waiting_is_still_not_attached_to() {
                 later: false,
                 archived: false,
                 priority: false,
+                muted: false,
                 elsewhere: 0,
                 agent: String::new(),
             }),

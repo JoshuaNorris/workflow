@@ -83,6 +83,7 @@ impl Daemon {
                 later: false,
                 archived: false,
                 priority: false,
+                muted: false,
                 elsewhere: 0,
                 agent: agent.to_string(),
             })

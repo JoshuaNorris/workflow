@@ -314,7 +314,7 @@ fn say(m: &mut Model, title: &str, what: impl Into<String>) {
 /// The project the cursor is in: the row itself, or whatever it hangs under.
 /// A session three levels down still answers "this one", which is the reading
 /// that needs no explanation.
-fn project_of(m: &Model) -> Option<EntityId> {
+pub(super) fn project_of(m: &Model) -> Option<EntityId> {
     if m.tree.is_empty() {
         return None;
     }

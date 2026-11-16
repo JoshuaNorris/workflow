@@ -201,6 +201,7 @@ impl Daemon {
         };
         self.note_freedoms(started, freedoms);
         self.note_model(started, model);
+        self.note_muted(started);
         // The old row keeps its screen but stops being the one that owns the
         // conversation, so nothing can resume it twice. The uuid it owned is
         // already on the new row: it was read at the top of this function,

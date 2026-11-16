@@ -63,6 +63,11 @@ pub struct Saved {
     /// conversation, which is on disk and comes back as a row.
     #[serde(default)]
     pub waiting: Vec<String>,
+    /// The conversations muted, by the same id. Read by more than the daemon:
+    /// the hook that plays the finish sound looks a session up here by the id
+    /// Claude Code hands it, and stays quiet for one it finds.
+    #[serde(default)]
+    pub muted: Vec<String>,
 }
 
 impl Saved {
@@ -74,6 +79,7 @@ impl Saved {
             projects: Vec::new(),
             worktrees: Vec::new(),
             waiting: Vec::new(),
+            muted: Vec::new(),
         };
         for entity in entities {
             match entity {
@@ -311,6 +317,7 @@ mod tests {
             later: false,
             archived: false,
             priority: false,
+            muted: false,
             elsewhere: 0,
             agent: String::new(),
         }
@@ -333,6 +340,7 @@ mod tests {
             projects: vec![project(1, "workflow")],
             worktrees: vec![worktree(2, 1, true)],
             waiting: vec!["0a1b".into()],
+            muted: vec!["2c3d".into()],
         }
     }
 

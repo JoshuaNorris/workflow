@@ -140,6 +140,19 @@ pub fn toggle_waiting(m: &mut Model, fx: &mut Vec<Effect>) {
     fx.push(Effect::Send(Request::SetWaiting { session, on }));
 }
 
+/// `s`: mute the selected session, or on any other row the project the cursor
+/// is in, or unmute it. A muted one makes no sound when it finishes or asks
+/// for something; everything it shows stays as it was. No question: the same
+/// key undoes it.
+pub fn toggle_muted(m: &mut Model, fx: &mut Vec<Effect>) {
+    let target = selected(m, NodeKind::Session).or_else(|| super::projects::project_of(m));
+    let Some(target) = target else {
+        return;
+    };
+    let on = !m.world.is_muted(target);
+    fx.push(Effect::Send(Request::SetMuted { target, on }));
+}
+
 /// Choose the Claude account the project runs as. The accounts file decides
 /// until somebody does, and a blank answer gives the decision back to it.
 pub fn set_account(m: &mut Model) {

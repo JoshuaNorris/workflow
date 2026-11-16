@@ -27,6 +27,7 @@ fn app() -> App {
             later: false,
             archived: false,
             priority: false,
+            muted: false,
             elsewhere: 0,
             agent: String::new(),
         })],

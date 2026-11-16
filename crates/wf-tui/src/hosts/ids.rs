@@ -237,6 +237,13 @@ pub fn untag_request(req: Request) -> (Option<HostNo>, Request) {
                 on,
             },
         ),
+        Request::SetMuted { target, on } => (
+            h(target),
+            Request::SetMuted {
+                target: untag(target),
+                on,
+            },
+        ),
         Request::Reclaim { worktree } => (
             h(worktree),
             Request::Reclaim {
@@ -331,6 +338,7 @@ mod tests {
                     later: false,
                     archived: false,
                     priority: false,
+                    muted: false,
                     elsewhere: 0,
                     agent: String::new(),
                 }),
@@ -343,6 +351,7 @@ mod tests {
                     model: None,
                     updated: 0,
                     waiting: false,
+                    muted: false,
                 }),
             ],
         };

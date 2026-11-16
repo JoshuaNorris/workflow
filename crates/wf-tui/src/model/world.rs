@@ -266,6 +266,16 @@ impl World {
         )
     }
 
+    /// Whether this session or project was muted. Muting is about sound alone,
+    /// so nothing else in the model reads it: only the mark and the toggle.
+    pub fn is_muted(&self, id: EntityId) -> bool {
+        matches!(
+            self.entities.get(&id),
+            Some(Entity::Session(Session { muted: true, .. }))
+                | Some(Entity::Project(Project { muted: true, .. }))
+        )
+    }
+
     /// What a session is under its waiting mark: the status the daemon sent,
     /// not the one the tree draws. A saved conversation marked as waiting is
     /// drawn as waiting and is still a saved conversation, with nothing
@@ -481,6 +491,7 @@ mod tests {
             later: false,
             archived: false,
             priority: false,
+            muted: false,
             elsewhere: 0,
             agent: String::new(),
         })
@@ -505,6 +516,7 @@ mod tests {
             permission_mode: None,
             model: None,
             waiting: false,
+            muted: false,
             updated: 0,
         })
     }

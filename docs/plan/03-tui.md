@@ -1727,6 +1727,29 @@ could not remove one by accident; archiving a project asks first for that reason
 conversation does not. The connection file was a line short of the limit, so the "run this
 elsewhere and only say if it failed" shape that three requests repeated became one helper.
 
+**M3.24 — Mute a project or a session.** ✔ **DONE 2026-11-15** *(not in the original plan; Josh asked for it.)*
+
+**Gate 1 — what will be different for the person using it.** You'll be able to mute a whole project,
+or just one session, with a single key, and press it again to unmute. A muted session makes no
+sound at all: no ring when it finishes, and no ring when it stops to ask you something. Muting a
+project silences every session in it, including sessions in its separate checkouts. Nothing else
+changes. Muted sessions still show working, waiting and done exactly as they do now, still count
+toward your time, and keep their place in the list. The point is to let a noisy or unimportant
+session run in the background while your ear stays on the ones that matter.
+
+| Entry | What was built |
+|---|---|
+| `s` | On a session, mutes that session; on a project or anything else under one, mutes the project. `s` again unmutes. No question. `s` for silence: Josh asked for `m`, which already picks a project up to reorder it, and chose `s` instead. |
+| The mark | A dim `muted` after the name, on the muted session or project. The only visual change: the dot, the colours and the side of the line are drawn as before. |
+| Where it lives | A project's mute is a flag on its row in the state file, like top priority. A session's is written against the conversation's own id, like the waiting mark, so it survives a restart, comes back on a saved row, and follows the conversation when it is picked up again. It goes when the conversation is archived. Nothing takes it off by itself. |
+| The sound | Still not the app's: the Stop/Notification hook (`~/.claude/hooks/notify.ps1`, outside this repo) now reads the state file's `muted` list and the matched project's flag, and plays nothing for either. It checks the hook's `session_id` and `cwd`, so a session started outside the app in a muted project is quiet too. |
+
+**Diverged from the ask.** "Everything visually would be the same" — except the small `muted` mark,
+because without one there is no way to see why a session went quiet or how to undo it. Two files
+went over the 500-line limit with the new request: the client's reconnect policy moved out of the
+messages file into a file of its own, and the connection's handling of row marks (waiting, muted,
+later, top priority, elsewhere, checkouts) became one helper beside it.
+
 ---
 
 ## Seams

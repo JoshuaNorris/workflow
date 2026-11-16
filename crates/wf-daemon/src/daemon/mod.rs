@@ -18,6 +18,7 @@
 //! not: they die with the daemon that started them.
 
 mod marks;
+mod muting;
 mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -149,6 +150,10 @@ pub struct Daemon {
     /// mark is still there when the conversation comes back as a row after a
     /// restart. A leaf lock: taken for a moment, never across another.
     pub(crate) waiting: Mutex<HashSet<String>>,
+    /// Conversations muted, by the CLI id for them: the id the sound hook is
+    /// handed, which is why it is written down this way. A leaf lock, like
+    /// `waiting`.
+    pub(crate) muted: Mutex<HashSet<String>>,
     /// Where the CLI's config directory is, when it is not where the
     /// environment says. A test's, and nothing else's.
     pub(crate) config_root: Mutex<Option<PathBuf>>,
@@ -181,6 +186,7 @@ impl Daemon {
     pub fn with_store(store: Arc<dyn Store>) -> Arc<Daemon> {
         let saved = store.load();
         let waiting: HashSet<String> = saved.waiting.iter().cloned().collect();
+        let muted: HashSet<String> = saved.muted.iter().cloned().collect();
         let mut world = World {
             entities: Vec::new(),
             next_id: saved.next_id,
@@ -216,6 +222,7 @@ impl Daemon {
             archiving: Mutex::new(HashSet::new()),
             put_away: Mutex::new(HashSet::new()),
             waiting: Mutex::new(waiting),
+            muted: Mutex::new(muted),
             config_root: Mutex::new(None),
             accounts_file: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),
@@ -324,6 +331,7 @@ impl Daemon {
                 permission_mode: None,
                 model: None,
                 waiting: false,
+                muted: false,
                 updated: crate::conversations::now(),
             })
         });
