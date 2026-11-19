@@ -107,6 +107,9 @@ pub struct Hold {
     /// Set by the first `force`. What stops a second one reaching a process
     /// group whose number has since been handed to somebody else.
     spent: AtomicBool,
+    /// Set when the session is being archived: its apps are to be left
+    /// running. See [`Hold::spare_apps`].
+    spare: AtomicBool,
 }
 
 impl Hold {
@@ -118,7 +121,24 @@ impl Hold {
         Hold {
             inner: Inner::ready(),
             spent: AtomicBool::new(false),
+            spare: AtomicBool::new(false),
         }
+    }
+
+    /// **When this tree is ended, leave its apps running.**
+    ///
+    /// Asked for by archiving: the person is putting the conversation away,
+    /// not the browser or the IDE the agent opened for them, and those are
+    /// born into the session's job like everything else. On Windows, a process
+    /// in the job with a visible window of its own, and whatever that process
+    /// started, is let go of rather than ended; everything else in the job —
+    /// the CLI's workers, shells and servers — goes as usual.
+    ///
+    /// Nothing on unix, where the whole group is still ended. An app opened
+    /// there through the desktop (`open`, `xdg-open`) is started by the
+    /// desktop rather than by the session and was never in the group.
+    pub fn spare_apps(&self) {
+        self.spare.store(true, Ordering::SeqCst);
     }
 
     /// Take hold of `child` and its descendants, as far as the platform
@@ -171,7 +191,7 @@ impl Hold {
     /// later one is refused, because by then the group may not be ours.
     pub fn force(&self) {
         if !self.spent.swap(true, Ordering::SeqCst) {
-            self.inner.force();
+            self.inner.force(self.spare.load(Ordering::SeqCst));
         }
     }
 
@@ -206,6 +226,8 @@ pub fn alive(pid: u32) -> bool {
     Inner::alive(pid)
 }
 
+#[cfg(windows)]
+mod spare;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

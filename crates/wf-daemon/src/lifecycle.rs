@@ -69,12 +69,29 @@ impl Daemon {
     /// one after another, putting a worktree with four sessions in it away
     /// would take four of those moments.
     pub(crate) fn end_sessions(&self, ids: &[EntityId]) {
+        self.end(ids, false);
+    }
+
+    /// End these sessions the way [`Daemon::end_sessions`] does, but leave
+    /// running the apps they opened — a browser, an IDE — rather than ending
+    /// them with the rest of the tree. What archiving does: the conversation
+    /// is put away, not the window the person is still using.
+    pub(crate) fn end_sessions_keeping_apps(&self, ids: &[EntityId]) {
+        self.end(ids, true);
+    }
+
+    fn end(&self, ids: &[EntityId], keep_apps: bool) {
         // Stopped rather than merely dropped: an attached client holds a
         // reference of its own, and waiting for it to notice is waiting.
         let ending: Vec<Arc<Session>> = {
             let mut sessions = self.sessions.lock().expect("sessions lock");
             ids.iter().filter_map(|id| sessions.remove(id)).collect()
         };
+        if keep_apps {
+            for session in &ending {
+                session.spare_apps();
+            }
+        }
         stop_together(&ending);
         for &id in ids {
             self.forget_agent(id);

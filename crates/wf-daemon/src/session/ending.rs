@@ -70,6 +70,14 @@ impl Session {
         }
     }
 
+    /// When this session is ended, leave the apps it opened running (see
+    /// [`Hold::spare_apps`]). Asked before [`Session::stop`], by archiving.
+    pub fn spare_apps(&self) {
+        if let Some(hold) = self.hold() {
+            hold.spare_apps();
+        }
+    }
+
     /// End the direct child, with nothing asked first.
     ///
     /// The one process we are certain of, which matters most in the case where

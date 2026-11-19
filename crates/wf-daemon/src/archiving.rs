@@ -3,7 +3,8 @@
 //! Two ways in, one result. **The person archives from the row**
 //! ([`Daemon::archive`]): the row goes at once, whatever is running the
 //! conversation is ended, and the transcript moves out of the folder
-//! `claude --resume` lists. **Something else archives it** — the
+//! `claude --resume` lists — though any app it opened, a browser or an IDE,
+//! is left running. **Something else archives it** — the
 //! `archive-session` skill in a terminal — and the scan in
 //! [`crate::conversations`] sees the transcript gone and takes the row with it
 //! ([`Daemon::drop_archived`]).
@@ -84,8 +85,9 @@ impl Daemon {
         self.remove_entity(session);
         self.forget_waiting(&uuid);
         self.forget_muted(&uuid);
-        // Ends it if it is running, and waits for it to have gone.
-        self.end_sessions(&[session]);
+        // Ends it if it is running, and waits for it to have gone. The apps it
+        // opened are left running: it is the conversation being put away.
+        self.end_sessions_keeping_apps(&[session]);
 
         let registry = self.registry();
         let moved = match self

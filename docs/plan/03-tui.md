@@ -1750,6 +1750,23 @@ went over the 500-line limit with the new request: the client's reconnect policy
 messages file into a file of its own, and the connection's handling of row marks (waiting, muted,
 later, top priority, elsewhere, checkouts) became one helper beside it.
 
+**M3.25 — Archiving leaves a session's apps open.** ✔ **DONE 2026-11-19** *(not in the original plan; Josh asked for it.)*
+
+Archiving a conversation, or a project, used to close every app that session had opened — a
+browser, an IDE — because they were born into the session's process job and ending the job ended
+them. Now archiving ends the agent and its background processes as before, and leaves running any
+process with a visible window of its own, together with what that process started.
+
+| Entry | What was built |
+|---|---|
+| What counts as an app | A process in the job with a visible top-level window, owned windows included (a Windows Forms window kept off the taskbar has a hidden owner), and every job member it started. `contain/spare.rs`. |
+| How it is kept | The job's kill-on-close limit is lifted, then every other member is terminated one by one; the settle wait keeps ending newcomers until only the kept ones are left. If nothing has a window, the job is terminated whole, exactly as before. |
+| Where it applies | Only archiving (`end_sessions_keeping_apps`). Deleting a session, a worktree, a daemon shutdown and a session exiting on its own still end the whole tree. |
+| Unix | Unchanged: the whole process group is still ended. Apps opened through the desktop there are not children of the session to begin with. |
+
+**Diverged from the module's rule.** `contain` said no process walk may decide anything on the kill
+path. This one only ever decides what is *not* ended; whatever it misses is ended as before.
+
 ---
 
 ## Seams

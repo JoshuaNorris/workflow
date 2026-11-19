@@ -7,6 +7,7 @@
 //! this narrows and reports on, is in `mod.rs`.
 
 use std::ptr::null;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use portable_pty::Child;
@@ -27,7 +28,7 @@ use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use crate::contain::Survivors;
+use crate::contain::{spare, Survivors};
 use crate::log;
 
 /// What a terminated tree is told to report. Nothing reads it — every path
@@ -35,7 +36,7 @@ use crate::log;
 /// and `Session::stop` reports those with no code at all — but a process
 /// killed by us should not be able to masquerade as one that exited
 /// cleanly if that ever changes.
-const KILLED: u32 = 137;
+pub(super) const KILLED: u32 = 137;
 
 pub struct Inner {
     job: HANDLE,
@@ -54,6 +55,10 @@ pub struct Inner {
     /// apart. `None` if the platform would not say, in which case the check
     /// is simply not made.
     born: Option<u64>,
+    /// The apps an archived session was ended without: processes still in
+    /// the job that are to be left running (see `Hold::spare_apps`). Empty
+    /// for every other ending.
+    spared: Mutex<Vec<u32>>,
 }
 
 // SAFETY: a job handle is a kernel handle, not bound to a thread, and
@@ -76,6 +81,7 @@ impl Inner {
                 job,
                 child: 0,
                 born: None,
+                spared: Mutex::new(Vec::new()),
             };
         }
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
@@ -101,6 +107,7 @@ impl Inner {
             job,
             child: 0,
             born: None,
+            spared: Mutex::new(Vec::new()),
         }
     }
 
@@ -244,9 +251,20 @@ impl Inner {
     /// asking, and it has already been written.
     pub fn hangup(&self) {}
 
-    pub fn force(&self) {
+    pub fn force(&self, spare_apps: bool) {
         if self.job.is_null() {
             return;
+        }
+        if spare_apps {
+            let apps = spare::apps_in(self.job);
+            if !apps.is_empty() {
+                // Released first, so that closing the job later does not end
+                // what is being kept; then everything else, by hand.
+                spare::release(self.job);
+                spare::end_all_but(self.job, &apps);
+                *self.spared.lock().expect("spared lock") = apps;
+                return;
+            }
         }
         // SAFETY: our own job handle, still open.
         unsafe { TerminateJobObject(self.job, KILLED) };
@@ -257,8 +275,15 @@ impl Inner {
             return;
         }
         let until = Instant::now() + within;
+        let spared = self.spared.lock().expect("spared lock").clone();
         loop {
-            if self.running() == 0 {
+            if spared.is_empty() {
+                if self.running() == 0 {
+                    return;
+                }
+            } else if spare::end_all_but(self.job, &spared) == 0 {
+                // Anything the CLI started between the first pass and now is
+                // ended here too; what is left is only what was spared.
                 return;
             }
             if Instant::now() >= until {
@@ -380,11 +405,12 @@ fn born(handle: HANDLE) -> Option<u64> {
 
 /// Every live process and the process id it records as its parent.
 ///
-/// **The one process walk in this tree, and it decides nothing.** It is taken
-/// after the killing is over and its answer goes in the log; the module note
-/// on not walking trees is about the kill path, which still asks the kernel
-/// one question and no more.
-fn snapshot() -> Vec<(u32, u32)> {
+/// **The one process walk in this tree, and it never decides a kill.** It is
+/// taken after the killing is over and its answer goes in the log; the module
+/// note on not walking trees is about the kill path, which still asks the
+/// kernel one question and no more. The one other use is archiving's, in
+/// [`super::spare`], and that only ever decides what is *not* ended.
+pub(super) fn snapshot() -> Vec<(u32, u32)> {
     // SAFETY: a snapshot of the process list, walked with the entry size the
     // API asks for and closed before returning. Nothing is read unless the
     // call succeeded.

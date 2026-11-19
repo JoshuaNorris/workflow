@@ -15,10 +15,10 @@
 //! is the kill-on-close half of the job object, and nothing about it is
 //! exercised by a tidy shutdown, which terminates the job by hand.
 //!
-//! **Three of the tests here are Windows only**, because what they are about
+//! **Four of the tests here are Windows only**, because what they are about
 //! is: the handle whose closing ends a process group has no unix equivalent,
 //! and neither does the assign-after-spawn window (T16). With two elsewhere
-//! that is five in the workspace, and nothing is unix-only — so the suite
+//! that is six in the workspace, and nothing is unix-only — so the suite
 //! counts differently per platform. As of 2026-09-25 it is 445 here and 440 on
 //! the Ubuntu, and a count quoted without its platform means little.
 
@@ -536,4 +536,87 @@ async fn a_session_held_from_the_start_reports_nothing_escaped() {
         "nothing got out, so there is nothing to report: {left:?}"
     );
     let _ = std::fs::remove_file(&pidfile);
+}
+
+/// **Archiving leaves the session's apps running** and still ends the rest.
+///
+/// The session starts two things: a process with a window of its own, which
+/// is what an app looks like, and the usual windowless grandchild. Ended the
+/// way archiving ends it, the window stays and the grandchild goes.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_archived_session_leaves_its_apps_running() {
+    hurry();
+    let cwd = std::env::current_dir().expect("a working directory");
+    let background = scratch("spare-background");
+    let app = scratch("spare-app");
+    // The app's script goes in a file of its own: one more layer of quoting
+    // inside the session's command would be harder to read than this.
+    let form = std::env::temp_dir().join(format!("workflow-spare-{}.ps1", std::process::id()));
+    std::fs::write(
+        &form,
+        format!(
+            "Add-Type -AssemblyName System.Windows.Forms\n\
+             $f = New-Object System.Windows.Forms.Form\n\
+             $f.Text = 'workflow archive test'\n\
+             $f.ShowInTaskbar = $false\n\
+             $f.StartPosition = 'Manual'\n\
+             $f.Location = New-Object System.Drawing.Point(-2000, -2000)\n\
+             $f.Add_Shown({{ Set-Content -Path '{}' -Value $PID }})\n\
+             [System.Windows.Forms.Application]::Run($f)\n",
+            app.display()
+        ),
+    )
+    .expect("the app's script");
+    let script = format!(
+        "Start-Process -WindowStyle Hidden powershell \
+         -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{form}'; \
+         $p = Start-Process -PassThru -WindowStyle Hidden powershell \
+         -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; \
+         Set-Content -Path '{bg}' -Value $p.Id; Start-Sleep 300",
+        form = form.display(),
+        bg = background.display(),
+    );
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&cwd).expect("a project");
+    let session = daemon
+        .start_session(
+            project,
+            "archived",
+            &Spawn {
+                program: "powershell.exe".into(),
+                args: vec![
+                    "-NoProfile".to_string(),
+                    "-NonInteractive".to_string(),
+                    "-Command".to_string(),
+                    script,
+                ],
+                cwd: cwd.clone(),
+                env: Vec::new(),
+                env_remove: Vec::new(),
+            },
+        )
+        .expect("spawn");
+
+    let background_pid = grandchild(&background).await;
+    // Written once the window is showing, so it is there to be seen.
+    let app_pid = grandchild(&app).await;
+
+    let held = daemon.session(session).expect("the session");
+    tokio::task::spawn_blocking(move || {
+        held.spare_apps();
+        held.stop();
+    })
+    .await
+    .expect("stopping finishes");
+
+    let kept = alive(app_pid);
+    until_gone(background_pid).await;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &app_pid.to_string(), "/T", "/F"])
+        .output();
+    for file in [&background, &app, &form] {
+        let _ = std::fs::remove_file(file);
+    }
+    assert!(kept, "the app the session opened is still running");
 }

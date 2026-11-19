@@ -48,7 +48,8 @@ impl Inner {
         self.signal(libc::SIGHUP);
     }
 
-    pub fn force(&self) {
+    /// The whole group, sparing nothing: see [`super::Hold::spare_apps`].
+    pub fn force(&self, _spare_apps: bool) {
         self.signal(libc::SIGKILL);
     }
 

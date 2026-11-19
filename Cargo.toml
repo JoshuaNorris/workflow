@@ -64,6 +64,9 @@ windows-sys = { version = "0.61", features = [
     # Copying what was highlighted in the pane to the clipboard.
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    # Which of an archived session's processes have a window of their own, so
+    # archiving it leaves the apps it opened running.
+    "Win32_UI_WindowsAndMessaging",
 ] }
 libc = "0.2"
 wf-core = { path = "crates/wf-core" }
