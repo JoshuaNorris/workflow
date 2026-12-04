@@ -23,7 +23,9 @@ fn main() {
         "rebuild" => {
             stop_running();
             let updates = hosts::start();
-            let built = cargo(&["build"]);
+            // Only the app, never the whole workspace: that would rebuild this
+            // running xtask.exe too, which Windows will not let cargo replace.
+            let built = cargo(&["build", "-p", "wf-daemon", "-p", "wf-tui"]);
             hosts::finish(updates);
             if !built {
                 exit(1);
