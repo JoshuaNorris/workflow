@@ -233,7 +233,6 @@ impl Machine {
                 self.failure = Some(why.clone());
                 self.state = State::Failed;
             }
-            HookEvent::Ended => self.state = State::Gone,
         }
     }
 
@@ -754,7 +753,7 @@ mod tests {
     fn nothing_revives_a_session_that_has_gone() {
         let (mut m, t) = machine();
         m.on(&prompt(), t);
-        assert!(m.on(&HookEvent::Ended, t));
+        assert!(m.exited());
         assert_eq!(m.status(), status::TERMINATED);
         assert!(!m.on(&prompt(), t));
         assert_eq!(m.status(), status::TERMINATED);

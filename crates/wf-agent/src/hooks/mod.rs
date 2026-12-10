@@ -56,6 +56,16 @@ pub use listen::{HookServer, Hooks};
 /// * **`Elicitation` / `ElicitationResult`** — an MCP server asking the person
 ///   a question of its own. It blocks the turn exactly as a permission does
 ///   and was invisible here.
+///
+/// **`SessionEnd` is deliberately not here** (2026-12-09). It used to be, and
+/// it marked the row dead for good. From 2.1.341 a `--resume` carries on under
+/// a *new* session id, and every session a move relaunched on another machine
+/// was shown as terminated from the moment it started, while the agent behind
+/// it went on working and its hooks went on being accepted. Only a
+/// `SessionEnd` could have done that (the payload itself was not captured),
+/// and the documentation lists `clear` among its reasons too. The one thing
+/// that says a session is over is its process exiting, and the daemon hears
+/// that without asking the agent.
 pub const EVENTS: &[&str] = &[
     "UserPromptSubmit",
     "PreToolUse",
@@ -69,7 +79,6 @@ pub const EVENTS: &[&str] = &[
     "SubagentStop",
     "Stop",
     "StopFailure",
-    "SessionEnd",
 ];
 
 /// What the agent just did, in our vocabulary rather than Claude Code's.
@@ -126,8 +135,6 @@ pub enum HookEvent {
     Failed {
         why: String,
     },
-    /// The session is over.
-    Ended,
 }
 
 /// The payload, as much of it as we read. Everything is optional: this is
@@ -216,7 +223,6 @@ impl HookEvent {
                     .or(payload.message)
                     .unwrap_or_else(|| "the turn failed".to_string()),
             }),
-            "SessionEnd" => Some(HookEvent::Ended),
             _ => None,
         }
     }
@@ -508,6 +514,14 @@ mod tests {
     }
 
     #[test]
+    fn a_session_ending_is_not_ours_to_believe() {
+        // A resume or a `/clear` can end a session whose process carries on.
+        // Asked for or not, it must not reach the status machine.
+        let body = r#"{"session_id":"s","hook_event_name":"SessionEnd","reason":"resume"}"#;
+        assert_eq!(HookEvent::parse("SessionEnd", body), None);
+    }
+
+    #[test]
     fn nonsense_is_not_a_panic() {
         // A body we cannot read still arrived on *our* URL, and the event in
         // the query string is ours rather than the agent's — so it is believed,
@@ -542,6 +556,9 @@ mod tests {
         assert!(json.contains("Bearer tok"));
         // The one event HTTP hooks refuse, and the one we do not need.
         assert!(!json.contains("SessionStart"));
+        // And the one that lies: a resume or a `/clear` ends a session whose
+        // process carries on. Only the process exiting says it is over.
+        assert!(!json.contains("SessionEnd"));
         // It has to be JSON a machine will take, not just a string we like.
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
         assert!(parsed["hooks"]["Stop"].is_array());

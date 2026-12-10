@@ -92,7 +92,7 @@ Fresh  →  Working  →  Done
 | `PostToolUse` | → Working (an approval fires *no* hook of its own; the gated tool simply runs, and its `PostToolUse` is the first word that the user said yes) |
 | `Stop` | → Done |
 | `StopFailure` **[docs]** | → Failed, with the API error kind (rate_limit, overloaded, billing_error, …) |
-| `SessionEnd` | → Gone |
+| ~~`SessionEnd`~~ | not asked for since 2026-12-09: from Claude Code 2.1.341 a `--resume` continues under a new session id and ends the old one, so it marked every relaunched (moved) session dead at launch while it kept working. Only the PTY exiting means Gone. |
 | PTY exit / `Progress{busy:false}` | → Gone / Done |
 
 `StopFailure` is new relative to what nebula models and gives us a genuinely distinct *red-for-broken*
