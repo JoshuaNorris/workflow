@@ -1818,7 +1818,7 @@ other with the desktop off). Each of those needs boxes that come back reliably, 
   boxes: they are covered by unit tests and a headless screen test.
 - `cargo test` and `cargo lint` ran on Windows only, as before; CI's ubuntu leg runs them on push.
 
-**M3.27 — One project, several places.** 🔨 **IN PROGRESS 2026-12-11** *(not in the original plan; Josh
+**M3.27 — One project, several places.** ✅ **BUILT 2026-12-11** *(not in the original plan; Josh
 asked for it. The second of three steps toward sessions on any machine in a project.)*
 
 **Gate 1 — what will be different for the person using it.** When the same project has a copy on
@@ -1841,13 +1841,24 @@ on that alone would miss the StudioBox projects this is for; hence linking by ha
 
 | Entry | What was built |
 |---|---|
-| A project's home | `Project::home` on the wire: the repository's `origin`, spelled one way by `wf_agent::home::spell` (host and path, lower case, no scheme, credentials, port, `.git` or trailing slash; a local path stays a path). The daemon sets it in `reconcile`, where it already asks git about the project, so it is asked once at startup and again only when the repository moves. A wire change: every box shows out of date until `cargo rebuild`, which restarts each box's daemon once. |
-| Groups | `model/world/links.rs`. Worked out again whenever a project or a link changes: joined pairs first, then projects on different machines with the same non-empty home and the same assistant, in list order, unless a pair was told apart. Two groups merge only when they share no machine, so a group never holds two of one machine's projects; where two of this machine's could both match a box's copy, the first in the list gets it. The copy an entry is listed as is this machine's when there is one, else the first in list order, and the entry sits where that copy would. |
-| The list | A linked entry is the listed copy's row, its label followed by `+<machine>` for each other copy (with that machine's trouble, if any), and every copy's sessions under it. A session on another machine has a quiet `@<machine>` badge; this machine's have none, as everywhere else in the app. The entry runs when any copy has something going; otherwise it takes the listed copy's later and archived marks. |
+| A project's home | `Project::home` on the wire: the repository's `origin`, spelled one way by `wf_agent::home::spell` (host and path, lower case, no scheme, credentials, port, `.git` or trailing slash; a local path stays a path). The daemon sets it in `reconcile`, where it already asks git about the project, so it is asked once at startup and again only when the repository moves. "No origin" (git exits 1, says nothing) is an empty home; git failing any other way leaves the home it had, so a hiccup does not break a link. A wire change: every box shows out of date until `cargo rebuild`, which restarts each box's daemon once. |
+| Groups | `model/world/links.rs`. Worked out again whenever a project or a link changes: joined pairs first, then projects on different machines with the same non-empty home and the same assistant — those in a folder of the same name first, then any — unless anything on either side was told apart from anything on the other. The folder pass is for several projects in one repository (a subfolder, a checkout), which share a home: each finds its own copy rather than whichever is first in the list. Checking "apart" across both whole groups is what keeps an unlink from being undone by a third machine's copy. Two groups merge only when they share no machine, so a group never holds two of one machine's projects; where two of this machine's could both match a box's copy, the first in the list gets it. The copy an entry is listed as is this machine's when there is one, else the first in list order, and the entry sits where that copy would. |
+| The list | A linked entry is the listed copy's row, its label followed by `+<machine>` for each other copy (with that machine's trouble, if any), and every copy's sessions under it. A session on another machine has a quiet `@<machine>` badge; this machine's have none, as everywhere else in the app. The entry runs when any copy has something going, and is archived only when every copy is, because starting a task takes only that copy out of the archive; otherwise it takes the listed copy's later mark. Moving a project steps past copies listed under another, which have no row. |
 | Marks | Later, priority, mute and archive (both ways) on a linked entry are sent to every copy, as one `SendAll` effect; with one copy it is the `Send` it always was. Forget, account, checkouts-per-task, moving and bringing a conversation back act on the listed copy only. |
 | Where should it run? | `n` on a linked entry opens a short list (`overlay/choose.rs`) of the machines with a copy: `here` and each host by name, with its state. One that is down, out of date or not yet answered is dimmed and the cursor steps over it. The cursor starts on the machine of the session it was on, else the one used last, else the listed copy. Choosing goes through `Action::RunOn`, notes the machine as last used, and opens the usual new-task form for that copy. |
 | Linking by hand | "same project as one on another machine, or not" in the jump list (`Action::Link`). On a single copy it lists candidates on other machines with the same assistant and no copy on this one's machine, the same name first, then the same home, then by name; choosing one links them (`Action::LinkTo`). On a linked entry it tells every copy apart from every other at once, with no question, and records them as apart so matching homes do not link them again; linking again clears that. |
 | The links file | `links.json` beside `hosts.json`: joined pairs, apart pairs and the last machine per entry, each copy named by machine, folder and assistant, never by id. Read at startup with the hosts; written whole by the app whenever a person changes it. A file that cannot be read is no links: the automatic ones come back by themselves. |
+
+**Where it differs from Gate 1.** Sessions on this machine carry no machine badge, only the others'
+do: the app already treats this machine as the unmarked one everywhere. Unlinking asks nothing,
+because linking again is one choice away. "Archived" on a linked entry needs every copy archived
+rather than following the desktop's copy alone, found in review: a task started on the box would
+otherwise sit running inside the archive.
+
+**Not done.** The machine is remembered as "last used" when it is chosen, even if the task form is
+then closed without starting anything. A remote's address given as `file:///C:/repo` spells as
+`/c:/repo` rather than the folder; nothing in use is written that way. Not yet run against the real
+boxes: they need `cargo rebuild` first, which restarts each box's daemon once for the wire change.
 
 ---
 

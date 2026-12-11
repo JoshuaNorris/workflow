@@ -258,7 +258,9 @@ impl Daemon {
         // Where its code lives online, which is how another machine's copy of
         // it is recognised (M3.27). Asked here because this is where git is
         // already being asked about it, and only when its repository moved.
-        self.set_home(project, &wf_agent::home::of(&root));
+        if let Some(home) = wf_agent::home::of(&root) {
+            self.set_home(project, &home);
+        }
         let Ok(found) = worktree::list(&root) else {
             return;
         };

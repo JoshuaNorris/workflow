@@ -306,25 +306,54 @@ impl World {
                 join(&mut group, i, j);
             }
         }
-        for i in 0..ids.len() {
-            for j in i + 1..ids.len() {
-                let (Some(pi), Some(pj)) = (self.project(ids[i]), self.project(ids[j])) else {
-                    continue;
-                };
-                if pi.home.is_empty()
-                    || pi.home != pj.home
-                    || pi.agent != pj.agent
-                    || host_of(ids[i].0) == host_of(ids[j].0)
-                {
-                    continue;
+        // Matching homes: first those in a folder of the same name, so that
+        // several projects in one repository (a subfolder, a checkout) find
+        // their own copy rather than whichever is first in the list; then any.
+        let folder = |c: &Place| {
+            c.path
+                .trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .to_lowercase()
+        };
+        for same_folder in [true, false] {
+            for i in 0..ids.len() {
+                for j in i + 1..ids.len() {
+                    let (Some(pi), Some(pj)) = (self.project(ids[i]), self.project(ids[j])) else {
+                        continue;
+                    };
+                    if pi.home.is_empty()
+                        || pi.home != pj.home
+                        || pi.agent != pj.agent
+                        || host_of(ids[i].0) == host_of(ids[j].0)
+                    {
+                        continue;
+                    }
+                    let (Some(ci), Some(cj)) = (&copies[i], &copies[j]) else {
+                        continue;
+                    };
+                    if same_folder && folder(ci) != folder(cj) {
+                        continue;
+                    }
+                    // Told apart is told apart for the whole of both groups,
+                    // or a third machine's copy would join them back up.
+                    let (ri, rj) = (find(&group, i), find(&group, j));
+                    let side = |root: usize| -> Vec<&Place> {
+                        (0..ids.len())
+                            .filter(|k| find(&group, *k) == root)
+                            .filter_map(|k| copies[k].as_ref())
+                            .collect()
+                    };
+                    let (si, sj) = (side(ri), side(rj));
+                    if si
+                        .iter()
+                        .any(|a| sj.iter().any(|b| Links::has(&self.links.apart, a, b)))
+                    {
+                        continue;
+                    }
+                    join(&mut group, i, j);
                 }
-                let (Some(ci), Some(cj)) = (&copies[i], &copies[j]) else {
-                    continue;
-                };
-                if Links::has(&self.links.apart, ci, cj) {
-                    continue;
-                }
-                join(&mut group, i, j);
             }
         }
         let mut members: BTreeMap<usize, Vec<EntityId>> = BTreeMap::new();
@@ -506,6 +535,56 @@ mod tests {
         assert_eq!(w.copies(EntityId(1)).len(), 1);
         assert!(w.link(EntityId(1), there));
         assert_eq!(w.copies(EntityId(1)).len(), 2);
+    }
+
+    #[test]
+    fn told_apart_stays_apart_when_a_third_machine_has_a_copy() {
+        let mut w = world(
+            vec![project(1, "app", "C:/app", HOME, "")],
+            vec![project(1, "app", "C:/app", HOME, "")],
+        );
+        w.unlink(EntityId(1));
+        w.set_hosts(&["box".to_string(), "other".to_string()]);
+        w.replace_host(1, vec![far(project(1, "app", "C:/app", HOME, ""))]);
+        let third = match crate::hosts::ids::tag_event(
+            Event::Upserted(project(1, "app", "C:/app", HOME, "")),
+            2,
+        ) {
+            Event::Upserted(e) => e,
+            _ => unreachable!(),
+        };
+        w.replace_host(2, vec![third]);
+        assert!(
+            !w.copies(EntityId(1)).contains(&tag(EntityId(1), 1)),
+            "{:?}",
+            w.copies(EntityId(1))
+        );
+    }
+
+    #[test]
+    fn projects_in_one_repository_find_the_copy_in_a_folder_of_their_name() {
+        let w = world(
+            vec![
+                project(1, "wf-tui", "C:/w/crates/wf-tui", HOME, ""),
+                project(2, "Workflow", "C:/w/Workflow", HOME, ""),
+            ],
+            vec![project(1, "Workflow", "D:/Workflow", HOME, "")],
+        );
+        assert_eq!(w.copies(EntityId(2)), [EntityId(2), tag(EntityId(1), 1)]);
+        assert_eq!(w.copies(EntityId(1)), [EntityId(1)]);
+    }
+
+    #[test]
+    fn a_linked_project_is_archived_only_when_every_copy_is() {
+        let mut here = project(1, "app", "C:/app", HOME, "");
+        if let Entity::Project(p) = &mut here {
+            p.archived = true;
+        }
+        let w = world(vec![here], vec![project(1, "app", "C:/app", HOME, "")]);
+        assert_ne!(
+            w.band(EntityId(1), harness::BUILTIN, false),
+            super::super::Band::Archived
+        );
     }
 
     #[test]

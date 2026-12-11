@@ -61,10 +61,20 @@ pub fn root(path: &Path) -> io::Result<PathBuf> {
 /// The address the repository's `origin` remote fetches from, as git has it
 /// written down, or an error for a repository with no `origin`. See
 /// [`crate::home`] for the one spelling the app compares.
+///
+/// Empty when there is no `origin`, which git says by exiting 1 with nothing
+/// on stderr; any other failure (git missing, the folder gone) is an error,
+/// so a caller can tell "no home" from "could not ask".
 pub fn origin_url(repo: &Path) -> io::Result<String> {
-    Ok(git(repo, &["config", "--get", "remote.origin.url"])?
-        .trim()
-        .to_string())
+    let args = ["config", "--get", "remote.origin.url"];
+    let mut command = Command::new("git");
+    command.args(args).current_dir(repo);
+    no_window(&mut command);
+    let out = command.output()?;
+    if out.status.code() == Some(1) && out.stderr.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(finish(out, &args)?.trim().to_string())
 }
 
 /// Where the repository's bookkeeping really lives — the directory shared by

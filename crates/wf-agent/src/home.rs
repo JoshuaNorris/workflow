@@ -11,11 +11,11 @@ use std::path::Path;
 
 use crate::worktree;
 
-/// The home of the repository at `repo`, or empty when it has no `origin`.
-pub fn of(repo: &Path) -> String {
-    worktree::origin_url(repo)
-        .map(|url| spell(&url))
-        .unwrap_or_default()
+/// The home of the repository at `repo`, empty when it has no `origin`, or
+/// `None` when git could not be asked — which is not a reason to forget the
+/// home it had.
+pub fn of(repo: &Path) -> Option<String> {
+    worktree::origin_url(repo).ok().map(|url| spell(&url))
 }
 
 /// One spelling for a remote's address: host and path, lower case, with no
@@ -45,8 +45,8 @@ pub fn spell(url: &str) -> String {
     let (host, path) = rest.split_once('/').unwrap_or((rest.as_str(), ""));
     let host = host.rsplit('@').next().unwrap_or(host);
     let host = host.split(':').next().unwrap_or(host);
-    let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
+    let path = path.trim_end_matches('/').to_lowercase();
+    let path = path.strip_suffix(".git").unwrap_or(&path);
     let joined = if path.is_empty() {
         host.to_string()
     } else {
@@ -85,6 +85,10 @@ mod tests {
 
     #[test]
     fn nothing_is_no_home_and_a_path_stays_a_path() {
+        assert_eq!(
+            spell("https://github.com/Owner/Repo.GIT"),
+            "github.com/owner/repo"
+        );
         assert_eq!(spell(""), "");
         assert_eq!(spell("  "), "");
         assert_eq!(spell(r"C:\repos\thing"), "c:/repos/thing");

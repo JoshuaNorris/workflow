@@ -172,8 +172,12 @@ impl World {
         // And on the same machine: each daemon keeps its own projects' order,
         // and none of them can keep one placed among another machine's.
         let host = host_of(id.0);
+        // A copy listed under another machine's has no row to move past.
         let same = |i: &usize| {
-            host_of(self.order[*i].0) == host && self.band(self.order[*i], harness, offline) == band
+            let other = self.order[*i];
+            host_of(other.0) == host
+                && !self.listed_under_another(other)
+                && self.band(other, harness, offline) == band
         };
         let to = if down {
             (at + 1..self.order.len()).find(same)
@@ -195,7 +199,13 @@ impl World {
     /// takes a project out of it, and what is left running in one is a
     /// conversation open in another window, which is not a reason to list it.
     pub fn band(&self, project: EntityId, harness: &'static dyn Harness, offline: bool) -> Band {
-        if self.project(project).is_some_and(|p| p.archived) {
+        // A linked project is archived when every copy is: starting a task in
+        // one copy takes that copy out, and the entry with it (M3.27).
+        let copies = self.copies(project);
+        if copies
+            .iter()
+            .all(|c| self.project(*c).is_some_and(|p| p.archived))
+        {
             Band::Archived
         } else if self.is_active(project, harness, offline) {
             Band::Running

@@ -255,7 +255,11 @@ pub fn pick_up(m: &mut Model) {
         return say(m, "move", "There is no project to move yet.");
     };
     let order = m.world.project_order();
-    if order.len() < 2 {
+    let listed = order
+        .iter()
+        .filter(|id| m.world.copies(**id)[0] == **id)
+        .count();
+    if listed < 2 {
         return say(
             m,
             "move",
