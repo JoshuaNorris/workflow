@@ -18,6 +18,7 @@
 //! exactly where that starts — a list that clamps its own scroll mid-draw is how
 //! `ui.rs` got to 8,000 lines. Overlays change in `on_key` and nowhere else.
 
+pub mod choose;
 pub mod confirm;
 pub mod form;
 pub mod fuzzy;
@@ -35,6 +36,7 @@ use crate::input::{Action, KeyChord};
 use crate::msg::Effect;
 use crate::theme::{Caps, Role, Theme};
 
+pub use choose::{Choice, Choose};
 pub use confirm::Confirm;
 pub use form::{Field, Form};
 pub use help::Help;

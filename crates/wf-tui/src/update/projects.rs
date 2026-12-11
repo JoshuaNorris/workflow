@@ -204,7 +204,14 @@ pub fn toggle_later(m: &mut Model, fx: &mut Vec<Effect>) {
         return;
     };
     let on = !row.later;
-    fx.push(Effect::Send(Request::SetLater { project, on }));
+    // Every copy of a linked project (M3.27).
+    let copies = m.world.copies(project);
+    fx.push(super::send_all(
+        copies
+            .into_iter()
+            .map(|project| Request::SetLater { project, on })
+            .collect(),
+    ));
 }
 
 /// `1`: mark the project the cursor is in as top priority, or take the mark
@@ -217,7 +224,13 @@ pub fn toggle_priority(m: &mut Model, fx: &mut Vec<Effect>) {
         return;
     };
     let on = !row.priority;
-    fx.push(Effect::Send(Request::SetPriority { project, on }));
+    let copies = m.world.copies(project);
+    fx.push(super::send_all(
+        copies
+            .into_iter()
+            .map(|project| Request::SetPriority { project, on })
+            .collect(),
+    ));
 }
 
 /// `e`: say you are working on the project the cursor is in from another app,

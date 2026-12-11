@@ -12,10 +12,12 @@
 use wf_core::proto::{EntityId, Request};
 
 use crate::harness::{ELSEWHERE, PAST, RECLAIM, START_AGAIN};
+use crate::hosts::ids::{host_of, LOCAL};
+use crate::input::Action;
 use crate::model::tree::{NodeId, NodeKind};
 use crate::model::Model;
 use crate::msg::Effect;
-use crate::overlay::{Confirm, Field, Form};
+use crate::overlay::{Choice, Choose, Confirm, Field, Form};
 
 /// `n`: start an agent in the project and ask it for something.
 ///
@@ -27,6 +29,122 @@ pub fn new_task(m: &mut Model) {
     let Some(parent) = work_in(m) else {
         return say(m, "new task", "There is nowhere to start one yet.");
     };
+    let copies = m.world.copies(parent);
+    if copies.len() > 1 {
+        return where_to_run(m, &copies);
+    }
+    task_form(m, parent);
+}
+
+/// A new task in a project on more than one machine starts by asking which
+/// (M3.27). Only machines with a copy are offered; one that is down or out of
+/// date is shown greyed with its reason, and cannot be chosen. The cursor
+/// starts on the machine of the session it was on, else the one used last,
+/// else the copy the entry is listed as.
+fn where_to_run(m: &mut Model, copies: &[wf_core::proto::EntityId]) {
+    let items: Vec<Choice> = copies
+        .iter()
+        .map(|copy| {
+            let host = host_of(copy.0);
+            let (label, trouble, note) = if host == LOCAL {
+                let down = m.link.is_down();
+                (
+                    "here".to_string(),
+                    down,
+                    if down { "offline" } else { "" }.to_string(),
+                )
+            } else {
+                let line = m.world.host(host);
+                let name = line.map_or_else(String::new, |l| l.name.clone());
+                let trouble = line.is_none_or(|l| l.trouble().is_some());
+                let note = line.map_or("", |l| l.state().words()).to_string();
+                (name, trouble, note)
+            };
+            Choice {
+                label,
+                note,
+                act: (!trouble).then_some(Action::RunOn(copy.0)),
+            }
+        })
+        .collect();
+    let on_session = selected(m, NodeKind::Session).map(|s| host_of(s.0));
+    let want = on_session.or_else(|| m.world.last_machine(copies[0]));
+    let start = want
+        .and_then(|h| copies.iter().position(|c| host_of(c.0) == h))
+        .unwrap_or(0);
+    m.overlays
+        .push(Box::new(Choose::new("where should it run?", items, start)));
+}
+
+/// The chosen copy of a linked project: remembered as the machine to offer
+/// first next time, then the usual question.
+pub fn new_task_on(m: &mut Model, copy: wf_core::proto::EntityId) {
+    if m.world.project(copy).is_none() {
+        return say(
+            m,
+            "new task",
+            "That copy of the project is no longer there.",
+        );
+    }
+    m.world.ran_on(copy);
+    task_form(m, copy);
+}
+
+/// "Same project as…" (M3.27): on a project with one copy, the projects on
+/// other machines it could be a copy of, likely ones first; on one already
+/// linked, tell its copies apart again. No question for that: linking again
+/// puts it back.
+pub fn link(m: &mut Model) {
+    let Some(project) = super::projects::project_of(m) else {
+        return say(m, "same project", "There is no project here yet.");
+    };
+    if m.world.copies(project).len() > 1 {
+        m.world.unlink(project);
+        m.rebuild_tree();
+        return;
+    }
+    let items: Vec<Choice> = m
+        .world
+        .link_candidates(project)
+        .into_iter()
+        .filter_map(|id| {
+            let p = m.world.project(id)?;
+            Some(Choice {
+                label: p.name.clone(),
+                note: m.world.machine_of(id).unwrap_or("here").to_string(),
+                act: Some(Action::LinkTo(id.0)),
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return say(
+            m,
+            "same project",
+            "There is no project on another machine it could be a copy of.",
+        );
+    }
+    m.overlays
+        .push(Box::new(Choose::new("same project as…", items, 0)));
+}
+
+/// Link the project the cursor is in to `other`.
+pub fn link_to(m: &mut Model, other: wf_core::proto::EntityId) {
+    let Some(project) = super::projects::project_of(m) else {
+        return;
+    };
+    if !m.world.link(project, other) {
+        return say(
+            m,
+            "same project",
+            "Those two can't be one project: they would put two of one machine's projects \
+             together.",
+        );
+    }
+    m.rebuild_tree();
+}
+
+/// The usual question for a new task, in this project or checkout.
+fn task_form(m: &mut Model, parent: wf_core::proto::EntityId) {
     let isolated = m.world.project(parent).is_some_and(|p| p.isolated);
     let mut fields = Vec::new();
     if isolated {
@@ -109,19 +227,27 @@ fn archive_project(m: &mut Model, fx: &mut Vec<Effect>, project: EntityId) {
     let Some(row) = m.world.project(project) else {
         return;
     };
+    // Every copy of a linked project, from the one confirmation (M3.27).
+    let each = |on: bool| {
+        let copies = m.world.copies(project);
+        super::send_all(
+            copies
+                .into_iter()
+                .map(|project| Request::SetArchived { project, on })
+                .collect(),
+        )
+    };
     if row.archived {
-        fx.push(Effect::Send(Request::SetArchived { project, on: false }));
+        fx.push(each(false));
         return;
     }
     let what = format!(
         "Archive {}? Every conversation in it is put away and anything running in it is          ended; one open in another window is left alone. Starting a new session in it, or          Backspace on it in the archive, brings it back.",
         row.name
     );
-    m.overlays.push(Box::new(Confirm::ask(
-        "archive project",
-        what,
-        Effect::Send(Request::SetArchived { project, on: true }),
-    )));
+    let yes = each(true);
+    m.overlays
+        .push(Box::new(Confirm::ask("archive project", what, yes)));
 }
 
 /// `w`: mark the selected conversation as waiting, or clear the mark. Anything
@@ -150,7 +276,18 @@ pub fn toggle_muted(m: &mut Model, fx: &mut Vec<Effect>) {
         return;
     };
     let on = !m.world.is_muted(target);
-    fx.push(Effect::Send(Request::SetMuted { target, on }));
+    // A project's mute is every copy's (M3.27); a session is only itself.
+    let targets = if m.world.project(target).is_some() {
+        m.world.copies(target)
+    } else {
+        vec![target]
+    };
+    fx.push(super::send_all(
+        targets
+            .into_iter()
+            .map(|target| Request::SetMuted { target, on })
+            .collect(),
+    ));
 }
 
 /// Choose the Claude account the project runs as. The accounts file decides

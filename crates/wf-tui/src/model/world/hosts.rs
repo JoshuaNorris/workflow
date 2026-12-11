@@ -119,6 +119,7 @@ impl World {
                 )
             })
             .collect();
+        self.regroup();
     }
 
     pub fn host(&self, host: HostNo) -> Option<&HostLine> {
