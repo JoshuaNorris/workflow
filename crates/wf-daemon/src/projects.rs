@@ -86,6 +86,7 @@ impl Daemon {
                 muted: false,
                 elsewhere: 0,
                 agent: agent.to_string(),
+                home: String::new(),
             })
         });
         self.follow_accounts_file(id);
@@ -254,6 +255,10 @@ impl Daemon {
         let Ok(root) = worktree::root(&path) else {
             return;
         };
+        // Where its code lives online, which is how another machine's copy of
+        // it is recognised (M3.27). Asked here because this is where git is
+        // already being asked about it, and only when its repository moved.
+        self.set_home(project, &wf_agent::home::of(&root));
         let Ok(found) = worktree::list(&root) else {
             return;
         };

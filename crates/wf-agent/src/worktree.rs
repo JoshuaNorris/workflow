@@ -58,6 +58,15 @@ pub fn root(path: &Path) -> io::Result<PathBuf> {
     Ok(PathBuf::from(out.trim()))
 }
 
+/// The address the repository's `origin` remote fetches from, as git has it
+/// written down, or an error for a repository with no `origin`. See
+/// [`crate::home`] for the one spelling the app compares.
+pub fn origin_url(repo: &Path) -> io::Result<String> {
+    Ok(git(repo, &["config", "--get", "remote.origin.url"])?
+        .trim()
+        .to_string())
+}
+
 /// Where the repository's bookkeeping really lives — the directory shared by
 /// the main checkout and every worktree cut from it.
 ///

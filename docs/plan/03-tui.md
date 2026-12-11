@@ -1818,6 +1818,31 @@ other with the desktop off). Each of those needs boxes that come back reliably, 
   boxes: they are covered by unit tests and a headless screen test.
 - `cargo test` and `cargo lint` ran on Windows only, as before; CI's ubuntu leg runs them on push.
 
+**M3.27 — One project, several places.** 🔨 **IN PROGRESS 2026-12-11** *(not in the original plan; Josh
+asked for it. The second of three steps toward sessions on any machine in a project.)*
+
+**Gate 1 — what will be different for the person using it.** When the same project has a copy on
+the desktop and a copy on a box, the list shows it once, with every session from both machines under
+it and each session saying which machine it runs on. Starting a new task there first asks where it
+should run, offering only machines with a copy, defaulting to the last one used, and greying out a
+machine that is down or out of date. A project on one machine behaves as it does today. Copies are
+linked automatically when their code shares the same online home, and otherwise linked once by hand
+("same project as…"), with likely matches offered first; they can be unlinked the same way. The
+links are kept on the desktop. Not in this step: making a copy where there is none, moving code
+between copies, and sessions talking across machines.
+
+**Josh's answers at Gate 1.** In a folder of several assistants, a copy only ever links to its
+namesake on the other machine. A linked entry shows the desktop copy's archived and later marks, and
+setting one sets it on every copy. Offering to make a missing copy is left out.
+
+**Where it differs from the sketch before it.** The sketch matched copies by repository alone. On
+studio-box, Titan Time's folder is not a repository (its versioned copies sit below it), so matching
+on that alone would miss the StudioBox projects this is for; hence linking by hand beside it.
+
+| Entry | What was built |
+|---|---|
+| A project's home | `Project::home` on the wire: the repository's `origin`, spelled one way by `wf_agent::home::spell` (host and path, lower case, no scheme, credentials, port, `.git` or trailing slash; a local path stays a path). The daemon sets it in `reconcile`, where it already asks git about the project, so it is asked once at startup and again only when the repository moves. A wire change: every box shows out of date until `cargo rebuild`, which restarts each box's daemon once. |
+
 ---
 
 ## Seams
