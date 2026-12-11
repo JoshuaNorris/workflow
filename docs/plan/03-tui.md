@@ -1767,7 +1767,7 @@ process with a visible window of its own, together with what that process starte
 **Diverged from the module's rule.** `contain` said no process walk may decide anything on the kill
 path. This one only ever decides what is *not* ended; whatever it misses is ended as before.
 
-**M3.26 — Reliable boxes.** 🔨 **IN PROGRESS 2026-12-11** *(not in the original plan; Josh asked for it. The
+**M3.26 — Reliable boxes.** ✔ **BUILT 2026-12-11, the Windows update not yet run against studio-box** *(not in the original plan; Josh asked for it. The
 first of three steps toward sessions on any machine in a project; the next two are one project in
 several places, and the desktop daemon as a hub between machines.)*
 
@@ -1797,6 +1797,26 @@ other with the desktop off). Each of those needs boxes that come back reliably, 
 | Updating Windows boxes | `cargo rebuild` asks each host what it is before updating it, by sending `echo $env:OS` (PowerShell says `Windows_NT`, cmd echoes it back, a Unix shell says `:OS`), so `hosts.json` needed no new field. A Unix host gets the bash script as before. A Windows host gets a PowerShell script sent with `-EncodedCommand`, so no shell on the way rewrites it: fetch and fast-forward `~\code\workflow`, `cargo build --release -p wf-daemon` with the cargo in `~\.cargo\bin` (not on the path over ssh), then ask `same-wire` of the running daemon with the new binary. The installed binary is renamed aside under a dated name and the new one copied in, because Windows will not overwrite a running program but will rename it; old copies are deleted next time, each one no longer running. Only on a changed wire is the scheduled task "Workflow daemon" stopped, any daemon it left behind ended (never a relay), and the task started. Each host is now asked and updated on a thread of its own, still alongside the local build. The checkout path and the task name are studio-box's setup, written into the script the way merger-box's are into the bash one. |
 | Host names | A name may no longer hold a slash or start with a dot, because it names the file its rows are kept in. |
 | Size | `model/world.rs` went past the 500-line rule, so the host half moved to `model/world/hosts.rs`. |
+
+**Where it differs from Gate 1, one sentence each.**
+
+- **"Reconnecting" and "unreachable" are told apart by whether the box answered this run**, because
+  the link retries in both cases and the difference that matters is whether it was working a minute
+  ago.
+- **The placeholder row for a box with nothing listed stays** beside its new line, because its empty
+  pane is the one place ssh's own reason is shown.
+- **A box's kind is asked, not written down**, so a new box needs nothing in `hosts.json` beyond its
+  name, its ssh alias and its ports.
+
+**Not done.**
+
+- **The Windows update has not run against studio-box.** It timed out over ssh while this was built.
+  The script parses clean in PowerShell 5.1, and the encoded-command path, its exit codes and its
+  failure messages were checked on this machine. The kind check was run against merger-box, which
+  answered `:OS`.
+- **Remembered rows and the machine lines have not been looked at on the real app** with real
+  boxes: they are covered by unit tests and a headless screen test.
+- `cargo test` and `cargo lint` ran on Windows only, as before; CI's ubuntu leg runs them on push.
 
 ---
 
