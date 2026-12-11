@@ -1767,6 +1767,35 @@ process with a visible window of its own, together with what that process starte
 **Diverged from the module's rule.** `contain` said no process walk may decide anything on the kill
 path. This one only ever decides what is *not* ended; whatever it misses is ended as before.
 
+**M3.26 — Reliable boxes.** 🔨 **IN PROGRESS 2026-12-11** *(not in the original plan; Josh asked for it. The
+first of three steps toward sessions on any machine in a project; the next two are one project in
+several places, and the desktop daemon as a hub between machines.)*
+
+**Gate 1 — what will be different for the person using it.** Every box in the list behaves the same
+way and keeps up to date, however many boxes are added. A box that is down still shows its projects
+and sessions, remembered from the last time it answered and marked as not connected yet. One update
+command brings every box up to date, Windows boxes included, and still ends a box's sessions only
+when the new version cannot talk to the old one. A new box gets its own browser ports without anyone
+numbering them, and studio-box moves onto the same numbering. Each box has its own line in the list,
+always, saying where it stands: connected, connecting, reconnecting, unreachable, out of date, or
+turned away.
+
+**Why this comes first.** Josh expects more than one StudioBox, and wants switching between them to
+feel reliable every time. The architecture for sessions across machines was settled the same day:
+the desktop's background daemon is the hub, shaped like a front door (the app will ask only it, and
+it routes), with the choice of machine for a session staying the person's. Rejected: the app as the
+go-between (it dies with the window), every machine linked to every other (setup that grows with
+every pair), and a front door on an always-on machine (kept as the upgrade if boxes must see each
+other with the desktop off). Each of those needs boxes that come back reliably, which is this entry.
+
+| Entry | What was built |
+|---|---|
+| Remembered rows | Each host's rows and project order are written to `hosts/<name>.json` in the data directory (`hosts::memory`), on a thread of their own, gathered for a second so a busy session is one write, not one per change. On startup `hosts::outbox` recalls each host's file into the world before any link answers. A file that does not parse, such as one from a build with a different wire, is nothing remembered. Ids are kept tagged and tagged again on recall, so a host that moved in the file keeps its rows. |
+| Not trusted until it answers | `HostLine::seen` is false until the host's own snapshot arrives this run. Until then its sessions are drawn disconnected and its projects say `(connecting)`, the same way a host that is down says `(unreachable)`. Only rows a host sent this run are handed out to be written down, so recalled rows are never written back as news. |
+| One line per machine | With a hosts file, the foot of the sessions panel has a `machines` rule and one line per host: a dot and its name, then `connected`, `connecting`, `reconnecting` (was up this run), `unreachable` (not reached this run), `out of date`, or `turned away` (ssh said the key was refused or the host key changed). The lines come off the list's own area, so scrolling and the mouse work in what is left, and they give way when the panel would keep fewer than three rows of list. The placeholder row for a host with nothing listed is kept, because its empty pane is where ssh's own words are shown. |
+| Host names | A name may no longer hold a slash or start with a dot, because it names the file its rows are kept in. |
+| Size | `model/world.rs` went past the 500-line rule, so the host half moved to `model/world/hosts.rs`. |
+
 ---
 
 ## Seams

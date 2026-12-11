@@ -54,6 +54,9 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Rect {
         .border_style(m.theme.style(edge))
         .title(title);
     let inner = block.inner(area);
+    // The other machines' lines come off the bottom first, so the rows, the
+    // scrolling and the mouse all work in what is left.
+    let inner = machines(frame, m, inner);
 
     if inner.width == 0 || inner.height == 0 {
         frame.render_widget(block, area);
@@ -117,6 +120,75 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Rect {
     }
 
     inner
+}
+
+/// The fewest rows the list keeps for itself before the machines' lines give
+/// way: a list three rows tall is still a list, and below that the lines would
+/// be most of the panel.
+const LIST_FIRST: u16 = 3;
+
+/// One line per other machine at the foot of the panel, under a rule, saying
+/// where it stands (M3.26): connected, connecting, reconnecting, unreachable,
+/// out of date or turned away. Always there with a hosts file, whether or not
+/// the machine has projects in the list, so whether a box can be reached is
+/// read at a glance rather than from its projects' names. Nothing without a
+/// hosts file, and nothing when the panel is too short to spare the room.
+///
+/// Returns the area left for the list.
+fn machines(frame: &mut Frame, m: &Model, inner: Rect) -> Rect {
+    use crate::model::world::HostState;
+    let lines: Vec<_> = m.world.hosts().collect();
+    let need = lines.len() as u16 + 1;
+    if lines.is_empty() || inner.width == 0 || inner.height < need + LIST_FIRST {
+        return inner;
+    }
+    let top = inner.y + inner.height - need;
+    let dash = m.caps.pick('─', '-').to_string();
+    let label = "machines";
+    let width = inner.width as usize;
+    let rule = if width < label.len() + 4 {
+        dash.repeat(width)
+    } else {
+        format!(
+            "{} {label} {}",
+            dash.repeat(2),
+            dash.repeat(width - label.len() - 4)
+        )
+    };
+    let at = |row: u16| Rect {
+        x: inner.x,
+        y: top + row,
+        width: inner.width,
+        height: 1,
+    };
+    frame.render_widget(
+        Paragraph::new(Line::styled(rule, m.theme.style(Role::Dim))),
+        at(0),
+    );
+    for (i, line) in lines.iter().enumerate() {
+        let state = line.state();
+        let (glyph, role) = match state {
+            HostState::Connected => (m.caps.pick('●', '*'), Role::Accent),
+            HostState::Connecting | HostState::Reconnecting => (m.caps.pick('○', 'o'), Role::Dim),
+            HostState::Unreachable | HostState::OutOfDate => (m.caps.pick('●', '!'), Role::Warn),
+            HostState::TurnedAway => (m.caps.pick('●', '!'), Role::Err),
+        };
+        let words = state.words();
+        let room = width.saturating_sub(words.len() + 5);
+        let text = Line::from(vec![
+            Span::raw("  "),
+            Span::styled(glyph.to_string(), m.theme.style(role)),
+            Span::raw(" "),
+            Span::styled(truncate(&line.name, room, m), m.theme.style(Role::Text)),
+            Span::raw(" "),
+            Span::styled(words, m.theme.style(role)),
+        ]);
+        frame.render_widget(Paragraph::new(text), at(i as u16 + 1));
+    }
+    Rect {
+        height: inner.height - need,
+        ..inner
+    }
 }
 
 /// How many rows are out of sight, and which way. Cheaper to read than a

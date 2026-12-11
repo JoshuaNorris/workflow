@@ -10,6 +10,8 @@
 //!   daemons' ids never meet in one list.
 //! * [`route`] — which connection a request goes down.
 //! * [`remote`] — one connection to one host, kept up over ssh.
+//! * [`memory`] — what each host had the last time it answered, kept here so
+//!   a host that is down still lists its projects (M3.26).
 //!
 //! The file is read once, at startup. It is `hosts.json` in the data directory
 //! (`WORKFLOW_DATA_DIR`, else `%LOCALAPPDATA%\workflow` on Windows and
@@ -28,6 +30,7 @@
 //! [`DEFAULT_RELAY`].
 
 pub mod ids;
+pub mod memory;
 pub mod remote;
 pub mod route;
 
@@ -189,6 +192,13 @@ pub fn parse(text: &str) -> Result<Vec<Host>, String> {
                 host.name
             ));
         }
+        // And what its remembered rows are kept under, as a file name.
+        if host.name.contains(['/', '\\']) || host.name.starts_with('.') {
+            return Err(format!(
+                "{:?}: a name may not hold a slash or start with a dot",
+                host.name
+            ));
+        }
         // ssh takes an argument starting with `-` as an option, and this one
         // goes on its command line.
         if host.ssh.trim().is_empty() || host.ssh.starts_with('-') {
@@ -229,6 +239,12 @@ pub fn outbox(
     }
     let names: Vec<String> = hosts.iter().map(|h| h.name.clone()).collect();
     model.world.set_hosts(&names);
+    let kept = memory::dir();
+    for (i, name) in names.iter().enumerate() {
+        if let Some(rows) = memory::load(&kept, name) {
+            model.world.recall_host(ids::host_number(i), rows);
+        }
+    }
     model.rebuild_tree();
     Box::new(route::Router::new(
         Box::new(local),
