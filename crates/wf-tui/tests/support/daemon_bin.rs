@@ -89,13 +89,33 @@ pub fn json_string(from: &str) -> Option<String> {
     None
 }
 
-/// `target/<profile>/`, from `target/<profile>/deps/<this test>`.
+/// `target/<profile>/`, from wherever under it cargo put this test.
+///
+/// Two layouts: up to cargo 1.99 a test is `target/<profile>/deps/<test>`;
+/// from 1.100 it is `target/<profile>/build/<package>/<hash>/out/<test>`. The
+/// second took this helper's old answer, "two folders up", to the hash, and
+/// cargo was asked to build in a profile named after it. So the folder above
+/// `deps`, or else above the nearest `build`, whichever this test is in.
 fn profile_dir() -> PathBuf {
     let me = std::env::current_exe().expect("a test binary has a path");
-    me.parent()
+    profile_dir_of(&me).unwrap_or_else(|| {
+        panic!(
+            "{} is in neither target/<profile>/deps/ nor target/<profile>/build/",
+            me.display()
+        )
+    })
+}
+
+/// [`profile_dir`] for a test binary at `exe`.
+pub fn profile_dir_of(exe: &Path) -> Option<PathBuf> {
+    let parent = exe.parent()?;
+    if parent.file_name().is_some_and(|n| n == "deps") {
+        return parent.parent().map(Path::to_path_buf);
+    }
+    exe.ancestors()
+        .find(|dir| dir.file_name().is_some_and(|n| n == "build"))
         .and_then(Path::parent)
-        .expect("a test binary lives in target/<profile>/deps/")
-        .to_path_buf()
+        .map(Path::to_path_buf)
 }
 
 /// The `--profile` name for a build directory. `dev` is the one profile whose
