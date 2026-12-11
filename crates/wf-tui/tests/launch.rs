@@ -23,7 +23,7 @@
 //!   address it uses — an address belonging to this checkout alone — and says
 //!   which process to end, rather than talking to a daemon it did not start.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -35,7 +35,7 @@ use wf_core::{transport, WIRE_FINGERPRINT};
 
 #[path = "support/daemon_bin.rs"]
 mod daemon_bin;
-use daemon_bin::{build_daemon, built_executable, json_string, profile_of, DAEMON};
+use daemon_bin::{build_daemon, built_executable, json_string, profile_dir_of, profile_of, DAEMON};
 
 /// How long a freshly spawned daemon gets to take its socket. Generous: a debug
 /// build on a cold file cache is slow, and the cost of being wrong here is a
@@ -301,6 +301,27 @@ fn a_build_directory_names_its_profile_except_for_dev() {
     assert_eq!(profile_of(Path::new("/w/target/debug")), "dev");
     assert_eq!(profile_of(Path::new("/w/target/release")), "release");
     assert_eq!(profile_of(Path::new("/w/target/bench-ish")), "bench-ish");
+}
+
+#[test]
+fn a_test_finds_its_profile_folder_in_either_of_cargo_s_layouts() {
+    let dir = |exe: &str| profile_dir_of(Path::new(exe));
+    // Up to cargo 1.99.
+    assert_eq!(
+        dir("/w/target/debug/deps/launch-1a2b.exe"),
+        Some(PathBuf::from("/w/target/debug"))
+    );
+    // From 1.100, where "two folders up" was the hash and cargo was asked
+    // for a profile named after it.
+    assert_eq!(
+        dir("/w/target/debug/build/wf-tui/82e5024f93c95f29/out/launch-82e5.exe"),
+        Some(PathBuf::from("/w/target/debug"))
+    );
+    assert_eq!(
+        dir("/w/target/release/build/wf-tui/82e5/out/remote-82e5"),
+        Some(PathBuf::from("/w/target/release"))
+    );
+    assert_eq!(dir("/w/elsewhere/launch.exe"), None);
 }
 
 #[test]

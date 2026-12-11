@@ -5,22 +5,16 @@
 //! delta is "change the world, rebuild the tree", and the selection and folds
 //! carry across by key ([`Tree::replace`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wf_core::proto::{Entity, EntityId, Project, Session, Worktree};
 
 use crate::harness::{Harness, StatusId};
-use crate::hosts::ids::{host_of, tag, HostNo, LOCAL};
+use crate::hosts::ids::{host_of, HostNo, LOCAL};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
-use crate::model::Link;
+mod hosts;
 
-/// A machine other than this one whose projects are listed (M3.21): what the
-/// list calls it, and where its connection stands.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct HostLine {
-    pub name: String,
-    pub link: Link,
-}
+pub use hosts::{HostLine, HostState, Remembered};
 
 /// The groups the projects are listed in, top to bottom.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,41 +42,13 @@ pub struct World {
     /// The other machines, by number. Empty without a hosts file, and then
     /// nothing below behaves any differently from before there were hosts.
     hosts: BTreeMap<HostNo, HostLine>,
+    /// The other machines whose rows changed since they were last handed out
+    /// to be remembered. Only machines that have answered this run: rows that
+    /// were themselves remembered are not news.
+    unsaved: BTreeSet<HostNo>,
 }
 
 impl World {
-    /// Name the other machines. Each starts out connecting.
-    pub fn set_hosts(&mut self, names: &[String]) {
-        self.hosts = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                (
-                    crate::hosts::ids::host_number(i),
-                    HostLine {
-                        name: name.clone(),
-                        link: Link::Connecting,
-                    },
-                )
-            })
-            .collect();
-    }
-
-    pub fn host(&self, host: HostNo) -> Option<&HostLine> {
-        self.hosts.get(&host)
-    }
-
-    /// The other machines' names, in the file's order.
-    pub fn host_names(&self) -> Vec<String> {
-        self.hosts.values().map(|h| h.name.clone()).collect()
-    }
-
-    pub fn set_host_link(&mut self, host: HostNo, link: Link) {
-        if let Some(line) = self.hosts.get_mut(&host) {
-            line.link = link;
-        }
-    }
-
     /// This machine's daemon's whole word on what exists.
     pub fn replace(&mut self, entities: Vec<Entity>) {
         self.replace_host(LOCAL, entities);
@@ -91,6 +57,15 @@ impl World {
     /// One daemon's whole word on what exists — that daemon's rows, and only
     /// those: a host's snapshot says nothing about this machine's projects.
     pub fn replace_host(&mut self, host: HostNo, entities: Vec<Entity>) {
+        if let Some(line) = self.hosts.get_mut(&host) {
+            line.seen = true;
+            self.unsaved.insert(host);
+        }
+        self.place(host, entities);
+    }
+
+    /// One machine's rows in place of whatever it had.
+    fn place(&mut self, host: HostNo, entities: Vec<Entity>) {
         self.entities.retain(|id, _| host_of(id.0) != host);
         self.order.retain(|id| host_of(id.0) != host);
         for e in entities {
@@ -103,6 +78,7 @@ impl World {
     }
 
     pub fn upsert(&mut self, entity: Entity) {
+        self.touched(entity.id());
         if matches!(entity, Entity::Project(_)) && !self.order.contains(&entity.id()) {
             self.order.push(entity.id());
             self.group();
@@ -121,11 +97,12 @@ impl World {
     fn unreachable(&self, id: EntityId, offline: bool) -> bool {
         match host_of(id.0) {
             LOCAL => offline,
-            host => self.hosts.get(&host).is_some_and(|h| h.link.is_down()),
+            host => self.hosts.get(&host).is_some_and(|h| h.trouble().is_some()),
         }
     }
 
     pub fn remove(&mut self, id: EntityId) {
+        self.touched(id);
         self.order.retain(|p| *p != id);
         self.entities.remove(&id);
     }
@@ -138,6 +115,9 @@ impl World {
     /// Show the projects in this order. One not named keeps its place after
     /// the ones that are, and a name that is not a project here is ignored.
     pub fn set_project_order(&mut self, order: &[EntityId]) {
+        for id in order {
+            self.touched(*id);
+        }
         let mut next: Vec<EntityId> = Vec::with_capacity(self.order.len());
         for id in order {
             if self.order.contains(id) && !next.contains(id) {
@@ -355,29 +335,6 @@ impl World {
         b.build()
     }
 
-    /// The other machines with no projects in the list: one that has not
-    /// answered since the app opened, or answered with none.
-    fn hosts_without_projects(&self) -> Vec<(HostNo, &HostLine)> {
-        self.hosts
-            .iter()
-            .filter(|(host, _)| !self.order.iter().any(|id| host_of(id.0) == **host))
-            .map(|(host, line)| (*host, line))
-            .collect()
-    }
-
-    /// A row for such a machine, so it is never simply missing from the list.
-    /// It says where its connection stands, and sits below the first line.
-    fn placeholder(b: &mut TreeBuilder, host: HostNo, line: &HostLine) {
-        let label = format!("@{} ({})", line.name, line.link.mark());
-        b.keyed(
-            tag(EntityId(0), host).0,
-            None,
-            NodeKind::Project,
-            &label,
-            None,
-        );
-    }
-
     /// A project and, under it, its conversations: a root of its own, or
     /// inside the archive folder.
     fn project_rows(
@@ -399,8 +356,8 @@ impl World {
         // that machine is not answering, or is out of date.
         if let Some(line) = self.hosts.get(&host_of(p.id.0)) {
             label.push_str(&format!(" @{}", line.name));
-            if line.link.is_down() {
-                label.push_str(&format!(" ({})", line.link.mark()));
+            if let Some(trouble) = line.trouble() {
+                label.push_str(&format!(" ({trouble})"));
             }
         }
         let node = b.keyed(p.id.0, folder, NodeKind::Project, &label, None);
@@ -478,6 +435,8 @@ fn resolve(harness: &'static dyn Harness, id: &str) -> StatusId {
 mod tests {
     use super::*;
     use crate::harness;
+    use crate::hosts::ids::tag;
+    use crate::model::Link;
     use wf_core::proto::{Project, Session, Worktree};
 
     fn project(id: u64, name: &str) -> Entity {
@@ -777,6 +736,113 @@ mod tests {
         assert_eq!(row("there").label, "there @box (out of date)");
         // Nothing can be said to it, so its sessions grey as they would down.
         assert_eq!(row("far").status, Some(harness::DISCONNECTED));
+    }
+
+    // -- remembered rows and where a machine stands (M3.26) ----------------
+
+    #[test]
+    fn a_machine_s_remembered_rows_are_listed_but_not_trusted_until_it_answers() {
+        let mut world = World::default();
+        world.set_hosts(&["box".to_string()]);
+        world.recall_host(
+            1,
+            Remembered {
+                entities: vec![
+                    remote(project(1, "there")),
+                    remote(session(2, 1, "far", "running")),
+                ],
+                order: vec![tag(EntityId(1), 1)],
+            },
+        );
+        let tree = world.tree(harness::BUILTIN, false);
+        let far = tree.rows().iter().find(|r| r.label == "far").unwrap();
+        assert_eq!(far.status, Some(harness::DISCONNECTED));
+        assert!(
+            tree.rows()
+                .iter()
+                .any(|r| r.label == "there @box (connecting)"),
+            "{:?}",
+            labels(&tree)
+        );
+        // Nothing to write down: these rows are what was written down.
+        assert!(world.take_unsaved().is_empty());
+
+        // Its own word replaces them, and is trusted.
+        world.set_host_link(1, Link::Up);
+        world.replace_host(
+            1,
+            vec![
+                remote(project(1, "there")),
+                remote(session(3, 1, "new", "running")),
+            ],
+        );
+        let tree = world.tree(harness::BUILTIN, false);
+        let names: Vec<String> = labels(&tree).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(names, ["there @box", "new"]);
+        assert_ne!(tree.rows()[1].status, Some(harness::DISCONNECTED));
+    }
+
+    #[test]
+    fn a_machine_that_answered_has_its_rows_handed_out_to_be_written_down() {
+        let mut world = with_a_host();
+        let kept = world.take_unsaved();
+        assert_eq!(kept.len(), 1, "only the other machine, never this one");
+        let (name, rows) = &kept[0];
+        assert_eq!(name, "box");
+        assert_eq!(rows.entities.len(), 2);
+        assert_eq!(rows.order, [tag(EntityId(1), 1)]);
+        assert!(world.take_unsaved().is_empty(), "handed out once");
+
+        // A change to this machine's rows is not the other machine's news.
+        world.upsert(session(3, 1, "local two", "running"));
+        assert!(world.take_unsaved().is_empty());
+        world.upsert(remote(session(4, 1, "far two", "running")));
+        assert_eq!(world.take_unsaved()[0].1.entities.len(), 3);
+        world.remove(tag(EntityId(4), 1));
+        assert_eq!(world.take_unsaved()[0].1.entities.len(), 2);
+    }
+
+    #[test]
+    fn remembered_rows_take_the_number_the_machine_has_now() {
+        // Kept while the box was the first machine in the file...
+        let mut first = with_a_host();
+        let (_, rows) = first.take_unsaved().remove(0);
+        // ...and recalled after another was put in front of it.
+        let mut world = World::default();
+        world.set_hosts(&["new".to_string(), "box".to_string()]);
+        world.recall_host(2, rows);
+        let there = tag(EntityId(1), 2);
+        assert_eq!(world.project(there).map(|p| p.name.as_str()), Some("there"));
+        assert_eq!(world.project_order(), [there]);
+        assert!(world.contains(tag(EntityId(2), 2)));
+        assert!(!world.contains(tag(EntityId(1), 1)));
+    }
+
+    #[test]
+    fn a_machine_says_where_it_stands_in_words() {
+        let mut world = World::default();
+        world.set_hosts(&["box".to_string()]);
+        let state = |w: &World| w.host(1).unwrap().state();
+        assert_eq!(state(&world), HostState::Connecting);
+        world.set_host_link(1, Link::Down("Connection timed out".into()));
+        assert_eq!(
+            state(&world),
+            HostState::Unreachable,
+            "never reached this run"
+        );
+        world.set_host_link(
+            1,
+            Link::Down("josh@box: Permission denied (publickey).".into()),
+        );
+        assert_eq!(state(&world), HostState::TurnedAway);
+        world.set_host_link(1, Link::OutOfDate("rebuild it".into()));
+        assert_eq!(state(&world), HostState::OutOfDate);
+        world.set_host_link(1, Link::Up);
+        assert_eq!(state(&world), HostState::Connecting, "up, but no word yet");
+        world.replace_host(1, vec![]);
+        assert_eq!(state(&world), HostState::Connected);
+        world.set_host_link(1, Link::Down("Connection reset".into()));
+        assert_eq!(state(&world), HostState::Reconnecting, "was up this run");
     }
 
     #[test]

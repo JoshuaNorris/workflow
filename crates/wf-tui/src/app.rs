@@ -52,6 +52,9 @@ pub type HostModes<'a, B> = &'a mut dyn FnMut(&mut B, Repaint) -> Result<(), <B 
 /// What puts copied text on the clipboard; see [`App::with_clipboard`].
 type Clipboard = Box<dyn FnMut(&str)>;
 
+/// What writes down another machine's rows; see [`App::with_memory`].
+type Memory = Box<dyn FnMut(String, crate::model::world::Remembered)>;
+
 pub struct App {
     pub model: Model,
     pacer: Pacer,
@@ -75,6 +78,10 @@ pub struct App {
     /// What puts text on the clipboard. `None` in tests, which read the
     /// `Copy` effect instead; the binary's knows the platform.
     clipboard: Option<Clipboard>,
+    /// What writes down another machine's rows when they change, so the next
+    /// run can list them before the machine answers (M3.26). `None` in tests
+    /// that do not ask for it, and then nothing is written anywhere.
+    memory: Option<Memory>,
 }
 
 impl App {
@@ -91,6 +98,7 @@ impl App {
             resize_due: None,
             stop_daemon: false,
             clipboard: None,
+            memory: None,
         }
     }
 
@@ -112,6 +120,15 @@ impl App {
         self
     }
 
+    /// What writes down another machine's rows when they change.
+    pub fn with_memory(
+        mut self,
+        memory: impl FnMut(String, crate::model::world::Remembered) + 'static,
+    ) -> App {
+        self.memory = Some(Box::new(memory));
+        self
+    }
+
     /// One message through `update`, and whatever it asked for.
     ///
     /// Every message dirties the screen, including one that changes nothing: a
@@ -120,6 +137,11 @@ impl App {
     pub fn handle(&mut self, msg: Msg) -> Vec<Effect> {
         let mut fx = Vec::new();
         update(&mut self.model, msg, &mut fx);
+        if let Some(memory) = &mut self.memory {
+            for (name, rows) in self.model.world.take_unsaved() {
+                memory(name, rows);
+            }
+        }
         self.dirty = true;
         fx
     }

@@ -331,3 +331,95 @@ fn a_host_s_snapshot_and_link_are_its_own() {
     app.draw();
     assert!(app.shows("that did not work"), "{}", app.dump());
 }
+
+/// A machine's line under the list, and its remembered rows before it answers
+/// (M3.26).
+#[test]
+fn a_box_is_listed_from_memory_and_its_line_says_where_it_stands() {
+    use wf_core::proto::{Entity, EntityId, Project, Session};
+    use wf_tui::model::world::Remembered;
+
+    let project = |id: u64, name: &str| {
+        Entity::Project(Project {
+            id: EntityId(id),
+            name: name.into(),
+            path: String::new(),
+            isolated: false,
+            account: String::new(),
+            pinned: false,
+            later: false,
+            archived: false,
+            priority: false,
+            muted: false,
+            elsewhere: 0,
+            agent: String::new(),
+        })
+    };
+    let session = |id: u64, parent: u64, name: &str| {
+        Entity::Session(Session {
+            id: EntityId(id),
+            parent: EntityId(parent),
+            name: name.into(),
+            status: "running".into(),
+            permission_mode: None,
+            model: None,
+            updated: 0,
+            waiting: false,
+            muted: false,
+        })
+    };
+
+    let mut model = Model::new(TreeBuilder::new().build(), Theme::DARK, Caps::ASCII);
+    model.world.set_hosts(&["box".to_string()]);
+    model.world.recall_host(
+        1,
+        Remembered {
+            entities: vec![project(1, "there"), session(2, 1, "far")],
+            order: vec![EntityId(1)],
+        },
+    );
+    model.rebuild_tree();
+    let mut app = harness::App::with_model(model, 110, 24);
+    app.send(Msg::Link(LinkEvent::Up));
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: vec![project(1, "here")],
+    }));
+    app.draw();
+    assert!(app.shows("there @box (connecting)"), "{}", app.dump());
+    assert!(app.shows("far"), "{}", app.dump());
+    assert!(app.shows("-- machines"), "{}", app.dump());
+    assert!(
+        app.line_containing("o box").contains("connecting"),
+        "{}",
+        app.dump()
+    );
+
+    app.send(Msg::HostLink(1, LinkEvent::Up));
+    app.send(Msg::HostDaemon(
+        1,
+        Event::Snapshot {
+            entities: vec![match wf_tui::hosts::ids::tag_event(
+                Event::Upserted(project(1, "there")),
+                1,
+            ) {
+                Event::Upserted(e) => e,
+                _ => unreachable!(),
+            }],
+        },
+    ));
+    app.draw();
+    assert!(!app.shows("(connecting)"), "{}", app.dump());
+    assert!(
+        app.line_containing("* box").contains("connected"),
+        "{}",
+        app.dump()
+    );
+
+    app.send(Msg::HostLink(1, LinkEvent::Down("Connection reset".into())));
+    app.draw();
+    assert!(
+        app.line_containing("o box").contains("reconnecting"),
+        "{}",
+        app.dump()
+    );
+}
