@@ -55,6 +55,7 @@ fn app() -> App {
                 muted: false,
                 elsewhere: 0,
                 agent: String::new(),
+                home: String::new(),
             }),
             // Dated so the list reads: running, saved, elsewhere.
             row(RUNNING, "the live one", status::RUNNING, 300),
@@ -122,6 +123,7 @@ fn a_project_says_which_account_it_runs_as() {
             muted: false,
             elsewhere: 0,
             agent: String::new(),
+            home: String::new(),
         })],
     }));
     app.draw();
@@ -220,6 +222,7 @@ fn a_saved_one_marked_waiting_is_still_not_attached_to() {
                 muted: false,
                 elsewhere: 0,
                 agent: String::new(),
+                home: String::new(),
             }),
             Entity::Session(marked),
         ],

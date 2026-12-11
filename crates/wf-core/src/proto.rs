@@ -98,6 +98,15 @@ pub struct Project {
     /// ordinary one. A default on the wire for the same reason as the rest.
     #[serde(default)]
     pub agent: String,
+    /// Where the project's code lives online: its repository's `origin`,
+    /// written the same way however it was spelled (`github.com/owner/repo`,
+    /// no scheme, no credentials, no `.git`), or empty for a folder that is not
+    /// in a repository or has no `origin`. Worked out by the daemon from git,
+    /// never chosen. It is how the app tells two machines' copies of one
+    /// project apart from two projects (M3.27). A default on the wire for the
+    /// same reason as the rest.
+    #[serde(default)]
+    pub home: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

@@ -857,3 +857,37 @@ fn working_in_another_app_does_not_survive_the_daemon_restarting() {
     assert_eq!(p.elsewhere, 0, "nobody vouches for time the daemon missed");
     assert!(p.later, "while the marks that are kept still are");
 }
+
+#[test]
+fn a_project_says_where_its_code_lives_online_and_follows_a_change() {
+    // M3.27: how another machine's copy of it is recognised.
+    let at = scratch("home");
+    let repo = repo(&at);
+    let daemon = Daemon::new();
+    let project = daemon.add_project(&repo).expect("a project");
+    assert_eq!(daemon.projects()[0].home, "", "no origin, no home");
+
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://someone:secret@github.com/Owner/Thing.git",
+        ],
+    );
+    daemon.reconcile(project);
+    assert_eq!(daemon.projects()[0].home, "github.com/owner/thing");
+
+    git(
+        &repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:Owner/Other.git",
+        ],
+    );
+    daemon.reconcile(project);
+    assert_eq!(daemon.projects()[0].home, "github.com/owner/other");
+}

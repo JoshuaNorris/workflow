@@ -55,6 +55,9 @@ type Clipboard = Box<dyn FnMut(&str)>;
 /// What writes down another machine's rows; see [`App::with_memory`].
 type Memory = Box<dyn FnMut(String, crate::model::world::Remembered)>;
 
+/// What writes down the linked projects; see [`App::with_links`].
+type LinksWriter = Box<dyn FnMut(&crate::model::world::Links)>;
+
 pub struct App {
     pub model: Model,
     pacer: Pacer,
@@ -82,6 +85,9 @@ pub struct App {
     /// run can list them before the machine answers (M3.26). `None` in tests
     /// that do not ask for it, and then nothing is written anywhere.
     memory: Option<Memory>,
+    /// What writes down which projects are copies of one, when a person
+    /// changes that (M3.27). `None` in tests, which read the world instead.
+    links: Option<LinksWriter>,
 }
 
 impl App {
@@ -99,6 +105,7 @@ impl App {
             stop_daemon: false,
             clipboard: None,
             memory: None,
+            links: None,
         }
     }
 
@@ -129,6 +136,12 @@ impl App {
         self
     }
 
+    /// What writes down the linked projects when they change.
+    pub fn with_links(mut self, write: impl FnMut(&crate::model::world::Links) + 'static) -> App {
+        self.links = Some(Box::new(write));
+        self
+    }
+
     /// One message through `update`, and whatever it asked for.
     ///
     /// Every message dirties the screen, including one that changes nothing: a
@@ -140,6 +153,11 @@ impl App {
         if let Some(memory) = &mut self.memory {
             for (name, rows) in self.model.world.take_unsaved() {
                 memory(name, rows);
+            }
+        }
+        if self.model.world.take_links_changed() {
+            if let Some(write) = &mut self.links {
+                write(self.model.world.links());
             }
         }
         self.dirty = true;
@@ -279,6 +297,13 @@ impl App {
                 Effect::Send(req) => {
                     if let Some(io) = &mut self.io {
                         io.send(req);
+                    }
+                }
+                Effect::SendAll(reqs) => {
+                    if let Some(io) = &mut self.io {
+                        for req in reqs {
+                            io.send(req);
+                        }
                     }
                 }
                 // Recorded rather than done: carrying it out needs the

@@ -74,6 +74,9 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::ReorderPlace => projects::place(m, fx),
         Action::ReorderCancel => projects::put_back(m),
         Action::Select(key) => overlay::select(m, key),
+        Action::Link => agent::link(m),
+        Action::LinkTo(other) => agent::link_to(m, wf_core::proto::EntityId(other)),
+        Action::RunOn(copy) => agent::new_task_on(m, wf_core::proto::EntityId(copy)),
     }
     // Selection moves are what push the viewport around, so follow it here as
     // well as after the frame: otherwise a move past the bottom edge shows one
