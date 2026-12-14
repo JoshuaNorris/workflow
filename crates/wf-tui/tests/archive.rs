@@ -175,6 +175,35 @@ fn a_project_archived_while_the_app_is_open_arrives_in_a_folded_folder() {
 }
 
 #[test]
+fn the_archive_is_always_in_alphabetical_order() {
+    let mut app = app(true);
+    // Put in out of order, and in mixed case: the list's own order and the
+    // case of the first letter both lose to the name.
+    for (id, name) in [(10, "zebra"), (11, "Apple"), (12, "mango"), (13, "banana")] {
+        app.send(Msg::Daemon(Event::Upserted(project(
+            EntityId(id),
+            name,
+            true,
+        ))));
+    }
+    app.draw();
+    app.feed(&[Key::Down, Key::Right]);
+    assert_eq!(
+        labels(&app),
+        [
+            "current",
+            "archive",
+            "Apple",
+            "banana",
+            "mango",
+            "old",
+            "still open",
+            "zebra"
+        ]
+    );
+}
+
+#[test]
 fn coming_out_of_the_archive_puts_the_project_back_with_the_others() {
     let mut app = app(true);
     app.send(Msg::Daemon(Event::Upserted(project(OLD, "old", false))));
