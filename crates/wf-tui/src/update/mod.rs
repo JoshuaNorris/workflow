@@ -21,6 +21,17 @@ use crate::input::route::{route, settle, Route};
 use crate::model::Model;
 use crate::msg::{Effect, Msg, Repaint};
 
+/// The same request for each copy of a linked project (M3.27): one `Send`
+/// when there is one copy, exactly as before there were links, and one
+/// `SendAll` otherwise.
+pub(crate) fn send_all(mut reqs: Vec<wf_core::proto::Request>) -> Effect {
+    if reqs.len() == 1 {
+        Effect::Send(reqs.remove(0))
+    } else {
+        Effect::SendAll(reqs)
+    }
+}
+
 pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
     match msg {
         Msg::Key(chord) => {

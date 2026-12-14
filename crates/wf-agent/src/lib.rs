@@ -34,6 +34,7 @@ pub mod accounts;
 pub mod agents;
 pub mod conversations;
 pub mod harness;
+pub mod home;
 pub mod hooks;
 pub mod known;
 pub mod rand;

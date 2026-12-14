@@ -249,6 +249,7 @@ mod tests {
                 muted: false,
                 elsewhere: 0,
                 agent: String::new(),
+                home: String::new(),
             })
         });
         let checkout = daemon.insert_entity(|id| {
@@ -325,6 +326,7 @@ mod tests {
                 muted: false,
                 elsewhere: 0,
                 agent: String::new(),
+                home: String::new(),
             })
         });
         daemon.note_branch(project, "TT-700-studio");

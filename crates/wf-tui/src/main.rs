@@ -131,7 +131,12 @@ async fn app() -> io::Result<()> {
     let mut app = App::new(model)
         .with_outbox(outbox)
         .with_clipboard(wf_tui::clip::copy)
-        .with_memory(wf_tui::hosts::memory::keeper(wf_tui::hosts::memory::dir()));
+        .with_memory(wf_tui::hosts::memory::keeper(wf_tui::hosts::memory::dir()))
+        .with_links(|links| {
+            // A disk that will not take it costs the choice next run; the
+            // app has nobody to tell from here that would not be noise.
+            let _ = wf_tui::hosts::save_links(&wf_tui::hosts::links_file(), links);
+        });
     // The loop's way of putting the host terminal back the way the app needs
     // it, for the redraw key and for a resize (T12). It is a callback because
     // these sequences belong here, with the terminal library (D1).

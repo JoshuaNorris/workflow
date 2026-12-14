@@ -341,6 +341,7 @@ mod tests {
                     muted: false,
                     elsewhere: 0,
                     agent: String::new(),
+                    home: String::new(),
                 }),
                 Entity::Session(Session {
                     id: EntityId(2),

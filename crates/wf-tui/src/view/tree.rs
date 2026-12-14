@@ -246,6 +246,11 @@ fn line(row: &Row, m: &Model, is_selected: bool, width: u16) -> Line<'static> {
         let star = m.caps.pick('★', '*').to_string();
         badges.insert(0, Span::styled(star, m.theme.style(Role::Priority)));
     }
+    // Under a project on more than one machine, which one this session is on
+    // when it is not this one (M3.27).
+    if let Some(machine) = machine(row, m) {
+        badges.insert(0, Span::styled(machine, m.theme.style(Role::Muted)));
+    }
     if let Some(away) = elsewhere(row, m) {
         badges.insert(0, Span::styled(away, m.theme.style(Role::Accent)));
     }
@@ -390,6 +395,15 @@ fn elsewhere(row: &Row, m: &Model) -> Option<String> {
     let now = m.today.as_ref().map_or(since, |t| t.now);
     let mins = now.saturating_sub(since) / 60;
     Some(format!("elsewhere {}:{:02}", mins / 60, mins % 60))
+}
+
+/// For a session under a linked project, the other machine it runs on.
+fn machine(row: &Row, m: &Model) -> Option<String> {
+    if row.kind != NodeKind::Session {
+        return None;
+    }
+    let id = EntityId(m.tree.node(row.id).key);
+    m.world.session_machine(id).map(|name| format!("@{name}"))
 }
 
 /// Whether this row is a project somebody marked as top priority.

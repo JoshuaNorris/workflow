@@ -35,6 +35,7 @@ fn world() -> Vec<Entity> {
             muted: false,
             elsewhere: 0,
             agent: String::new(),
+            home: String::new(),
         }),
         Entity::Worktree(Worktree {
             id: WORKTREE,
@@ -201,6 +202,7 @@ fn the_project_the_daemon_just_made_is_where_the_cursor_goes() {
         muted: false,
         elsewhere: 0,
         agent: String::new(),
+        home: String::new(),
     }));
     app.send(Msg::Daemon(Event::Added { project: second }));
     app.send(Msg::Daemon(Event::Snapshot { entities: world }));
@@ -576,6 +578,7 @@ fn project_named(id: u64, name: &str) -> Entity {
         muted: false,
         elsewhere: 0,
         agent: String::new(),
+        home: String::new(),
     })
 }
 
@@ -802,6 +805,7 @@ fn t_puts_the_project_away_for_later_and_t_again_brings_it_back() {
         muted: false,
         elsewhere: 0,
         agent: String::new(),
+        home: String::new(),
     }))));
     app.draw();
     assert!(app.shows("-- later --"), "{}", app.dump());

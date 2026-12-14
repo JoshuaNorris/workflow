@@ -68,6 +68,9 @@ pub enum Effect {
     PaneWrite(Vec<u8>),
     /// Anything else for the daemon.
     Send(Request),
+    /// Several requests, in order: the same mark set on every copy of a linked
+    /// project (M3.27), from one key or one confirmation.
+    SendAll(Vec<Request>),
     /// Start the next frame from nothing: the modes the app depends on written
     /// into the host terminal again, and the whole screen redrawn rather than
     /// diffed against what the renderer believes is up there.

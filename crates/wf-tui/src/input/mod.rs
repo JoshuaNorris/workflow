@@ -282,6 +282,16 @@ pub enum Action {
     /// Stop the background process and leave. The one way to end every session
     /// deliberately rather than by closing what they are running in.
     StopDaemon,
+    /// Say the project the cursor is in is a copy of one on another machine,
+    /// so the two are listed once (M3.27) — or, on one already linked, tell
+    /// its copies apart again.
+    Link,
+    /// Link the project the cursor is in to this one. Not bindable: the
+    /// list of candidates finishes through it, as jump does through `Select`.
+    LinkTo(u64),
+    /// Start a new task in this copy of a linked project, on its machine. Not
+    /// bindable: the "where should it run?" list finishes through it.
+    RunOn(u64),
     /// Put the cursor on this node, unfolding whatever hides it.
     ///
     /// Not bindable — no chord produces it, so it never reaches the help
@@ -331,6 +341,8 @@ impl Action {
             Action::ReorderPlace => "place",
             Action::ReorderCancel => "cancel",
             Action::Select(_) => "jump to",
+            Action::Link | Action::LinkTo(_) => "same project as one on another machine, or not",
+            Action::RunOn(_) => "new task",
         }
     }
 }

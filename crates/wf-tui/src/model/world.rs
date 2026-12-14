@@ -13,8 +13,10 @@ use crate::harness::{Harness, StatusId};
 use crate::hosts::ids::{host_of, HostNo, LOCAL};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
 mod hosts;
+mod links;
 
 pub use hosts::{HostLine, HostState, Remembered};
+pub use links::{Links, Place};
 
 /// The groups the projects are listed in, top to bottom.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,6 +48,12 @@ pub struct World {
     /// to be remembered. Only machines that have answered this run: rows that
     /// were themselves remembered are not news.
     unsaved: BTreeSet<HostNo>,
+    /// What a person decided about which projects are copies of one
+    /// (M3.27), and whether that changed since it was last written down.
+    links: Links,
+    links_changed: bool,
+    /// The linked projects, worked out from the projects and the links.
+    groups: links::Groups,
 }
 
 impl World {
@@ -75,15 +83,22 @@ impl World {
             self.entities.insert(e.id(), e);
         }
         self.group();
+        self.regroup();
     }
 
     pub fn upsert(&mut self, entity: Entity) {
         self.touched(entity.id());
-        if matches!(entity, Entity::Project(_)) && !self.order.contains(&entity.id()) {
+        let project = matches!(entity, Entity::Project(_));
+        if project && !self.order.contains(&entity.id()) {
             self.order.push(entity.id());
             self.group();
         }
         self.entities.insert(entity.id(), entity);
+        // A project's home can arrive after its row, when its repository is
+        // first looked at; that is when it finds its other copies.
+        if project {
+            self.regroup();
+        }
     }
 
     /// This machine's projects first, then each host's, without changing the
@@ -104,7 +119,9 @@ impl World {
     pub fn remove(&mut self, id: EntityId) {
         self.touched(id);
         self.order.retain(|p| *p != id);
-        self.entities.remove(&id);
+        if let Some(Entity::Project(_)) = self.entities.remove(&id) {
+            self.regroup();
+        }
     }
 
     /// The projects, first to last.
@@ -131,6 +148,7 @@ impl World {
         }
         self.order = next;
         self.group();
+        self.regroup();
     }
 
     /// Move a project one place up or down the list. False at either end, or
@@ -154,8 +172,12 @@ impl World {
         // And on the same machine: each daemon keeps its own projects' order,
         // and none of them can keep one placed among another machine's.
         let host = host_of(id.0);
+        // A copy listed under another machine's has no row to move past.
         let same = |i: &usize| {
-            host_of(self.order[*i].0) == host && self.band(self.order[*i], harness, offline) == band
+            let other = self.order[*i];
+            host_of(other.0) == host
+                && !self.listed_under_another(other)
+                && self.band(other, harness, offline) == band
         };
         let to = if down {
             (at + 1..self.order.len()).find(same)
@@ -177,7 +199,13 @@ impl World {
     /// takes a project out of it, and what is left running in one is a
     /// conversation open in another window, which is not a reason to list it.
     pub fn band(&self, project: EntityId, harness: &'static dyn Harness, offline: bool) -> Band {
-        if self.project(project).is_some_and(|p| p.archived) {
+        // A linked project is archived when every copy is: starting a task in
+        // one copy takes that copy out, and the entry with it (M3.27).
+        let copies = self.copies(project);
+        if copies
+            .iter()
+            .all(|c| self.project(*c).is_some_and(|p| p.archived))
+        {
             Band::Archived
         } else if self.is_active(project, harness, offline) {
             Band::Running
@@ -197,8 +225,11 @@ impl World {
         harness: &'static dyn Harness,
         offline: bool,
     ) -> bool {
+        // Any copy's: a linked project is running when any machine has
+        // something going in it.
+        let copies = self.copies(project);
         self.entities.values().any(|e| match e {
-            Entity::Session(s) if self.belongs_to(s.parent, project) => {
+            Entity::Session(s) if copies.iter().any(|c| self.belongs_to(s.parent, *c)) => {
                 self.status_of(harness, s, offline) != crate::harness::WAITING
             }
             _ => false,
@@ -300,7 +331,12 @@ impl World {
         // drawn between two groups that both have something in them. Below
         // everything, the archive folder.
         let mut groups: [Vec<&Project>; 4] = Default::default();
-        for p in self.order.iter().filter_map(|id| self.project(*id)) {
+        // A linked project once, as the copy it is listed as (M3.27).
+        let listed = self
+            .order
+            .iter()
+            .filter(|id| !self.listed_under_another(**id));
+        for p in listed.filter_map(|id| self.project(*id)) {
             groups[self.band(p.id, harness, offline) as usize].push(p);
         }
         let [running, current, later, archived] = groups;
@@ -360,12 +396,26 @@ impl World {
                 label.push_str(&format!(" ({trouble})"));
             }
         }
+        // And every other machine it is on, the same way (M3.27).
+        let copies = self.copies(p.id);
+        for other in &copies[1..] {
+            let Some(line) = self.hosts.get(&host_of(other.0)) else {
+                label.push_str(" +here");
+                continue;
+            };
+            label.push_str(&format!(" +{}", line.name));
+            if let Some(trouble) = line.trouble() {
+                label.push_str(&format!(" ({trouble})"));
+            }
+        }
         let node = b.keyed(p.id.0, folder, NodeKind::Project, &label, None);
         let mut sessions: Vec<&Session> = self
             .entities
             .values()
             .filter_map(|e| match e {
-                Entity::Session(s) if self.belongs_to(s.parent, p.id) => Some(s),
+                Entity::Session(s) if copies.iter().any(|c| self.belongs_to(s.parent, *c)) => {
+                    Some(s)
+                }
                 _ => None,
             })
             .collect();
@@ -453,6 +503,7 @@ mod tests {
             muted: false,
             elsewhere: 0,
             agent: String::new(),
+            home: String::new(),
         })
     }
 

@@ -35,6 +35,7 @@ fn project(id: EntityId, name: &str, archived: bool) -> Entity {
         muted: false,
         elsewhere: 0,
         agent: String::new(),
+        home: String::new(),
     })
 }
 

@@ -48,6 +48,7 @@ enum Target {
 
 /// The app's own commands, offered here rather than bound to a letter.
 const COMMANDS: &[Action] = &[
+    Action::Link,
     Action::Forget,
     Action::SetAccount,
     Action::ToggleIsolated,

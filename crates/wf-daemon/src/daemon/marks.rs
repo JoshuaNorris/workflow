@@ -97,6 +97,26 @@ impl Daemon {
         true
     }
 
+    /// Say where a project's code lives online (M3.27). Not a mark anybody
+    /// puts on it — git says — but kept on the row the same way and written
+    /// down with the rest, so a restart has it before git is asked again.
+    pub(crate) fn set_home(&self, id: EntityId, home: &str) {
+        {
+            let mut world = self.world.lock().expect("world lock");
+            let Some(Entity::Project(row)) = world.entities.iter_mut().find(|e| e.id() == id)
+            else {
+                return;
+            };
+            if row.home == home {
+                return;
+            }
+            row.home = home.to_string();
+            let row = Entity::Project(row.clone());
+            let _ = self.deltas.send(Event::Upserted(row));
+        }
+        self.persist();
+    }
+
     /// Mark a project as top priority, or take the mark off. Written down: it
     /// is a choice somebody made.
     pub fn set_priority(&self, id: EntityId, on: bool) -> bool {
