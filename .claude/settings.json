@@ -1,0 +1,16 @@
+{
+  "enabledPlugins": {
+    "norris-suite@norris-apps": false
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git push origin *)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr ready:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr view:*)",
+      "Bash(cargo rebuild:*)"
+    ]
+  }
+}

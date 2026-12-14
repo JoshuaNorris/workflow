@@ -24,6 +24,20 @@ back at me — I can read it. Tell me your reading of it.
 When the work lands, update the milestone entry to record what was actually built and why it
 diverged, the way M3.0 and M3.1 are written. The plan is a log as much as a plan.
 
+## "Commit" ships it
+
+When I say "commit", do the whole run without asking again: commit, push a branch, open a PR as
+JoshuaNorris (`GH_TOKEN=$(gh auth token --user JoshuaNorris)`), wait for CI, fix it if it goes
+red, squash-merge it into `main`, then deploy with `cargo rebuild`. `main` is the only line here;
+there is no development branch. Say in the report if the deploy restarted a box's daemon, because
+that ends the sessions on it.
+
+Never force-push, and never push straight to `main`: every change still goes through a PR, so CI
+runs on it first.
+
+The norris-suite plugin is turned off for this project (`.claude/settings.json`): Workflow is not a
+Norris app, and its safety floor would stop the merge.
+
 ## Quiet mode is on by default
 
 Every session in this project runs in quiet mode. Invoke the `quiet-mode` skill at the
