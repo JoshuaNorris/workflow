@@ -169,6 +169,10 @@ impl World {
             return false;
         };
         let band = self.band(id, harness, offline);
+        // The archive is by name, so there is no place in it to move to.
+        if band == Band::Archived {
+            return false;
+        }
         // And on the same machine: each daemon keeps its own projects' order,
         // and none of them can keep one placed among another machine's.
         let host = host_of(id.0);
@@ -339,7 +343,11 @@ impl World {
         for p in listed.filter_map(|id| self.project(*id)) {
             groups[self.band(p.id, harness, offline) as usize].push(p);
         }
-        let [running, current, later, archived] = groups;
+        let [running, current, later, mut archived] = groups;
+        // The archive is somewhere to look things up, not a list anyone keeps
+        // in an order, so it is always by name: case set aside, then the
+        // account, then the id so two of the same name never swap places.
+        archived.sort_by_cached_key(|p| (p.name.to_lowercase(), p.account.to_lowercase(), p.id.0));
         for p in &running {
             self.project_rows(&mut b, harness, p, None, offline);
         }
