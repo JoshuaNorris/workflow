@@ -167,6 +167,9 @@ pub struct Daemon {
     /// The record of working time (M2.9). Keeps nothing until the binary says
     /// where; see [`crate::diary`].
     pub(crate) diary: crate::diary::Diary,
+    /// Each box's record, copied here so this machine's answers count time
+    /// spent there too (M3.28). Keeps nothing until the binary says where.
+    pub(crate) boxes: crate::diary::far::Boxes,
     /// The branch each project's own folder is on, as git last said, for the
     /// record: a session there has no checkout row to read one off. A leaf
     /// lock, which may be taken under the world lock and never the other way.
@@ -227,6 +230,7 @@ impl Daemon {
             accounts_file: Mutex::new(None),
             stopping: tokio::sync::Notify::new(),
             diary: crate::diary::Diary::default(),
+            boxes: crate::diary::far::Boxes::default(),
             branches: Mutex::new(HashMap::new()),
         })
     }

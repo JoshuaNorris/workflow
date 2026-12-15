@@ -46,6 +46,13 @@ async fn main() -> ExitCode {
             None => ExitCode::from(4),
         };
     }
+    // `wf-daemon record <since>`: this machine's record of working time from
+    // `since` (milliseconds) on, printed — what another machine's daemon runs
+    // over ssh to keep a copy of it (M3.28). Reads files only: it never binds,
+    // starts anything or asks the daemon serving here.
+    if std::env::args().nth(1).as_deref() == Some("record") {
+        return record();
+    }
     let listener = match transport::bind(&name) {
         Ok(listener) => listener,
         Err(e) => {
@@ -102,6 +109,7 @@ async fn main() -> ExitCode {
     daemon.with_conversations();
     daemon.keep_time();
     tokio::spawn(wf_daemon::timekeeping::clock(Arc::clone(&daemon)));
+    tokio::spawn(wf_daemon::boxes::keep(Arc::clone(&daemon)));
     tokio::spawn(reconcile::reconcile(Arc::clone(&daemon)));
     tokio::spawn(wf_daemon::conversations::watch(Arc::clone(&daemon)));
     tokio::spawn(reap::reap(Arc::clone(&daemon)));
@@ -130,6 +138,29 @@ async fn relay(name: &str) -> ExitCode {
         }
     };
     std::process::exit(code)
+}
+
+/// Print this machine's record of working time from the `since` given, for
+/// the machine that keeps a copy of it (see `wf_daemon::diary::far`).
+fn record() -> ExitCode {
+    use std::io::Write;
+    let since = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let text = wf_daemon::diary::far::export(
+        &dirs::instance_dir().join("time"),
+        &dirs::state_file(),
+        since,
+    );
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("wf-daemon record: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Ask the daemon serving here to move a project, and say what came of it in

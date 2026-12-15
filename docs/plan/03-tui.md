@@ -1861,6 +1861,43 @@ then closed without starting anything. A remote's address given as `file:///C:/r
 `/c:/repo` rather than the folder; nothing in use is written that way. Not yet run against the real
 boxes: they need `cargo rebuild` first, which restarts each box's daemon once for the wire change.
 
+**M3.28 — Box time counted here.** ✅ **BUILT 2026-12-15** *(not in the original plan; Josh asked
+for it. It brings forward one small piece of the third cross-machine step, the hub.)*
+
+**Gate 1 — what will be different for the person using it.** Today each machine keeps its own record
+of working time, and your laptop's hours panel and today's total only count the laptop's own — so
+time spent on studio-box or merger-box never shows up there. After this, your laptop keeps one
+record that covers every machine. Time spent in a project counts the same way wherever its session
+ran — working, waiting on you, you typing into it or reading it — under the same project, account,
+branch and ticket it would have had on the laptop. When a project has a copy on the laptop and a copy
+on a box, its time is one project's time under one name, and a minute when both copies were busy
+counts once. Each box keeps recording while your laptop is off or out of reach, and the laptop
+catches up on everything it missed the next time it can reach the box, so no box time is lost.
+
+**Before it, by hand (2026-12-15).** studio-box had no accounts file, so every project there had a
+blank account and so did all its time. It was given one (`titan`, its only account, the default),
+and its record since 2026-12-09 was relabelled `titan` in place, with the original kept beside it as
+`2026-12.jsonl.bak-before-titan-relabel`.
+
+| Entry | What was built |
+|---|---|
+| Asking a box | `wf-daemon record <since>` prints the box's projects as saved (a header line: name, folder, assistant, home), then every fact of its record from `since` milliseconds on, at most 20,000 (`diary/far.rs`). It reads files only: never binds, starts anything or asks the daemon there, so an older box that does not know the word fails to bind and exits, harmlessly. |
+| The hub's first job | `boxes.rs`: once a minute this machine's daemon reads `hosts.json` again and, for each box, runs `ssh … "<relay's program> record <since>"` (the relay command with `relay` swapped for `record`; no port forwards, hidden console on Windows), a page at a time until a short one. What went wrong is logged once each time it changes. |
+| A box's copy | `time/hosts/<name>/` beside this machine's months: the same monthly files, kept by a `Diary` opened with `mirror_in` (no `Start`, because no daemon started here), plus `projects.json`. The next ask starts at the copy's newest fact; facts at that same moment are compared so none is kept twice. A box gone from the hosts file keeps its copy and its time. |
+| Counting | Each copy is tallied on its own, so a box's heartbeats and restarts never stand in for this machine's. `diary/merge.rs` then renames a box's span in a linked project to the copy the app lists it as (this machine's, when it has one), joins spans of one project, ticket and kind where they overlap, and cuts ordinary time wherever the project was marked as in another app on any machine. Today's line and the hours panel both come from this (`Daemon::time_report`, `Daemon::today`), and a fetch that brought anything new sends everyone today's line at once. |
+| One rule for links | The grouping rule moved from the app to `wf_core::links` (`group`, `Links`, `Place`, the file), because the daemon must agree with the app about which copies are one project. The app's `regroup` calls it; its tests are unchanged and pass. |
+
+**Where it differs from Gate 1 and the hub decision.** The hub was to talk to boxes over the app's
+own connection. A new message there changes the wire, and a box restarts its daemon for that,
+ending its sessions. A command over ssh asks for nothing the wire has to carry, so the boxes only
+need the new build installed, not restarted. When the hub proper is built, this can move onto its
+link.
+
+**Not done.** A box's copy is up to a minute behind, so a session there that just started shows in
+today's line a minute later. A relay that is not `<program> relay` cannot be asked; no box has one.
+A box's daemon still holds its last few days in memory as they were before the relabel until it
+next restarts, which matters to nothing now: what is copied is read from its files.
+
 ---
 
 ## Seams
