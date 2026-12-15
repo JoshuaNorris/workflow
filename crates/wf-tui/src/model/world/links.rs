@@ -19,49 +19,12 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use wf_core::links::{group, Copy};
+pub use wf_core::links::{Links, Place};
 use wf_core::proto::{EntityId, Project};
 
 use super::World;
 use crate::hosts::ids::{host_of, HostNo, LOCAL};
-
-/// One copy, as the links file names it. `machine` is a host's name from the
-/// hosts file, or empty for this machine.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub struct Place {
-    pub machine: String,
-    pub path: String,
-    #[serde(default)]
-    pub agent: String,
-}
-
-/// Everything a person decided about which copies are one project, kept on
-/// this machine in `links.json` beside the hosts file.
-#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct Links {
-    /// Copies somebody said are one project.
-    #[serde(default)]
-    pub joined: Vec<(Place, Place)>,
-    /// Copies somebody said are not, whatever their homes say.
-    #[serde(default)]
-    pub apart: Vec<(Place, Place)>,
-    /// The machine a new task in a linked project last ran on, by the copy the
-    /// entry is listed as.
-    #[serde(default)]
-    pub last: Vec<(Place, String)>,
-}
-
-impl Links {
-    fn has(pairs: &[(Place, Place)], a: &Place, b: &Place) -> bool {
-        pairs
-            .iter()
-            .any(|(x, y)| (x == a && y == b) || (x == b && y == a))
-    }
-
-    fn drop_pair(pairs: &mut Vec<(Place, Place)>, a: &Place, b: &Place) {
-        pairs.retain(|(x, y)| !((x == a && y == b) || (x == b && y == a)));
-    }
-}
 
 /// The linked projects, worked out again whenever a project or a link
 /// changes. Only groups of two or more are here; every other project is its
@@ -261,107 +224,29 @@ impl World {
         self.worktree(s.parent).map(|w| w.project)
     }
 
-    /// Work the groups out again from the projects and the links.
-    ///
-    /// Joined pairs first, because a person said so; then matching homes, in
-    /// list order. A pair only joins when the two groups it would merge have
-    /// no machine in common. The copy a group is listed as is this machine's
-    /// when it has one, and otherwise the first in list order.
+    /// Work the groups out again from the projects and the links, by the
+    /// rule in [`wf_core::links::group`]. The copy a group is listed as is
+    /// this machine's when it has one, and otherwise the first in list order.
     pub(super) fn regroup(&mut self) {
-        let ids: Vec<EntityId> = self
+        let found: Vec<(EntityId, Copy)> = self
             .order
             .iter()
-            .copied()
-            .filter(|id| self.project(*id).is_some())
+            .filter_map(|id| {
+                let p = self.project(*id)?;
+                let place = self.copy_of(*id)?;
+                Some((
+                    *id,
+                    Copy {
+                        place,
+                        home: p.home.clone(),
+                    },
+                ))
+            })
             .collect();
-        let copies: Vec<Option<Place>> = ids.iter().map(|id| self.copy_of(*id)).collect();
-        // Which group each project is in, by index into `ids`.
-        let mut group: Vec<usize> = (0..ids.len()).collect();
-        let find = |group: &Vec<usize>, mut i: usize| {
-            while group[i] != i {
-                i = group[i];
-            }
-            i
-        };
-        let join = |group: &mut Vec<usize>, a: usize, b: usize| {
-            let (ra, rb) = (find(group, a), find(group, b));
-            if ra == rb {
-                return;
-            }
-            let hosts = |root: usize, group: &Vec<usize>| -> Vec<HostNo> {
-                (0..ids.len())
-                    .filter(|i| find(group, *i) == root)
-                    .map(|i| host_of(ids[i].0))
-                    .collect()
-            };
-            let (ha, hb) = (hosts(ra, group), hosts(rb, group));
-            if ha.iter().any(|h| hb.contains(h)) {
-                return;
-            }
-            group[rb] = ra;
-        };
-        let at = |c: &Place| copies.iter().position(|x| x.as_ref() == Some(c));
-        for (a, b) in &self.links.joined {
-            if let (Some(i), Some(j)) = (at(a), at(b)) {
-                join(&mut group, i, j);
-            }
-        }
-        // Matching homes: first those in a folder of the same name, so that
-        // several projects in one repository (a subfolder, a checkout) find
-        // their own copy rather than whichever is first in the list; then any.
-        let folder = |c: &Place| {
-            c.path
-                .trim_end_matches(['/', '\\'])
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or_default()
-                .to_lowercase()
-        };
-        for same_folder in [true, false] {
-            for i in 0..ids.len() {
-                for j in i + 1..ids.len() {
-                    let (Some(pi), Some(pj)) = (self.project(ids[i]), self.project(ids[j])) else {
-                        continue;
-                    };
-                    if pi.home.is_empty()
-                        || pi.home != pj.home
-                        || pi.agent != pj.agent
-                        || host_of(ids[i].0) == host_of(ids[j].0)
-                    {
-                        continue;
-                    }
-                    let (Some(ci), Some(cj)) = (&copies[i], &copies[j]) else {
-                        continue;
-                    };
-                    if same_folder && folder(ci) != folder(cj) {
-                        continue;
-                    }
-                    // Told apart is told apart for the whole of both groups,
-                    // or a third machine's copy would join them back up.
-                    let (ri, rj) = (find(&group, i), find(&group, j));
-                    let side = |root: usize| -> Vec<&Place> {
-                        (0..ids.len())
-                            .filter(|k| find(&group, *k) == root)
-                            .filter_map(|k| copies[k].as_ref())
-                            .collect()
-                    };
-                    let (si, sj) = (side(ri), side(rj));
-                    if si
-                        .iter()
-                        .any(|a| sj.iter().any(|b| Links::has(&self.links.apart, a, b)))
-                    {
-                        continue;
-                    }
-                    join(&mut group, i, j);
-                }
-            }
-        }
-        let mut members: BTreeMap<usize, Vec<EntityId>> = BTreeMap::new();
-        for (i, id) in ids.iter().enumerate() {
-            members.entry(find(&group, i)).or_default().push(*id);
-        }
+        let copies: Vec<Copy> = found.iter().map(|(_, c)| c.clone()).collect();
         let mut of = BTreeMap::new();
-        for (_, mut list) in members.into_iter().filter(|(_, l)| l.len() > 1) {
+        for members in group(&copies, &self.links) {
+            let mut list: Vec<EntityId> = members.iter().map(|i| found[*i].0).collect();
             if let Some(here) = list.iter().position(|id| host_of(id.0) == LOCAL) {
                 let here = list.remove(here);
                 list.insert(0, here);
