@@ -34,6 +34,7 @@
 pub mod agent;
 pub mod archiving;
 pub mod asking;
+pub mod boxes;
 pub mod console;
 pub mod contain;
 pub mod conversations;

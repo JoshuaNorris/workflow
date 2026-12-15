@@ -368,7 +368,7 @@ fn raw(facts: &[&Fact], end: u64, rules: &Rules) -> Vec<Raw> {
 }
 
 /// Overlapping or touching stretches as one.
-fn union(mut stretches: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+pub(super) fn union(mut stretches: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     stretches.sort_unstable();
     let mut out: Vec<(u64, u64)> = Vec::new();
     for (a, b) in stretches {
@@ -382,7 +382,7 @@ fn union(mut stretches: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
 
 /// `stretches` with every part `cuts` covers taken out. Both already one
 /// stretch per unbroken run, in order, as [`union`] leaves them.
-fn minus(stretches: &[(u64, u64)], cuts: &[(u64, u64)]) -> Vec<(u64, u64)> {
+pub(super) fn minus(stretches: &[(u64, u64)], cuts: &[(u64, u64)]) -> Vec<(u64, u64)> {
     let mut out = Vec::new();
     for &(mut a, b) in stretches {
         for &(x, y) in cuts {

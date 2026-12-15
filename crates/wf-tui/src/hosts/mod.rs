@@ -161,20 +161,15 @@ impl Host {
     }
 }
 
-/// Where what a person decided about linked projects is kept (M3.27): beside
-/// the hosts file, because it names the hosts in it.
+/// Where what a person decided about linked projects is kept (M3.27). The
+/// daemon reads it too, so the rule and the file are in `wf_core::links`.
 pub fn links_file() -> PathBuf {
-    wf_core::dirs::data_dir().join("links.json")
+    wf_core::links::file()
 }
 
-/// The links, or none: a missing file is nobody having linked anything, and
-/// one that cannot be read is treated the same, because the automatic links
-/// still come back and a hand-made one is one choice to make again.
+/// The links, or none; see [`wf_core::links::load`].
 pub fn load_links(path: &Path) -> crate::model::world::Links {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default()
+    wf_core::links::load(path)
 }
 
 /// Write the links down, whole or not at all.

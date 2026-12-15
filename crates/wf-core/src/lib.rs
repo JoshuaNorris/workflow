@@ -8,6 +8,7 @@
 //! * [`clock`] — the time, and where this machine's days begin.
 //! * [`codec`] — length-prefixed MessagePack frames (L2 D2).
 //! * [`dirs`] — where our own files live, per instance.
+//! * [`links`] — which projects on different machines are copies of one.
 //! * [`transport`] — the local socket: a named pipe on Windows, a unix socket
 //!   elsewhere, each open to this user alone (L2 D1).
 //!
@@ -16,6 +17,7 @@
 pub mod clock;
 pub mod codec;
 pub mod dirs;
+pub mod links;
 pub mod proto;
 pub mod screen;
 pub mod status;

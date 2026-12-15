@@ -15,6 +15,8 @@ use wf_core::proto::{Entity, EntityId, Event, TimeReport};
 use wf_core::status;
 
 use crate::daemon::Daemon;
+use crate::diary::far::FarProject;
+use crate::diary::merge::{self, Part};
 use crate::diary::{idle, tally, Fact, Kind, Who};
 
 /// How long nobody may touch the keyboard or mouse before a "working in
@@ -38,14 +40,20 @@ pub async fn clock(daemon: Arc<Daemon>) {
 impl Daemon {
     /// Start keeping the record of working time in this instance's own
     /// directory. Off until the binary asks: a test's daemon keeps none.
+    /// Each box's copy is kept beside it, under `time/hosts` (M3.28).
     pub fn keep_time(&self) {
-        self.diary
-            .keep_in(&wf_core::dirs::instance_dir().join("time"));
+        let dir = wf_core::dirs::instance_dir().join("time");
+        self.diary.keep_in(&dir);
+        self.boxes
+            .keep_in(&dir.join("hosts"), &wf_core::links::file());
     }
 
-    /// Keep it somewhere else. For a test that is about the record.
+    /// Keep it somewhere else, links file and all. For a test that is about
+    /// the record.
     pub fn keep_time_in(&self, dir: &std::path::Path) {
         self.diary.keep_in(dir);
+        self.boxes
+            .keep_in(&dir.join("hosts"), &dir.join("links.json"));
     }
 
     /// Who a session is about, as it stands: its project's name, folder and
@@ -142,7 +150,7 @@ impl Daemon {
         let kind = if on { Kind::Away } else { Kind::Back };
         self.diary.write(Fact::new(at, kind, 0, Some(who)));
         if self.diary.is_kept() {
-            self.announce(Event::Today(self.diary.today()));
+            self.announce(Event::Today(self.today()));
         }
     }
 
@@ -184,9 +192,55 @@ impl Daemon {
         }
     }
 
-    /// What the record says about `from` to `to`, in seconds since the epoch.
+    /// What the record says about `from` to `to`, in seconds since the epoch:
+    /// this machine's, and every box's copy, as one (M3.28). Where a session
+    /// ran makes no difference to how its time is counted; a project with a
+    /// copy here and one on a box is one project.
     pub fn time_report(&self, from: u64, to: u64) -> TimeReport {
-        self.diary.report(from, to)
+        let mut report = self.diary.report(from, to);
+        if !self.boxes.any() {
+            return report;
+        }
+        let here: Vec<FarProject> = self.with_world(|rows| {
+            rows.iter()
+                .filter_map(|e| match e {
+                    Entity::Project(p) => Some(FarProject {
+                        name: p.name.clone(),
+                        path: p.path.clone(),
+                        agent: p.agent.clone(),
+                        home: p.home.clone(),
+                    }),
+                    _ => None,
+                })
+                .collect()
+        });
+        let mut parts = vec![Part {
+            machine: String::new(),
+            projects: here,
+            spans: std::mem::take(&mut report.spans),
+        }];
+        for (machine, projects, spans) in self.boxes.spans(from, to) {
+            parts.push(Part {
+                machine,
+                projects,
+                spans,
+            });
+        }
+        report.spans = merge::together(parts, &self.boxes.links());
+        report
+    }
+
+    /// Today so far, from local midnight, everywhere.
+    pub fn today(&self) -> TimeReport {
+        let now = clock::now();
+        self.time_report(clock::midnight(now), now + 1)
+    }
+
+    /// A box said something new: everyone's today changes with it.
+    pub fn boxes_moved(&self) {
+        if self.diary.is_kept() {
+            self.announce(Event::Today(self.today()));
+        }
     }
 
     /// The minute came round: a heartbeat if anything is live, and today's
@@ -204,7 +258,7 @@ impl Daemon {
             self.forget_elsewhere(now.saturating_sub(idle.as_millis() as u64));
         }
         if self.diary.is_kept() {
-            self.announce(Event::Today(self.diary.today()));
+            self.announce(Event::Today(self.today()));
         }
     }
 
@@ -355,6 +409,86 @@ mod tests {
             away,
             [(Kind::Away, "TT-700".into()), (Kind::Back, "TT-700".into())]
         );
+    }
+
+    #[test]
+    fn a_linked_project_s_time_on_a_box_is_counted_here_once() {
+        use crate::diary::far::{FarProject, Header};
+        let dir = std::env::temp_dir().join(format!("wf-everywhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let daemon = Daemon::new();
+        daemon.keep_time_in(&dir);
+        let path = "C:/Mendix/WebCoQuote";
+        let project = daemon.insert_entity(|id| {
+            Entity::Project(Project {
+                id,
+                name: "WebCoQuote".into(),
+                path: path.into(),
+                isolated: false,
+                account: "titan".into(),
+                pinned: false,
+                later: false,
+                archived: false,
+                priority: false,
+                muted: false,
+                elsewhere: 0,
+                agent: String::new(),
+                home: String::new(),
+            })
+        });
+        let now = clock::now_ms();
+        let at = now - 30 * 60_000;
+        assert!(daemon.set_elsewhere(project, true, at));
+        assert!(daemon.set_elsewhere(project, false, at + 10 * 60_000));
+        // This daemon was watching through it.
+        for minute in 1..10 {
+            let beat = Fact::new(at + minute * 60_000, Kind::Beat, 0, None);
+            daemon.diary.write(beat);
+        }
+        // The box's copy is somewhere else on disk, and linked by hand.
+        let there = "D:/apps/WebCoQuote";
+        std::fs::write(
+            dir.join("links.json"),
+            format!(
+                r#"{{"joined":[[{{"machine":"","path":"{path}"}},{{"machine":"studio-box","path":"{there}"}}]]}}"#
+            ),
+        )
+        .unwrap();
+        let who = Who {
+            path: there.into(),
+            name: "WebCoQuote".into(),
+            account: "titan".into(),
+            ..Who::default()
+        };
+        let header = Header {
+            projects: vec![FarProject {
+                name: "WebCoQuote".into(),
+                path: there.into(),
+                ..FarProject::default()
+            }],
+        };
+        let mut facts = vec![
+            Fact::new(at + 5 * 60_000, Kind::Busy, 9, Some(who.clone())),
+            Fact::new(at + 15 * 60_000, Kind::Off, 9, Some(who)),
+        ];
+        let mut t = at + 5 * 60_000;
+        while t < at + 15 * 60_000 {
+            facts.push(Fact::new(t, Kind::Beat, 0, None));
+            t += 60_000;
+        }
+        facts.sort_by_key(|f| f.t);
+        assert_eq!(daemon.boxes.take("studio-box", header, facts), 12);
+
+        let report = daemon.time_report(at / 1000 - 60, now / 1000 + 60);
+        let seen: Vec<(u64, &str, bool)> = report
+            .spans
+            .iter()
+            .map(|s| (s.end - s.start, s.path.as_str(), s.away))
+            .collect();
+        // Ten minutes in another app here, then the box's session's five that
+        // came after: the five that overlapped are the other app's.
+        assert_eq!(seen, [(600, path, true), (300, path, false)]);
+        assert_eq!(daemon.today().spans.len(), 2, "today's line says it too");
     }
 
     #[test]

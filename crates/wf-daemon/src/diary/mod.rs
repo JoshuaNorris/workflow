@@ -20,7 +20,9 @@
 //! binary says where — records nothing and answers every question with
 //! nothing, the same way the store's `Nowhere` keeps nothing.
 
+pub mod far;
 pub mod idle;
+pub mod merge;
 pub mod tally;
 
 use std::collections::HashMap;
@@ -78,22 +80,30 @@ impl Diary {
     /// Start keeping the record in `dir`, picking up what is already there.
     /// Says so with a `Start`: whatever the last daemon held is over.
     pub fn keep_in(&self, dir: &Path) {
+        if self.mirror_in(dir) {
+            self.write(Fact::new(clock::now_ms(), Kind::Start, 0, None));
+        }
+    }
+
+    /// Keep a record in `dir` that this daemon does not make: another
+    /// machine's, copied here ([`far`]). The same as [`Diary::keep_in`] but
+    /// with no `Start`, because no daemon started here. False when the
+    /// directory cannot be used.
+    pub fn mirror_in(&self, dir: &Path) -> bool {
         if let Err(e) = wf_core::dirs::private_dir(dir) {
             crate::log(format_args!(
                 "no record of working time: cannot use {}: {e}",
                 dir.display()
             ));
-            return;
+            return false;
         }
         let now = clock::now_ms();
         let recent = read(dir, now.saturating_sub(KEEP), now);
-        {
-            let mut inner = self.inner.lock().expect("diary lock");
-            inner.dir = Some(dir.to_path_buf());
-            inner.recent = recent;
-            inner.ticked = now;
-        }
-        self.write(Fact::new(now, Kind::Start, 0, None));
+        let mut inner = self.inner.lock().expect("diary lock");
+        inner.dir = Some(dir.to_path_buf());
+        inner.recent = recent;
+        inner.ticked = now;
+        true
     }
 
     /// Whether this diary is keeping a record at all.
