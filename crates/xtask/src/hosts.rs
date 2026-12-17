@@ -33,6 +33,7 @@ git fetch -q
 git merge -q --ff-only origin/main
 cargo build -q --release -j 2 -p wf-daemon -p wf-tui
 install target/release/wf-daemon target/release/wf-tui ~/.local/bin/
+~/.local/bin/wf-daemon skill >/dev/null || true
 if ~/.local/bin/wf-daemon same-wire; then
   echo "up to date at $(git log --oneline -1), sessions kept"
 else
@@ -75,6 +76,7 @@ New-Item -ItemType Directory -Force $bin -ErrorAction Stop | Out-Null
 Get-ChildItem $bin -Filter 'wf-daemon.old-*.exe' | ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
 if (Test-Path $exe) { Rename-Item $exe ('wf-daemon.old-' + (Get-Date -Format 'yyyyMMddHHmmss') + '.exe') -ErrorAction Stop }
 Copy-Item $new $exe -ErrorAction Stop
+& $exe skill | Out-Null
 if ($same) { "up to date at $head, sessions kept"; exit 0 }
 Stop-ScheduledTask -TaskName 'Workflow daemon' -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name LIKE 'wf-daemon%'" |
