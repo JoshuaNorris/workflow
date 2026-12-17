@@ -105,7 +105,20 @@ impl World {
         if ma.iter().any(|m| mb.contains(m)) {
             return false;
         }
-        Links::drop_pair(&mut self.links.apart, &ca, &cb);
+        // Joining two groups undoes every "told apart" between them, not
+        // only this pair's, so nothing of an old split lingers in the file.
+        let places = |id: EntityId| -> Vec<Place> {
+            self.copies(id)
+                .into_iter()
+                .filter_map(|c| self.copy_of(c))
+                .collect()
+        };
+        let (pa, pb) = (places(a), places(b));
+        for x in &pa {
+            for y in &pb {
+                Links::drop_pair(&mut self.links.apart, x, y);
+            }
+        }
         if !Links::has(&self.links.joined, &ca, &cb) {
             self.links.joined.push((ca, cb));
         }
@@ -444,6 +457,38 @@ mod tests {
             "{:?}",
             w.copies(EntityId(1))
         );
+    }
+
+    #[test]
+    fn a_third_machine_s_copy_joins_two_already_linked_and_old_splits_go() {
+        let mut w = world(
+            vec![project(1, "app", "C:/app", HOME, "")],
+            vec![project(1, "app", "C:/app", HOME, "")],
+        );
+        w.set_hosts(&["box".to_string(), "other".to_string()]);
+        let third = match crate::hosts::ids::tag_event(
+            Event::Upserted(project(1, "app", "C:/app", HOME, "")),
+            2,
+        ) {
+            Event::Upserted(e) => e,
+            _ => unreachable!(),
+        };
+        w.replace_host(1, vec![far(project(1, "app", "C:/app", HOME, ""))]);
+        w.replace_host(2, vec![third]);
+        let (box_copy, other_copy) = (tag(EntityId(1), 1), tag(EntityId(1), 2));
+        assert_eq!(w.copies(EntityId(1)).len(), 3, "one home, three machines");
+        w.unlink(EntityId(1));
+        assert_eq!(w.links().apart.len(), 3);
+
+        assert!(w.link(EntityId(1), box_copy));
+        assert_eq!(
+            w.link_candidates(EntityId(1)),
+            [other_copy],
+            "the third is offered from the linked entry"
+        );
+        assert!(w.link(EntityId(1), other_copy));
+        assert_eq!(w.copies(EntityId(1)).len(), 3);
+        assert!(w.links().apart.is_empty(), "{:?}", w.links().apart);
     }
 
     #[test]

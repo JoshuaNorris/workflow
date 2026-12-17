@@ -175,6 +175,28 @@ fn a_mark_on_a_linked_project_is_set_on_every_copy() {
 }
 
 #[test]
+fn same_project_on_a_linked_entry_asks_before_telling_copies_apart() {
+    let mut app = linked();
+    app.feed(&[Key::Char('/')]);
+    app.feed(&"same project".chars().map(Key::Char).collect::<Vec<_>>());
+    app.feed(&[Key::Enter]);
+    app.draw();
+    assert!(app.overlay_shows("tell its copies apart"), "{}", app.dump());
+    assert!(app.shows("app +box"), "nothing split yet: {}", app.dump());
+
+    // Changing your mind leaves it linked.
+    app.feed(&[Key::Esc]);
+    app.draw();
+    assert!(app.shows("app +box"), "{}", app.dump());
+
+    app.feed(&[Key::Char('/')]);
+    app.feed(&"same project".chars().map(Key::Char).collect::<Vec<_>>());
+    app.feed(&[Key::Enter, Key::Enter]);
+    app.draw();
+    assert!(app.shows("app @box"), "split on purpose: {}", app.dump());
+}
+
+#[test]
 fn a_project_with_no_home_is_linked_by_hand_from_the_jump_list() {
     let mut model = Model::new(TreeBuilder::new().build(), Theme::DARK, Caps::ASCII);
     model.world.set_hosts(&["box".to_string()]);
