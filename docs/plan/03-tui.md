@@ -1861,6 +1861,14 @@ then closed without starting anything. A remote's address given as `file:///C:/r
 `/c:/repo` rather than the folder; nothing in use is written that way. Not yet run against the real
 boxes: they need `cargo rebuild` first, which restarts each box's daemon once for the wire change.
 
+**Changed 2026-12-16: unlinking asks.** With three machines it went wrong in use. Unlinking asked
+nothing, so the same choice on an entry already linked to one machine split it, and a third
+machine's copy could never be added by hand: each try split every copy and wrote "apart" for every
+pair, which then stopped the automatic link too (mendix-agentic and Ameristar Orion X ended up
+that way). Now the choice on a linked entry lists the copies it could still take, with "tell its
+copies apart" last (`Action::Unlink`, not bindable), and linking two groups clears every "apart"
+between them, not only the chosen pair's.
+
 **M3.28 — Box time counted here.** ✅ **BUILT 2026-12-15** *(not in the original plan; Josh asked
 for it. It brings forward one small piece of the third cross-machine step, the hub.)*
 

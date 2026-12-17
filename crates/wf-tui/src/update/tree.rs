@@ -75,6 +75,7 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::ReorderCancel => projects::put_back(m),
         Action::Select(key) => overlay::select(m, key),
         Action::Link => agent::link(m),
+        Action::Unlink => agent::unlink(m),
         Action::LinkTo(other) => agent::link_to(m, wf_core::proto::EntityId(other)),
         Action::RunOn(copy) => agent::new_task_on(m, wf_core::proto::EntityId(copy)),
     }

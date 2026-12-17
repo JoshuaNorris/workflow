@@ -90,20 +90,17 @@ pub fn new_task_on(m: &mut Model, copy: wf_core::proto::EntityId) {
     task_form(m, copy);
 }
 
-/// "Same project as…" (M3.27): on a project with one copy, the projects on
-/// other machines it could be a copy of, likely ones first; on one already
-/// linked, tell its copies apart again. No question for that: linking again
-/// puts it back.
+/// "Same project as…" (M3.27): the projects on other machines this one could
+/// be a copy of, likely ones first. On a project already linked, the same
+/// list plus a last choice to tell its copies apart again — so a third
+/// machine's copy can be added to two already linked, and a split is never
+/// one stray key away.
 pub fn link(m: &mut Model) {
     let Some(project) = super::projects::project_of(m) else {
         return say(m, "same project", "There is no project here yet.");
     };
-    if m.world.copies(project).len() > 1 {
-        m.world.unlink(project);
-        m.rebuild_tree();
-        return;
-    }
-    let items: Vec<Choice> = m
+    let linked = m.world.copies(project).len() > 1;
+    let mut items: Vec<Choice> = m
         .world
         .link_candidates(project)
         .into_iter()
@@ -116,7 +113,13 @@ pub fn link(m: &mut Model) {
             })
         })
         .collect();
-    if items.is_empty() {
+    if linked {
+        items.push(Choice {
+            label: "tell its copies apart".to_string(),
+            note: "list each machine's on its own".to_string(),
+            act: Some(Action::Unlink),
+        });
+    } else if items.is_empty() {
         return say(
             m,
             "same project",
@@ -125,6 +128,15 @@ pub fn link(m: &mut Model) {
     }
     m.overlays
         .push(Box::new(Choose::new("same project as…", items, 0)));
+}
+
+/// Tell the copies of the linked project the cursor is in apart again.
+pub fn unlink(m: &mut Model) {
+    let Some(project) = super::projects::project_of(m) else {
+        return;
+    };
+    m.world.unlink(project);
+    m.rebuild_tree();
 }
 
 /// Link the project the cursor is in to `other`.

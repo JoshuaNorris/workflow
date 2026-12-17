@@ -283,12 +283,16 @@ pub enum Action {
     /// deliberately rather than by closing what they are running in.
     StopDaemon,
     /// Say the project the cursor is in is a copy of one on another machine,
-    /// so the two are listed once (M3.27) — or, on one already linked, tell
-    /// its copies apart again.
+    /// so the two are listed once (M3.27). On one already linked it asks
+    /// first: add another copy, or tell them apart.
     Link,
     /// Link the project the cursor is in to this one. Not bindable: the
     /// list of candidates finishes through it, as jump does through `Select`.
     LinkTo(u64),
+    /// Tell the copies of the linked project the cursor is in apart again.
+    /// Not bindable: only the question on a linked project finishes through
+    /// it, so a split is always a choice made on purpose.
+    Unlink,
     /// Start a new task in this copy of a linked project, on its machine. Not
     /// bindable: the "where should it run?" list finishes through it.
     RunOn(u64),
@@ -341,7 +345,9 @@ impl Action {
             Action::ReorderPlace => "place",
             Action::ReorderCancel => "cancel",
             Action::Select(_) => "jump to",
-            Action::Link | Action::LinkTo(_) => "same project as one on another machine, or not",
+            Action::Link | Action::LinkTo(_) | Action::Unlink => {
+                "same project as one on another machine, or not"
+            }
             Action::RunOn(_) => "new task",
         }
     }
