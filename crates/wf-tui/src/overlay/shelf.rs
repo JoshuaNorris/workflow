@@ -6,6 +6,11 @@
 //! row of the project again, which is the mirror of the Backspace that put it
 //! away.
 //!
+//! A project with copies on other machines lists what every copy has put
+//! away, each saying the machine it is on unless it is this one, and Enter
+//! brings it back where it was. A machine that could not be asked is named on
+//! a last line, so a box that was down never reads as a box with nothing.
+//!
 //! The list is a **snapshot**, the daemon's answer at the moment it was asked.
 //! One that has gone from the shelf by the time it is chosen (put back from a
 //! terminal, say) is answered by the daemon in words, which is where every
@@ -27,9 +32,21 @@ use super::{centered, panel, Overlay, OverlayOutcome};
 
 const WIDTH: u16 = 64;
 
+/// One put-away conversation, and which copy of the project it belongs to.
+#[derive(Clone, Debug)]
+pub struct ShelfItem {
+    /// The copy it was put away from, which is where it comes back.
+    pub copy: EntityId,
+    pub archived: Archived,
+    /// The machine that copy is on, when the list should say: another
+    /// machine's, in a project that is on more than one.
+    pub machine: Option<String>,
+}
+
 pub struct Shelf {
-    project: EntityId,
-    items: Vec<Archived>,
+    items: Vec<ShelfItem>,
+    /// The machines that could not be asked, as a last line, when any.
+    missed: Option<String>,
     /// Seconds since the epoch when the list was opened, for "3h ago".
     now: u64,
     cursor: usize,
@@ -40,10 +57,10 @@ pub struct Shelf {
 }
 
 impl Shelf {
-    pub fn new(project: EntityId, items: Vec<Archived>, now: u64) -> Shelf {
+    pub fn new(items: Vec<ShelfItem>, missed: Option<String>, now: u64) -> Shelf {
         Shelf {
-            project,
             items,
+            missed,
             now,
             cursor: 0,
             scroll: 0,
@@ -62,7 +79,7 @@ impl Shelf {
     /// panel, and no blank rows are left under a list long enough to fill it.
     fn show_cursor(&mut self) -> bool {
         let before = self.scroll;
-        let height = self.height.max(1);
+        let height = self.rows().max(1);
         self.scroll = self.scroll.min(self.items.len().saturating_sub(height));
         if self.cursor < self.scroll {
             self.scroll = self.cursor;
@@ -70,6 +87,17 @@ impl Shelf {
             self.scroll = self.cursor + 1 - height;
         }
         before != self.scroll
+    }
+}
+
+impl Shelf {
+    /// Rows for the list itself: what the panel has, less the last line
+    /// naming the machines that could not be asked.
+    fn rows(&self) -> usize {
+        let note = usize::from(self.missed.is_some());
+        self.height
+            .saturating_sub(note)
+            .max(usize::from(self.height > 0))
     }
 }
 
@@ -98,22 +126,23 @@ impl Overlay for Shelf {
             Key::Enter => {
                 if let Some(item) = self.items.get(self.cursor) {
                     fx.push(Effect::Send(Request::Unarchive {
-                        project: self.project,
-                        id: item.id.clone(),
+                        project: item.copy,
+                        id: item.archived.id.clone(),
                     }));
                 }
                 OverlayOutcome::Close
             }
             Key::Down => self.move_cursor(1),
             Key::Up => self.move_cursor(-1),
-            Key::PageDown => self.move_cursor(self.height.max(1) as isize),
-            Key::PageUp => self.move_cursor(-(self.height.max(1) as isize)),
+            Key::PageDown => self.move_cursor(self.rows().max(1) as isize),
+            Key::PageUp => self.move_cursor(-(self.rows().max(1) as isize)),
             _ => OverlayOutcome::Consumed,
         }
     }
 
     fn size_hint(&self, screen: Rect) -> Rect {
-        centered(screen, WIDTH, self.items.len() as u16 + 2)
+        let note = u16::from(self.missed.is_some());
+        centered(screen, WIDTH, self.items.len() as u16 + note + 2)
     }
 
     fn measured(&mut self, area: Rect) -> bool {
@@ -133,19 +162,24 @@ impl Overlay for Shelf {
             return;
         }
         let width = inner.width as usize;
-        let lines: Vec<Line> = self
+        let mut lines: Vec<Line> = self
             .items
             .iter()
             .enumerate()
             .skip(self.scroll)
-            .take(inner.height as usize)
+            .take(self.rows())
             .map(|(i, item)| {
                 let selected = i == self.cursor;
-                let age = ago(self.now, item.updated);
+                let age = match &item.machine {
+                    Some(machine) => {
+                        format!("@{machine}  {}", ago(self.now, item.archived.updated))
+                    }
+                    None => ago(self.now, item.archived.updated),
+                };
                 // The caret in front, two spaces before the age, and the title
                 // cut at the end to what is left.
                 let room = width.saturating_sub(2 + 2 + age.width());
-                let title = fit(&item.title, room, caps);
+                let title = fit(&item.archived.title, room, caps);
                 let pad = room.saturating_sub(title.width());
                 let name = if selected {
                     theme.style(Role::Text).bold()
@@ -163,6 +197,13 @@ impl Overlay for Shelf {
                 ])
             })
             .collect();
+        if let Some(missed) = &self.missed {
+            let room = width.saturating_sub(2);
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(fit(missed, room, caps), theme.style(Role::Dim)),
+            ]));
+        }
         frame.render_widget(Paragraph::new(lines), inner);
     }
 }

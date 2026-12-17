@@ -42,7 +42,7 @@ pub use form::{Field, Form};
 pub use help::Help;
 pub use hours::Hours;
 pub use jump::Jump;
-pub use shelf::Shelf;
+pub use shelf::{Shelf, ShelfItem};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OverlayOutcome {

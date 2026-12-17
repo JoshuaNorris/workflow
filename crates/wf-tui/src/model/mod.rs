@@ -91,16 +91,31 @@ pub struct Model {
     /// in when it was, which is where Esc puts them back. The order being
     /// shown is the world's own; this is only the way back.
     pub reordering: Option<Vec<wf_core::proto::EntityId>>,
-    /// The project whose put-away conversations were asked for and have not
-    /// come yet. What lets the answer be told from one nobody asked this
-    /// client for.
-    pub asked_shelf: Option<wf_core::proto::EntityId>,
+    /// The put-away conversations asked for and not all come yet: every copy
+    /// of the project is asked, one per machine, and the list opens once the
+    /// last has answered. What lets an answer be told from one nobody asked
+    /// this client for.
+    pub asked_shelf: Option<ShelfAsk>,
     /// Today so far, as this machine's daemon last said, once a minute. Its
     /// `now` is also the clock anything counting up is drawn against, so a
     /// frame never has to ask the time itself.
     pub today: Option<wf_core::proto::TimeReport>,
     /// The day or week whose time was asked for and has not come yet.
     pub asked_time: Option<time::TimeView>,
+}
+
+/// A `u` in flight: which copies of a project have still to say what they
+/// have put away, what the others said, and which machines could not be asked.
+#[derive(Clone, Debug)]
+pub struct ShelfAsk {
+    /// The project as the list shows it, for naming it.
+    pub project: wf_core::proto::EntityId,
+    /// The copies asked and not yet answered.
+    pub waiting: Vec<wf_core::proto::EntityId>,
+    /// What each copy that answered has put away, with the copy it is on.
+    pub found: Vec<(wf_core::proto::EntityId, wf_core::proto::Archived)>,
+    /// The machines that could not be asked, or did not answer, by name.
+    pub missed: Vec<String>,
 }
 
 impl Model {

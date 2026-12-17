@@ -17,10 +17,12 @@
 
 use wf_core::proto::{EntityId, Request};
 
+use crate::hosts::ids::{host_of, HostNo, LOCAL};
 use crate::model::tree::{NodeId, NodeKind};
-use crate::model::Model;
+use crate::model::world::HostState;
+use crate::model::{Model, ShelfAsk};
 use crate::msg::Effect;
-use crate::overlay::{Confirm, Field, Form};
+use crate::overlay::{Confirm, Field, Form, ShelfItem};
 
 /// `a`: point the app at a folder.
 pub fn add(m: &mut Model) {
@@ -154,43 +156,127 @@ fn spend_the_claim(project: EntityId, name: &str, ours: usize) -> Confirm {
 
 /// `u`: ask which conversations the project the cursor is in has had put away.
 ///
-/// The list is the daemon's to give — it is on the disk, where the archive tool
-/// in a terminal adds to it too — so this only asks, and remembers which
-/// project it asked about. [`offer`] is what the answer does.
+/// The list is the daemons' to give — it is on each machine's disk, where the
+/// archive tool in a terminal adds to it too — so this only asks, and
+/// remembers what it asked. A project with copies on other machines asks every
+/// copy whose machine is there to answer, and names the ones that are not, so
+/// a box that is down never looks like a box with nothing put away. [`offer`]
+/// is what the answers do.
 pub fn unarchive(m: &mut Model, fx: &mut Vec<Effect>) {
     let Some(project) = project_of(m) else {
         return say(m, "bring back", "There is no project here yet.");
     };
-    m.asked_shelf = Some(project);
-    fx.push(Effect::Send(Request::ListArchived { project }));
+    let mut ask = ShelfAsk {
+        project,
+        waiting: Vec::new(),
+        found: Vec::new(),
+        missed: Vec::new(),
+    };
+    for copy in m.world.copies(project) {
+        match host_of(copy.0) {
+            LOCAL => ask.waiting.push(copy),
+            host => match m.world.host(host) {
+                Some(line) if line.state() == HostState::Connected => ask.waiting.push(copy),
+                Some(line) => ask.missed.push(line.name.clone()),
+                None => {}
+            },
+        }
+    }
+    if ask.waiting.is_empty() {
+        m.asked_shelf = Some(ask);
+        return finish(m);
+    }
+    for copy in &ask.waiting {
+        fx.push(Effect::Send(Request::ListArchived { project: *copy }));
+    }
+    m.asked_shelf = Some(ask);
 }
 
-/// What the daemon found put away: a list to choose from, or a plain "nothing".
-///
-/// Only the answer to a question this client asked, and only while nothing else
-/// is on screen: a list popping up over whatever the person has since started
-/// doing would be taken for something they did.
-pub fn offer(m: &mut Model, project: EntityId, found: Vec<wf_core::proto::Archived>) {
-    if m.asked_shelf != Some(project) {
+/// What one copy's daemon found put away. The list opens once every copy
+/// asked has answered.
+pub fn offer(m: &mut Model, copy: EntityId, found: Vec<wf_core::proto::Archived>) {
+    let Some(ask) = m.asked_shelf.as_mut() else {
+        return;
+    };
+    let Some(at) = ask.waiting.iter().position(|c| *c == copy) else {
+        return;
+    };
+    ask.waiting.remove(at);
+    ask.found.extend(found.into_iter().map(|a| (copy, a)));
+    if ask.waiting.is_empty() {
+        finish(m);
+    }
+}
+
+/// A machine went away, or its daemon could not answer, while its copy's list
+/// was still owed: it is named as missed rather than waited on for ever.
+pub fn shelf_lost(m: &mut Model, host: HostNo) {
+    let Some(ask) = m.asked_shelf.as_mut() else {
+        return;
+    };
+    let before = ask.waiting.len();
+    ask.waiting.retain(|c| host_of(c.0) != host);
+    if ask.waiting.len() == before {
         return;
     }
-    m.asked_shelf = None;
+    let name = match host {
+        LOCAL => "this machine".to_string(),
+        host => m
+            .world
+            .host(host)
+            .map_or_else(|| "a machine".to_string(), |l| l.name.clone()),
+    };
+    ask.missed.push(name);
+    if ask.waiting.is_empty() {
+        finish(m);
+    }
+}
+
+/// Every answer in: a list to choose from, newest first, or a plain
+/// "nothing" — either way saying which machines could not be asked.
+///
+/// Only while nothing else is on screen: a list popping up over whatever the
+/// person has since started doing would be taken for something they did.
+fn finish(m: &mut Model) {
+    let Some(ask) = m.asked_shelf.take() else {
+        return;
+    };
     if !m.overlays.is_empty() {
         return;
     }
-    if found.is_empty() {
-        let name = m.world.project(project).map(|p| p.name.clone());
-        let what = match name {
+    let missed = match ask.missed.as_slice() {
+        [] => None,
+        names => Some(format!("Could not reach {}.", names.join(", "))),
+    };
+    if ask.found.is_empty() {
+        let name = m.world.project(ask.project).map(|p| p.name.clone());
+        let mut what = match name {
             Some(name) => format!("Nothing has been put away for {name}."),
             None => "Nothing has been put away for that project.".to_string(),
         };
+        if let Some(missed) = missed {
+            what = format!("{what} {missed}");
+        }
         return say(m, "bring back", what);
     }
+    let several = m.world.copies(ask.project).len() > 1;
+    let mut items: Vec<ShelfItem> = ask
+        .found
+        .into_iter()
+        .map(|(copy, archived)| ShelfItem {
+            machine: several
+                .then(|| m.world.machine_of(copy).map(str::to_string))
+                .flatten(),
+            copy,
+            archived,
+        })
+        .collect();
+    items.sort_by_key(|item| std::cmp::Reverse(item.archived.updated));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     m.overlays
-        .push(Box::new(crate::overlay::Shelf::new(project, found, now)));
+        .push(Box::new(crate::overlay::Shelf::new(items, missed, now)));
 }
 
 /// `t`: put the project the cursor is in away for later, or bring it back.

@@ -1869,6 +1869,14 @@ that way). Now the choice on a linked entry lists the copies it could still take
 copies apart" last (`Action::Unlink`, not bindable), and linking two groups clears every "apart"
 between them, not only the chosen pair's.
 
+**Changed 2026-12-16: bringing back asks every copy.** `u` on a linked entry asked only the copy the
+entry is listed as, so whatever had been put away on a box never showed up and could not be
+brought back from the app. Now it sends `ListArchived` to every copy whose machine is connected and
+opens the list once all have answered: newest first, a box's conversations marked `@box`, and
+Enter sends `Unarchive` to the copy it came from. A machine that is down, drops before answering,
+or answers with an error is named on a last line ("Could not reach box."), so it never reads as a
+machine with nothing put away. No wire change.
+
 **M3.28 — Box time counted here.** ✅ **BUILT 2026-12-15** *(not in the original plan; Josh asked
 for it. It brings forward one small piece of the third cross-machine step, the hub.)*
 
