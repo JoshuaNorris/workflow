@@ -74,6 +74,11 @@ pub fn hosts(path: &Path) -> Vec<Host> {
 /// a relay that is not `<program> relay`, which there is no telling how to
 /// ask.
 pub fn command(host: &Host, since: u64) -> Option<(String, Vec<String>)> {
+    told(host, &format!("record {since}"))
+}
+
+/// The ssh command that runs the box's own `wf-daemon` with these words.
+pub fn told(host: &Host, words: &str) -> Option<(String, Vec<String>)> {
     let program = host.relay.trim().strip_suffix(" relay")?.trim_end();
     if program.is_empty() {
         return None;
@@ -91,7 +96,7 @@ pub fn command(host: &Host, since: u64) -> Option<(String, Vec<String>)> {
     ]
     .into_iter()
     .map(String::from)
-    .chain([host.ssh.clone(), format!("{program} record {since}")])
+    .chain([host.ssh.clone(), format!("{program} {words}")])
     .collect();
     Some(("ssh".to_string(), args))
 }

@@ -32,6 +32,8 @@ pub struct Archived {
 
 mod time;
 pub use time::{Span, TimeReport};
+mod carry;
+pub use carry::{Carried, Carry, Kept};
 mod keep;
 pub use keep::Keep;
 
@@ -371,6 +373,14 @@ pub enum Request {
         from: u64,
         to: u64,
     },
+    /// Move a session to another machine. Answered, to the one who asked, with
+    /// `Carried`, which can take minutes.
+    Carry(Carry),
+    /// Which conversation is behind this session, and where it is kept.
+    /// Answered, to the one who asked, with `Kept`.
+    WhereKept {
+        session: EntityId,
+    },
     /// Stop the daemon and everything it holds.
     ///
     /// Sent by a client that has been rebuilt and found a daemon that has not,
@@ -443,6 +453,10 @@ pub enum Event {
     /// whenever something that changes it is marked. What a client shows
     /// without having to ask, and its clock for anything that counts up.
     Today(TimeReport),
+    /// A `Carry` finished: the session is on the other machine.
+    Carried(Carried),
+    /// What `WhereKept` asked for.
+    Kept(Kept),
     /// A session's child has gone. Its last screen stays.
     Exited {
         session: EntityId,

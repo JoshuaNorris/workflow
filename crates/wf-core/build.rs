@@ -10,6 +10,8 @@ use std::fs;
 
 const WIRE: &[&str] = &[
     "src/proto.rs",
+    "src/proto/carry.rs",
+    "src/proto/time.rs",
     "src/screen.rs",
     "src/codec.rs",
     "src/status.rs",

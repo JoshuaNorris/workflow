@@ -12,12 +12,14 @@
 use wf_core::proto::{EntityId, Request};
 
 use crate::harness::{ELSEWHERE, PAST, RECLAIM, START_AGAIN};
-use crate::hosts::ids::{host_of, LOCAL};
+use crate::hosts::ids::host_of;
 use crate::input::Action;
 use crate::model::tree::{NodeId, NodeKind};
 use crate::model::Model;
 use crate::msg::Effect;
 use crate::overlay::{Choice, Choose, Confirm, Field, Form};
+
+use super::carry::machines;
 
 /// `n`: start an agent in the project and ask it for something.
 ///
@@ -42,31 +44,7 @@ pub fn new_task(m: &mut Model) {
 /// starts on the machine of the session it was on, else the one used last,
 /// else the copy the entry is listed as.
 fn where_to_run(m: &mut Model, copies: &[wf_core::proto::EntityId]) {
-    let items: Vec<Choice> = copies
-        .iter()
-        .map(|copy| {
-            let host = host_of(copy.0);
-            let (label, trouble, note) = if host == LOCAL {
-                let down = m.link.is_down();
-                (
-                    "here".to_string(),
-                    down,
-                    if down { "offline" } else { "" }.to_string(),
-                )
-            } else {
-                let line = m.world.host(host);
-                let name = line.map_or_else(String::new, |l| l.name.clone());
-                let trouble = line.is_none_or(|l| l.trouble().is_some());
-                let note = line.map_or("", |l| l.state().words()).to_string();
-                (name, trouble, note)
-            };
-            Choice {
-                label,
-                note,
-                act: (!trouble).then_some(Action::RunOn(copy.0)),
-            }
-        })
-        .collect();
+    let items = machines(m, copies, Action::RunOn);
     let on_session = selected(m, NodeKind::Session).map(|s| host_of(s.0));
     let want = on_session.or_else(|| m.world.last_machine(copies[0]));
     let start = want
@@ -462,7 +440,7 @@ fn reclaim(m: &mut Model) {
 }
 
 /// Something worth reading, when the answer is "not from here".
-fn say(m: &mut Model, title: &str, what: impl Into<String>) {
+pub(super) fn say(m: &mut Model, title: &str, what: impl Into<String>) {
     m.overlays.push(Box::new(Confirm::say(title, what)));
 }
 
@@ -488,7 +466,7 @@ fn work_in(m: &Model) -> Option<EntityId> {
 }
 
 /// The selected row, if it is what was asked for.
-fn selected(m: &Model, kind: NodeKind) -> Option<EntityId> {
+pub(super) fn selected(m: &Model, kind: NodeKind) -> Option<EntityId> {
     if m.tree.is_empty() {
         return None;
     }

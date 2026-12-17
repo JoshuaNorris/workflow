@@ -296,6 +296,12 @@ pub enum Action {
     /// Start a new task in this copy of a linked project, on its machine. Not
     /// bindable: the "where should it run?" list finishes through it.
     RunOn(u64),
+    /// Move the selected session to another machine, with its conversation and
+    /// its work (M3.29): opens the list of machines to choose from.
+    MoveSession,
+    /// Move the selected session to this copy of its project. Not bindable:
+    /// that list finishes through it.
+    MoveTo(u64),
     /// Put the cursor on this node, unfolding whatever hides it.
     ///
     /// Not bindable — no chord produces it, so it never reaches the help
@@ -349,6 +355,7 @@ impl Action {
                 "same project as one on another machine, or not"
             }
             Action::RunOn(_) => "new task",
+            Action::MoveSession | Action::MoveTo(_) => "move this session to another machine",
         }
     }
 }

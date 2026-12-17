@@ -6,6 +6,7 @@
 //! nothing here.
 
 mod agent;
+mod carry;
 mod daemon;
 mod hours;
 mod mouse;

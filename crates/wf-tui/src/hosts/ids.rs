@@ -72,7 +72,10 @@ pub fn tag_event(event: Event, host: HostNo) -> Event {
         | Event::Incompatible { .. }
         | Event::Error { .. }
         | Event::Time(_)
-        | Event::Today(_) => event,
+        | Event::Today(_)
+        // Names machines, and an id only its own daemon reads.
+        | Event::Carried(_)
+        | Event::Kept(_) => event,
         Event::Snapshot { entities } => Event::Snapshot {
             entities: entities.into_iter().map(|e| tag_entity(e, host)).collect(),
         },
@@ -130,6 +133,9 @@ pub fn untag_request(req: Request) -> (Option<HostNo>, Request) {
         | Request::AddProject { .. }
         | Request::OrderProjects { .. }
         | Request::Time { .. }
+        // This machine's daemon moves sessions, whichever machine they are on.
+        | Request::Carry(_)
+        | Request::WhereKept { .. }
         | Request::Shutdown => (None, req),
         Request::Attach {
             session,

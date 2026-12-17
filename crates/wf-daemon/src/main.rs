@@ -53,6 +53,13 @@ async fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("record") {
         return record();
     }
+    // Moving sessions and files between machines (M3.29): `carry <verb>` at
+    // each end, `outbox` for the desktop to hear what a box wants sent, `send`
+    // and `skill` for a session. None of them binds or serves.
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = wf_daemon::carry::command(&words).await {
+        return code;
+    }
     let listener = match transport::bind(&name) {
         Ok(listener) => listener,
         Err(e) => {
@@ -110,6 +117,7 @@ async fn main() -> ExitCode {
     daemon.keep_time();
     tokio::spawn(wf_daemon::timekeeping::clock(Arc::clone(&daemon)));
     tokio::spawn(wf_daemon::boxes::keep(Arc::clone(&daemon)));
+    tokio::spawn(wf_daemon::carry::outbox::tend());
     tokio::spawn(reconcile::reconcile(Arc::clone(&daemon)));
     tokio::spawn(wf_daemon::conversations::watch(Arc::clone(&daemon)));
     tokio::spawn(reap::reap(Arc::clone(&daemon)));

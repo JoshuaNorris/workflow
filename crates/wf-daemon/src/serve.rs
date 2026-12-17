@@ -23,7 +23,7 @@ use crate::session::{Session, Watching};
 
 mod answer;
 mod marks;
-use answer::{add_project, answer, in_background, report_time, trouble};
+use answer::{add_project, answer, carry, in_background, report_time, trouble, where_kept};
 
 /// The shortest gap between two screen frames to one client. A child printing
 /// flat out would otherwise be one frame per read; with the gap, everything
@@ -339,6 +339,14 @@ impl Connection {
                     let _ = out.send(answer(moved, |()| Event::Moved { project })).await;
                 });
                 true
+            }
+            Request::Carry(what) => {
+                carry(self.out.clone(), what);
+                true
+            }
+            Request::WhereKept { session } => {
+                let event = where_kept(&self.daemon, session);
+                self.out.send(event).await.is_ok()
             }
             // Everything stops: the connections, the sessions, the process. The
             // client that asked is about to lose this connection, which is the

@@ -10,7 +10,7 @@ use crate::model::Model;
 use crate::msg::{Effect, Repaint};
 use crate::overlay::Confirm;
 
-use super::{agent, hours, overlay, pane, projects};
+use super::{agent, carry, hours, overlay, pane, projects};
 use crate::model::time::TimeView;
 
 pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
@@ -77,6 +77,8 @@ pub fn apply(m: &mut Model, action: Action, fx: &mut Vec<Effect>) {
         Action::Link => agent::link(m),
         Action::Unlink => agent::unlink(m),
         Action::LinkTo(other) => agent::link_to(m, wf_core::proto::EntityId(other)),
+        Action::MoveSession => carry::choose(m),
+        Action::MoveTo(copy) => carry::to(m, wf_core::proto::EntityId(copy), fx),
         Action::RunOn(copy) => agent::new_task_on(m, wf_core::proto::EntityId(copy)),
     }
     // Selection moves are what push the viewport around, so follow it here as

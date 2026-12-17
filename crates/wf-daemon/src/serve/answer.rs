@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use wf_core::proto::{EntityId, Event};
+use wf_core::proto::{Carry, EntityId, Event};
 
 use crate::daemon::Daemon;
 
@@ -49,6 +49,34 @@ pub(super) fn report_time(daemon: Arc<Daemon>, out: mpsc::Sender<Event>, from: u
         };
         let _ = out.send(event).await;
     });
+}
+
+/// Move a session between machines: ssh, git and a good deal of disk, so on a
+/// thread of its own. It goes on if the client that asked goes away, and the
+/// log says how it ended for that case.
+pub(super) fn carry(out: mpsc::Sender<Event>, what: Carry) {
+    tokio::spawn(async move {
+        let to = what.to.machine.clone();
+        let done = tokio::task::spawn_blocking(move || crate::carry::hub::session(&what)).await;
+        let event = answer(done, Event::Carried);
+        match &event {
+            Event::Error { message } => {
+                crate::log(format_args!("a session did not move: {message}"));
+            }
+            _ => crate::log(format_args!("a session moved to {to:?}")),
+        }
+        let _ = out.send(event).await;
+    });
+}
+
+/// Which conversation is behind a session, for the program packing it up.
+pub(super) fn where_kept(daemon: &Daemon, session: EntityId) -> Event {
+    match daemon.where_kept(session) {
+        Ok(kept) => Event::Kept(kept),
+        Err(e) => Event::Error {
+            message: e.to_string(),
+        },
+    }
 }
 
 /// Run a job on a thread where blocking is allowed, and tell the one who asked
