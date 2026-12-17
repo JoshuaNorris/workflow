@@ -36,6 +36,7 @@ pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
                 m.pane_locked = false;
             }
             m.link = Link::Down(reason);
+            projects::shelf_lost(m, LOCAL);
         }
         // Held for the link to come back, and it did not. Nothing about the
         // connection has changed — it is still down, and was already said so —
@@ -72,6 +73,9 @@ pub fn host_link(m: &mut Model, host: HostNo, event: LinkEvent) {
             .is_some_and(|p| host_of(p.session.0) == host)
     {
         m.pane_locked = false;
+    }
+    if link.is_down() {
+        projects::shelf_lost(m, host);
     }
     m.world.set_host_link(host, link);
     m.rebuild_tree();
@@ -169,7 +173,13 @@ pub fn event(m: &mut Model, host: HostNo, event: Event, fx: &mut Vec<Effect>) {
         // "attaching a session that has just gone" and the `Removed` behind it
         // explained itself. Now a keypress can fail, and a keypress that does
         // nothing and says nothing is the worst answer available.
-        Event::Error { message } => trouble(m, message),
+        // A list of what was put away that could not be read is the one
+        // question a daemon answers with an error, and the rest of the list
+        // must not wait on it.
+        Event::Error { message } => {
+            projects::shelf_lost(m, host);
+            trouble(m, message);
+        }
         // The handshake is the link task's business. A move is asked for from
         // outside the app (`wf-daemon move`), and the row's new path has
         // already arrived as an `Upserted`.
