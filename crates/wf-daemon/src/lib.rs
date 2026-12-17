@@ -13,6 +13,8 @@
 //!   conversations, all or nothing.
 //! * [`asking`] — `wf-daemon move`: asking the daemon already serving here to
 //!   move one, from a script.
+//! * [`carry`] — moving a session, or sending a file, to another machine
+//!   (M3.29).
 //! * [`conversations`] — the conversations on disk for each project, as rows
 //!   that can be picked up.
 //! * [`restart`] — starting a session again once it has ended.
@@ -35,6 +37,7 @@ pub mod agent;
 pub mod archiving;
 pub mod asking;
 pub mod boxes;
+pub mod carry;
 pub mod console;
 pub mod contain;
 pub mod conversations;

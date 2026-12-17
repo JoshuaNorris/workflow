@@ -218,13 +218,21 @@ impl World {
     }
 
     /// How the links file names this project.
-    fn copy_of(&self, id: EntityId) -> Option<Place> {
+    pub fn copy_of(&self, id: EntityId) -> Option<Place> {
         let p = self.project(id)?;
         Some(Place {
             machine: self.machine_of(id).unwrap_or_default().to_string(),
             path: p.path.clone(),
             agent: p.agent.clone(),
         })
+    }
+
+    /// What a session sits under: its project, or a checkout of it.
+    pub fn parent_of(&self, session: EntityId) -> Option<EntityId> {
+        match self.entities.get(&session) {
+            Some(wf_core::proto::Entity::Session(s)) => Some(s.parent),
+            _ => None,
+        }
     }
 
     fn project_of_session(&self, session: EntityId) -> Option<EntityId> {

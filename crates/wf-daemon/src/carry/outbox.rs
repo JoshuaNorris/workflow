@@ -1,0 +1,244 @@
+//! Files a box wants sent, waiting for the desktop.
+//!
+//! A box cannot reach the desktop, and some should not be able to. So `send` on
+//! a box leaves a note in a folder, and the desktop's daemon keeps one quiet
+//! connection to each box — `wf-daemon outbox`, over ssh — that tells it when
+//! there is one. The desktop does the sending and leaves the answer beside the
+//! note. With the desktop off the note waits.
+//!
+//! A note is taken by renaming it, and one that was taken and never answered
+//! is offered again on the next connection: the desktop may have stopped half
+//! way. Sending a file twice is harmless, because one already there and the
+//! same is left alone.
+
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use super::hub::{self, Machine};
+use super::send::{Job, Outcome};
+use super::{fail, write_line};
+use crate::boxes::{self, Host};
+
+/// How often a box looks at its own folder.
+const LOOK: Duration = Duration::from_secs(1);
+/// How often it says it is there, so a connection that died is found out.
+const BEAT: Duration = Duration::from_secs(5);
+/// How long after the last sign of the desktop it counts as away.
+const AWAY: Duration = Duration::from_secs(20);
+/// How long `send` waits before saying it is still on its way: less than the
+/// two minutes a session gives a command.
+const PATIENCE: Duration = Duration::from_secs(100);
+/// How long an answer nobody came back for is kept.
+const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How often the desktop tries a box it has no connection to.
+const AGAIN: Duration = Duration::from_secs(30);
+
+/// A note, as the desktop hears it.
+#[derive(Debug, Serialize, Deserialize)]
+struct Posted {
+    id: String,
+    job: Job,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Answered {
+    pub id: String,
+    pub outcome: Outcome,
+}
+
+fn dir() -> io::Result<PathBuf> {
+    let dir = wf_core::dirs::instance_dir().join("outbox");
+    wf_core::dirs::private_dir(&dir)?;
+    Ok(dir)
+}
+
+/// An id becomes part of a file's name.
+fn checked(id: &str) -> io::Result<&str> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return fail("that is not the id of something sent");
+    }
+    Ok(id)
+}
+
+/// Written whole or not at all, because the other side is watching for it.
+fn write(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
+    let beside = dir.join(format!("{name}.part"));
+    std::fs::write(
+        &beside,
+        serde_json::to_vec(value).map_err(io::Error::other)?,
+    )?;
+    std::fs::rename(&beside, dir.join(name))
+}
+
+/// Leave a note. Its id, to ask after it by.
+pub fn post(job: &Job) -> io::Result<String> {
+    if !Path::new(&job.path).exists() {
+        return fail(format!("there is nothing at {}", job.path));
+    }
+    let id = wf_agent::rand::uuid();
+    write(&dir()?, &format!("{id}.post"), job)?;
+    Ok(id)
+}
+
+/// Wait for an answer: what came of it, or words for why there is none yet.
+pub fn wait(id: &str) -> io::Result<Result<Outcome, String>> {
+    let (dir, id) = (dir()?, checked(id)?);
+    let name = |kind: &str| dir.join(format!("{id}.{kind}"));
+    let began = SystemTime::now();
+    loop {
+        if let Ok(text) = std::fs::read(name("done")) {
+            let outcome = serde_json::from_slice(&text).map_err(io::Error::other)?;
+            let _ = std::fs::remove_file(name("done"));
+            return Ok(Ok(outcome));
+        }
+        let (posted, taken) = (name("post").exists(), name("taken").exists());
+        if !posted && !taken && !name("done").exists() {
+            return fail("nothing by that id is waiting to be sent");
+        }
+        let waited = began.elapsed().unwrap_or_default();
+        let after = format!("to see what came of it: wf-daemon send --check {id}");
+        if posted && waited > LOOK * 3 && age(&dir.join("desktop")).is_none_or(|a| a > AWAY) {
+            return Ok(Err(format!(
+                "the desktop is not connected; it will be sent when it is back\n{after}"
+            )));
+        }
+        if waited > PATIENCE {
+            return Ok(Err(format!("it is still on its way\n{after}")));
+        }
+        std::thread::sleep(LOOK / 4);
+    }
+}
+
+fn age(path: &Path) -> Option<Duration> {
+    let written = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(written.elapsed().unwrap_or_default())
+}
+
+fn all(dir: &Path, kind: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == kind))
+        .collect();
+    found.sort();
+    found
+}
+
+/// `wf-daemon outbox`, on a box: print each note as it is left, for as long as
+/// anyone is reading.
+pub fn watch() -> io::Result<()> {
+    let dir = dir()?;
+    for path in all(&dir, "taken") {
+        std::fs::rename(&path, path.with_extension("post"))?;
+    }
+    for path in all(&dir, "done") {
+        if age(&path).is_some_and(|age| age > KEPT) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    let mut out = io::stdout().lock();
+    let mut since = BEAT;
+    loop {
+        if since >= BEAT {
+            since = Duration::ZERO;
+            out.write_all(b"\n")?;
+            out.flush()?;
+            std::fs::write(dir.join("desktop"), b"")?;
+        }
+        for path in all(&dir, "post") {
+            let job = std::fs::read(&path)
+                .ok()
+                .and_then(|text| serde_json::from_slice::<Job>(&text).ok());
+            let id = path.file_stem().unwrap_or_default().to_string_lossy();
+            let Some(job) = job else {
+                // Not something this build left, and never will be readable.
+                let _ = std::fs::rename(&path, path.with_extension("unread"));
+                continue;
+            };
+            let id = id.into_owned();
+            std::fs::rename(&path, path.with_extension("taken"))?;
+            write_line(&mut out, &Posted { id, job })?;
+        }
+        std::thread::sleep(LOOK);
+        since += LOOK;
+    }
+}
+
+/// `wf-daemon carry answered`, on a box: the desktop saying what came of one.
+pub fn answered(asked: &Answered) -> io::Result<()> {
+    let (dir, id) = (dir()?, checked(&asked.id)?);
+    write(&dir, &format!("{id}.done"), &asked.outcome)?;
+    let _ = std::fs::remove_file(dir.join(format!("{id}.taken")));
+    Ok(())
+}
+
+/// On the desktop: keep a connection to every box in the hosts file, for as
+/// long as the daemon runs.
+pub async fn tend() {
+    let mut open: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+    let mut tick = tokio::time::interval(AGAIN);
+    loop {
+        tick.tick().await;
+        let hosts = hub::hosts();
+        open.retain(|name, task| {
+            let wanted = hosts.iter().any(|h| h.name == *name);
+            if !wanted {
+                task.abort();
+            }
+            wanted && !task.is_finished()
+        });
+        for host in hosts {
+            open.entry(host.name.clone())
+                .or_insert_with(|| tokio::spawn(listen(host)));
+        }
+    }
+}
+
+/// One connection, to its end. A box that is down, or not rebuilt yet, ends it
+/// at once and is tried again.
+async fn listen(host: Host) {
+    let Some((program, args)) = boxes::told(&host, "outbox") else {
+        return;
+    };
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    hub::no_window(command.as_std_mut());
+    let Ok(mut child) = command.spawn() else {
+        return;
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return;
+    };
+    let mut lines = BufReader::new(stdout).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(Posted { id, job }) = serde_json::from_str(&line) else {
+            continue;
+        };
+        let host = host.clone();
+        let done = tokio::task::spawn_blocking(move || {
+            let outcome = hub::file(&job, Some(&host));
+            crate::log(format_args!(
+                "{} sent {} to {}: {outcome:?}",
+                host.name, job.path, job.to
+            ));
+            Machine::Box(host).ask::<()>("answered", &Answered { id, outcome }, None, None)
+        });
+        // Not told: the note is still there as taken, and is offered again.
+        if !matches!(done.await, Ok(Ok(_))) {
+            return;
+        }
+    }
+}

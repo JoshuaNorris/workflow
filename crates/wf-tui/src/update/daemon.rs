@@ -15,7 +15,7 @@ use crate::overlay::Confirm;
 /// to replace it rather than pile on.
 const TROUBLE: &str = "that did not work";
 
-use super::{hours, pane, projects};
+use super::{carry, hours, pane, projects};
 
 pub fn link(m: &mut Model, event: LinkEvent, fx: &mut Vec<Effect>) {
     match event {
@@ -183,7 +183,11 @@ pub fn event(m: &mut Model, host: HostNo, event: Event, fx: &mut Vec<Effect>) {
         // The handshake is the link task's business. A move is asked for from
         // outside the app (`wf-daemon move`), and the row's new path has
         // already arrived as an `Upserted`.
-        Event::Welcome { .. } | Event::Incompatible { .. } | Event::Moved { .. } => {}
+        Event::Welcome { .. }
+        | Event::Incompatible { .. }
+        | Event::Moved { .. }
+        | Event::Kept(_) => {}
+        Event::Carried(done) => carry::carried(m, &done),
         // Only this machine's: a record is kept where its sessions run, and
         // another machine's today would replace this one's every minute.
         Event::Today(report) if host == LOCAL => m.today = Some(report),

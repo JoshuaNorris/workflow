@@ -65,6 +65,9 @@ impl Request {
             Request::SetElsewhere { .. } => Keep::UntilSent("marking that project"),
             Request::SetAccount { .. } => Keep::UntilSent("changing that project's account"),
             Request::OrderProjects { .. } => Keep::UntilSent("putting the projects in that order"),
+            Request::Carry(_) => Keep::UntilSent("moving that session"),
+            // Asked by a program on its own connection, never by the app.
+            Request::WhereKept { .. } => Keep::WhileConnected,
             // Asked for to be looked at, like the archived list.
             Request::Time { .. } => Keep::WhileConnected,
             // Never sent through the link at all: the binary writes this one

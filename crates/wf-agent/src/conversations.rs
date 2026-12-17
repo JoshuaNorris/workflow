@@ -203,6 +203,8 @@ pub fn list_in(config: &Path, folder: &str, cache: &mut Cache) -> Vec<Found> {
 
 mod archive;
 pub use archive::{archive_in, archived_in, unarchive_in, Shelved};
+mod receive;
+pub use receive::{can_receive, dir_for, only_notes, receive};
 
 /// The directory for `folder`, matched without regard to case where the file
 /// system is indifferent to it: a drive letter is spelled `c:` by one program

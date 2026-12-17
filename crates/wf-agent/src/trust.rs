@@ -136,7 +136,7 @@ pub fn config_file() -> Option<PathBuf> {
 }
 
 /// Where the CLI thinks home is, for the rest of this crate.
-pub(crate) fn home_dir() -> Option<PathBuf> {
+pub fn home_dir() -> Option<PathBuf> {
     home()
 }
 

@@ -1914,6 +1914,50 @@ today's line a minute later. A relay that is not `<program> relay` cannot be ask
 A box's daemon still holds its last few days in memory as they were before the relabel until it
 next restarts, which matters to nothing now: what is copied is read from its files.
 
+**M3.29 — Moving a session, sending a file.** ✅ **BUILT 2026-12-17, not yet installed anywhere**
+*(not in the original plan; Josh asked for it. It brings forward a second small piece of the third
+cross-machine step, the hub.)*
+
+**Gate 1 — what will be different for the person using it.** *Moving a session.* You pick a session
+in the list, choose "move to another machine", and pick where. It reappears there as the same
+conversation, with its full history, ready to carry on. Its work comes with it: saved work that was
+never shared online, unsaved edits, new files, and any files it made or changed outside the project
+folder. Nothing is lost on the old machine: the session is put away there, not deleted, and its
+files stay, and that only happens once everything has arrived and been checked. Nothing is
+overwritten on the new machine: if that copy of the project has different unsaved work in the way,
+the move stops and says what clashes. A session in the middle of working isn't cut off; you're asked
+to let it finish first. Running programs don't move. *Sending a file.* In any session, on any
+machine and under any account, you can say "send this file to studio-box-2". It goes there and
+you're told where it landed. Folders work too, and it asks before replacing anything. *The desktop
+does the carrying*, so it must be on; with it off, a file sent from a box waits until it is back.
+
+**Josh's answers at Gate 1.** A session can only go to a machine that already has a copy of the
+project. Passwords and private settings files are not copied; the move lists any it left behind.
+
+| Entry | What was built |
+|---|---|
+| The two ends | `wf-daemon carry <verb>`, run here as a child process and on a box over ssh like `record` (`carry/`). A line of JSON asks, a line answers, and files follow either way. `find`, `look`, `out` and `in` are run in that order by `carry/hub.rs` on this machine, then `away` puts the session away where it was. What passes through is kept in a private folder here until it is done. |
+| A project's work | Real git, in a bundle holding only the commits the other end lacks (`carry/repo.rs`). Unsaved and new files travel as a commit nobody sees, and are unsaved again on arrival. The other end goes forward to the session's commit, switches to its branch, or makes the linked checkout it lacks. A project that is a plain folder of checkouts, as the Mendix ones are, sends the ones the session worked in. |
+| Other files | Read out of the conversation (`carry/wants.rs`): what its tools edited, and files its commands named in the project or the home folder. Claude's memory, edit history, task list, subagents and kept output go too. |
+| Stopping | `carry/dest.rs` looks at everything first and changes nothing if anything in the project is in the way: different unsaved work, commits on both sides, a conversation that went on separately. A file from *outside* the project that is already there and different is left alone and listed instead. |
+| Asking for it | "move this session to another machine" in the jump list, with the same list of machines as "where should it run?". `Request::Carry` and `Event::Carried` are new, and so is `Request::WhereKept`, by which an end asks its own daemon about a session. A wire change. |
+| Sending a file | `wf-daemon send <path> <machine>` (`carry/send.rs`, `carry/file.rs`). It lands in the same place in the same project, or in Downloads, or where `--to` says. Something different already there stops it until `--replace`. |
+| From a box | A box leaves a note in its outbox and waits; this machine's daemon keeps one quiet ssh connection to each box to hear of them (`carry/outbox.rs`). A box may only send its own files, and only into a project or the home folder, never a settings folder such as `.ssh`. |
+| The skill | `send-file`, kept in the program and written into every account by `wf-daemon skill`, which `cargo rebuild` runs on each machine. It asks before replacing. |
+
+**Where it differs from Gate 1.** A session running in a checkout of its own is refused, with the
+reason: nothing in the list is set up that way today. What was staged arrives as unsaved, not
+staged. Fetching a file from another machine (`--from`) works on the desktop only.
+
+**The wire's fingerprint now covers `proto/time.rs`**, which it had missed.
+
+**How it was checked.** `tests/carry.rs` moves sessions between two folders standing for two
+machines, with real git. Then a throwaway daemon here and one on studio-box-2, each with its own
+home and data, moved a session there and back over ssh, refused a clash, and sent files both ways.
+
+**Not done.** Not run with merger-box, nor with a real session or a large project. Sessions already
+open when the skill is installed may need restarting to see it.
+
 ---
 
 ## Seams

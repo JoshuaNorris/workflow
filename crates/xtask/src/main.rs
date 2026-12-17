@@ -30,6 +30,7 @@ fn main() {
             if !built {
                 exit(1);
             }
+            skill();
             run(&["run", "-p", "wf-tui"]);
         }
         _ => {
@@ -52,6 +53,16 @@ fn stop_running() {
         if stopped {
             println!("stopped {image}");
         }
+    }
+}
+
+/// Puts the send-file skill in this machine's accounts, from the daemon just
+/// built; each host's update does the same there (M3.29). Going without it is
+/// no reason not to start the app, so what went wrong is only said.
+fn skill() {
+    let built = std::env::current_exe().map(|exe| exe.with_file_name("wf-daemon.exe"));
+    if let Err(err) = built.and_then(|daemon| Command::new(daemon).arg("skill").status()) {
+        eprintln!("the send-file skill was not installed: {err}");
     }
 }
 
