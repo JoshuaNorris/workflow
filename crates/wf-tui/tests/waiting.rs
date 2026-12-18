@@ -119,8 +119,8 @@ fn w_marks_the_selected_session_and_w_again_takes_the_mark_off() {
 }
 
 #[test]
-fn a_session_that_needs_you_or_is_broken_keeps_its_own_circle() {
-    for state in [status::NEEDS_FEEDBACK, status::FAILED, status::RUNNING] {
+fn a_session_that_needs_you_or_is_running_keeps_its_own_circle() {
+    for state in [status::NEEDS_FEEDBACK, status::RUNNING] {
         let mut app = app();
         app.send(Msg::Daemon(Event::Upserted(row(
             DONE,
@@ -136,6 +136,40 @@ fn a_session_that_needs_you_or_is_broken_keeps_its_own_circle() {
             "{state}"
         );
     }
+}
+
+#[test]
+fn a_broken_session_marked_after_it_broke_shows_as_waiting() {
+    // Hit a usage limit: the turn failed, and the person parks it until the
+    // limit resets. The mark cannot predate the failure — working clears it.
+    let mut app = app();
+    app.send(Msg::Daemon(Event::Upserted(row(
+        DONE,
+        "finished one",
+        status::FAILED,
+        false,
+        300,
+    ))));
+    app.draw();
+    assert_ne!(status_of(&app, "finished one"), Some(ids::WAITING));
+
+    app.feed(&[Key::Down, Key::Char('w')]);
+    assert_eq!(
+        requests(&app),
+        [Request::SetWaiting {
+            session: DONE,
+            on: true
+        }]
+    );
+    app.send(Msg::Daemon(Event::Upserted(row(
+        DONE,
+        "finished one",
+        status::FAILED,
+        true,
+        300,
+    ))));
+    app.draw();
+    assert_eq!(status_of(&app, "finished one"), Some(ids::WAITING));
 }
 
 #[test]
