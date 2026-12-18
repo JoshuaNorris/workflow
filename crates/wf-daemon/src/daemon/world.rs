@@ -80,8 +80,14 @@ impl Daemon {
                 && status == wf_core::status::FINISHED;
             row.status = status.to_string();
             // Working again is the end of waiting: the mark said "nothing is
-            // happening here", and that stopped being true.
-            let cleared = status == wf_core::status::RUNNING && row.waiting;
+            // happening here", and that stopped being true. So is a new
+            // question: the client draws the mark over one, which is only
+            // safe if any mark it finds there was set after the asking began.
+            let news = matches!(
+                status,
+                wf_core::status::RUNNING | wf_core::status::NEEDS_FEEDBACK
+            );
+            let cleared = news && row.waiting;
             if cleared {
                 row.waiting = false;
             }
@@ -474,6 +480,21 @@ mod tests {
         assert!(waiting(&daemon, id));
         daemon.set_status(id, status::RUNNING);
         assert!(!waiting(&daemon, id));
+    }
+
+    #[test]
+    fn a_new_question_takes_the_mark_off_and_a_mark_set_on_one_stays() {
+        let daemon = Daemon::new();
+        let id = with_session(&daemon);
+        daemon.set_status(id, status::STALLED);
+        assert!(daemon.set_waiting(id, true));
+        // Asked something after the mark went on: that is news, show it.
+        daemon.set_status(id, status::NEEDS_FEEDBACK);
+        assert!(!waiting(&daemon, id));
+        // Marked while it is asking (a usage limit to wait out): kept.
+        assert!(daemon.set_waiting(id, true));
+        daemon.set_status(id, status::NEEDS_FEEDBACK);
+        assert!(waiting(&daemon, id));
     }
 
     /// A daemon on a store in its own folder, with one saved conversation.

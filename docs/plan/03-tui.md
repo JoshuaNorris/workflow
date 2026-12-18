@@ -1555,8 +1555,8 @@ returns (it appears in its project's list, but the cursor stays where it was).
 | Entry | What was built |
 |---|---|
 | `w` on a session | Marks it as waiting on something outside the app; `w` again clears it. Only a live conversation can be marked: a saved one has nothing running to wait on, and a project is not a conversation. |
-| The circle | Purple, its own colour, ranked just under "done". It is drawn over the quiet states (fresh, done, done-seen, gone quiet) and, since 2026-12-18, broken. Running, needs you and stopped keep their own circle, so a mark set earlier cannot hide bad news. |
-| Auto-clear | The daemon drops the mark when the session starts working again. |
+| The circle | Purple, its own colour, ranked just under "done". It is drawn over the quiet states (fresh, done, done-seen, gone quiet) and, since 2026-12-18, broken and needs you. Running and stopped keep their own circle, so a mark set earlier cannot hide bad news. |
+| Auto-clear | The daemon drops the mark when the session starts working again, and (since 2026-12-18) when it starts asking something new. |
 | Where it lives | A flag on the session's row, held by the daemon, so it outlasts closing the app and reaches a reconnecting client with the snapshot. |
 | Across a restart | *(added 2026-10-09)* The mark is also written to the state file against the conversation's own id, so a daemon restart keeps it: the conversation comes back from disk as a saved row and is marked again. It comes off when the conversation starts working, when `w` clears it, or when the conversation is archived. |
 
@@ -1565,6 +1565,8 @@ returns (it appears in its project's list, but the cursor stays where it was).
 **Revised 2026-10-09.** The first version was not written to disk ("a restart ends the sessions anyway"), and Josh found it forgot every mark on restart. Keeping it meant reversing the rule that only live conversations can be marked: after a restart a marked conversation is a saved one, so `w` now works on saved rows too and the purple circle covers them. A conversation open in another window still cannot be marked.
 
 **Revised 2026-12-18.** Josh hit his weekly usage limit and wanted to park the broken session as waiting; `w` set the mark but the red circle stayed. The purple circle now covers broken too. The rule it bent — a mark set earlier must not hide bad news — still holds: the daemon clears the mark when a session starts working, and a turn must start working before it can fail, so a marked broken session was marked after it broke. Running, needs you and stopped keep their own circle.
+
+**Revised again 2026-12-18.** That was the wrong state: a weekly limit leaves Claude asking what to do (wait, or switch to extra usage), so the row says *needs you*, not broken — the mark was set and still did not show. The purple circle now covers needs you as well, and to keep the rule the daemon now also clears the mark when a session starts asking something new, as it already did when it starts working. A mark found on an asking row was therefore set after the question came. Only running and stopped keep their own circle. A box's daemon applies the new clearing rule once it is next restarted; until then the client already draws the mark.
 
 **M3.20 — Split the sessions panel at a line.** ✔ **DONE 2026-10-08** *(not in the original plan; Josh asked for it.)*
 

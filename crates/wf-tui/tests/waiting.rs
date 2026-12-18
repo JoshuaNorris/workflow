@@ -119,34 +119,35 @@ fn w_marks_the_selected_session_and_w_again_takes_the_mark_off() {
 }
 
 #[test]
-fn a_session_that_needs_you_or_is_running_keeps_its_own_circle() {
-    for state in [status::NEEDS_FEEDBACK, status::RUNNING] {
-        let mut app = app();
-        app.send(Msg::Daemon(Event::Upserted(row(
-            DONE,
-            "finished one",
-            state,
-            true,
-            300,
-        ))));
-        app.draw();
-        assert_ne!(
-            status_of(&app, "finished one"),
-            Some(ids::WAITING),
-            "{state}"
-        );
-    }
-}
-
-#[test]
-fn a_broken_session_marked_after_it_broke_shows_as_waiting() {
-    // Hit a usage limit: the turn failed, and the person parks it until the
-    // limit resets. The mark cannot predate the failure — working clears it.
+fn a_running_session_keeps_its_own_circle() {
     let mut app = app();
     app.send(Msg::Daemon(Event::Upserted(row(
         DONE,
         "finished one",
-        status::FAILED,
+        status::RUNNING,
+        true,
+        300,
+    ))));
+    app.draw();
+    assert_ne!(status_of(&app, "finished one"), Some(ids::WAITING));
+}
+
+#[test]
+fn a_broken_or_asking_session_marked_after_shows_as_waiting() {
+    // Hit a usage limit: the turn failed, or sits at the limit's question, and
+    // the person parks it until the limit resets. The mark cannot predate
+    // either — the daemon clears it on working and on a new question.
+    for state in [status::FAILED, status::NEEDS_FEEDBACK] {
+        parked(state);
+    }
+}
+
+fn parked(state: &'static str) {
+    let mut app = app();
+    app.send(Msg::Daemon(Event::Upserted(row(
+        DONE,
+        "finished one",
+        state,
         false,
         300,
     ))));
@@ -164,7 +165,7 @@ fn a_broken_session_marked_after_it_broke_shows_as_waiting() {
     app.send(Msg::Daemon(Event::Upserted(row(
         DONE,
         "finished one",
-        status::FAILED,
+        state,
         true,
         300,
     ))));

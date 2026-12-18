@@ -467,10 +467,10 @@ impl World {
     }
 }
 
-/// The states a waiting mark paints over: the quiet ones, and broken. Running,
-/// asking for something or gone says so instead: a mark set earlier must not
-/// hide news. Broken cannot predate its mark — working clears the mark, and a
-/// turn works before it fails — so it was marked by someone who saw it break.
+/// The states a waiting mark paints over: all but running and gone. A mark set
+/// earlier must not hide news, and cannot: the daemon clears it on working and
+/// on a new question, and a turn works before it fails — so a marked broken or
+/// asking row was marked by someone who saw it (a usage limit to wait out).
 fn covers(status: &str) -> bool {
     use wf_core::status;
     matches!(
@@ -480,6 +480,7 @@ fn covers(status: &str) -> bool {
             | status::FINISHED_UNREAD
             | status::STALLED
             | status::FAILED
+            | status::NEEDS_FEEDBACK
             | status::PAST
     )
 }
