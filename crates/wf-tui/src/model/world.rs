@@ -467,14 +467,20 @@ impl World {
     }
 }
 
-/// The states a waiting mark paints over: the quiet ones. A session that is
-/// running, broken, asking for something, or gone says so instead, because
-/// hiding any of those behind a mark set earlier would hide the news.
+/// The states a waiting mark paints over: the quiet ones, and broken. Running,
+/// asking for something or gone says so instead: a mark set earlier must not
+/// hide news. Broken cannot predate its mark — working clears the mark, and a
+/// turn works before it fails — so it was marked by someone who saw it break.
 fn covers(status: &str) -> bool {
     use wf_core::status;
     matches!(
         status,
-        status::FRESH | status::FINISHED | status::FINISHED_UNREAD | status::STALLED | status::PAST
+        status::FRESH
+            | status::FINISHED
+            | status::FINISHED_UNREAD
+            | status::STALLED
+            | status::FAILED
+            | status::PAST
     )
 }
 
