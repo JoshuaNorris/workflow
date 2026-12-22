@@ -1962,6 +1962,47 @@ home and data, moved a session there and back over ssh, refused a clash, and sen
 **Not done.** Not run with merger-box, nor with a real session or a large project. Sessions already
 open when the skill is installed may need restarting to see it.
 
+**M3.30 — Sharing a secret between machines.** ✅ **BUILT 2026-12-22, not yet installed anywhere**
+*(not in the original plan; Josh asked for it. It builds on M3.29's carrying.)*
+
+**Gate 1 — what will be different for the person using it.** In any session, on any machine, you can
+say "give studio-box-2 the database password for this project". The session there can then use it,
+without you copying, pasting or seeing it. It never appears in either conversation, in the logs, or
+in anything saved along the way: both sessions see only its name, where it landed, and whether it
+arrived intact. It arrives in the form the project needs, one entry in a private settings file or a
+whole file. Everything else in that file is left alone, a different value already there is asked
+about before it is replaced, and it is never put where it would be shared with the project's code.
+
+**Josh's answers at Gate 1.** A session may ask another machine for a secret it is missing, and
+nothing leaves until Josh says yes to that request. merger-box is included, and every secret to or
+from it is confirmed.
+
+| Entry | What was built |
+|---|---|
+| The command | `wf-daemon secret send`, `get` and `names` (`carry/secret_words.rs`, `carry/secret.rs`). With no place given for the other machine, it is the same file in its copy of the same project. `names` lists a file's entries without what they hold, so a session never has to open it. |
+| The kinds of file | One entry of a `.env` or a JSON file, edited in place so comments, order and spacing stay (`carry/entry.rs`); any other file whole. The result is read back before it is called done. A file that replaces another keeps who may read it, and a new one is the person's alone. |
+| Keeping it out of sight | It goes through the desktop's memory, in the question and answer themselves, never on a command line or in a file on the way. The note a box leaves holds only names and places. No error quotes what a file holds. |
+| The yes | A window from the desktop's own daemon (`carry/consent.rs`), so the app need not be open and **the wire is unchanged**: no box has to restart its daemon. Every `get` asks. A `send` asks unless both machines are in `trusted-with-secrets.json` beside `hosts.json`, so a new machine is asked about until it is listed. |
+| Waiting for it | Each note from a box is now seen to on its own, so one waiting for a yes holds up nothing else. A link that drops while the window is open does not ask twice (`IN_HAND`). |
+| Where it may go | Refused if the file is in a repository that does not ignore it. A box may put one only where it may put a file, or in a `.env` file there. |
+| `send-file` | A private file sent with it asks in the same cases, or it would be a way round. |
+| The skill | `send-secret`, installed beside `send-file`. |
+
+**Where it differs from Gate 1.** The computer's own password store was left out. Windows does not
+let a program that arrived over ssh use it (tried on studio-box-2: "Credentials cannot be saved from
+this logon session"), and merger-box has none.
+
+**What it does not stop.** A session that means to read a secret on its own machine can, and one that
+can sign in to the desktop over ssh, as studio-box-2 can, does not need to ask. This is there so that
+no session has to see one, not to hold one that is set on it.
+
+**How it was checked.** Unit tests, then a throwaway daemon here and a throwaway copy on studio-box-2
+with made-up secrets: sent, refused, fetched and asked for from the box, with the link cut while the
+window was open. Both sides' data and logs were searched for the value.
+
+**Not done.** Not run with merger-box or from a real session. The window needs the desktop to be
+Windows; anywhere else, whatever needs a yes is refused.
+
 ---
 
 ## Seams

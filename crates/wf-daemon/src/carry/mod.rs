@@ -25,7 +25,9 @@
 //! * [`file`] — one file or folder, with no session about it.
 //! * [`outbox`] — a file sent from a box, which cannot reach the desktop and
 //!   so waits for the desktop to ask.
-//! * [`skill`] — the skill that lets any session send one.
+//! * [`secret`] — a secret, by name: one [`entry`] of a file or a whole one,
+//!   with the person's [`consent`] where it needs that.
+//! * [`skill`] — the skills that let any session send either.
 //!
 //! Every verb reads one line of JSON on stdin, then a stream if it takes one,
 //! and answers with one line of JSON, then a stream if it gives one.
@@ -37,8 +39,10 @@ use std::process::ExitCode;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod consent;
 pub mod dest;
 pub mod ends;
+pub mod entry;
 pub mod file;
 pub mod git;
 pub mod hub;
@@ -46,6 +50,8 @@ pub mod kept;
 pub mod outbox;
 pub mod paths;
 pub mod repo;
+pub mod secret;
+pub mod secret_words;
 pub mod send;
 pub mod skill;
 pub mod source;
@@ -107,9 +113,14 @@ pub async fn command(args: &[String]) -> Option<ExitCode> {
             let code = tokio::task::spawn_blocking(move || send::run(&args)).await;
             Some(ExitCode::from(code.unwrap_or(1)))
         }
+        "secret" => {
+            let args = args[1..].to_vec();
+            let code = tokio::task::spawn_blocking(move || secret_words::run(&args)).await;
+            Some(ExitCode::from(code.unwrap_or(1)))
+        }
         "skill" => Some(match skill::install() {
             Ok(n) => {
-                println!("the send-file skill is in {n} account folder(s)");
+                println!("the send-file and send-secret skills are in {n} account folder(s)");
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -138,6 +149,9 @@ fn verb_from_stdin(verb: &str) -> io::Result<()> {
             let asked = ask(&mut input)?;
             write_line(&mut out, &file::take_in(&asked, &mut input))
         }
+        "secret-look" => say(&mut out, secret::look(&ask(&mut input)?)),
+        "secret-out" => say(&mut out, secret::out(&ask(&mut input)?)),
+        "secret-in" => write_line(&mut out, &secret::take_in(&ask(&mut input)?)),
         "answered" => say(&mut out, outbox::answered(&ask(&mut input)?)),
         other => Err(io::Error::other(format!("there is no {other:?}"))),
     }

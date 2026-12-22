@@ -8,6 +8,8 @@ allowed-tools: Bash({exe} send:*)
 
 # Send a file to another machine
 
+For a password, key or other secret, use the `send-secret` skill instead.
+
 One command does all of it, from any machine. Run it with Bash:
 
 ```
@@ -31,6 +33,7 @@ such as `node_modules`, say so before sending.
 |---|---|
 | 0 | Tell him the machine and the full path it printed. |
 | 6 | Something different is already there, and nothing was changed. Show him the paths and **ask** before running it again with `--replace`. Never add `--replace` on your own. |
+| 7 | He was asked on the desktop's screen, because the file is private, and said no. Do not ask again or send it another way. |
 | 5 | It is waiting or still on its way. Tell him what it printed. It needs nothing more; the `--check` command it printed says later what came of it. |
 | 1 or 2 | It did not go. Tell him the reason it printed. |
 

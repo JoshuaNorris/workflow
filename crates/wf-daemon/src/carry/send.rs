@@ -11,7 +11,9 @@
 //! | 2 | not asked properly |
 //! | 5 | waiting for the desktop; it goes by itself when that is back |
 //! | 6 | something different is there already; nothing was changed |
+//! | 7 | the person was asked, and said no |
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -46,6 +48,13 @@ pub enum Outcome {
         paths: Vec<String>,
     },
     Failed(String),
+    /// A secret, and where it is now.
+    Kept {
+        machine: String,
+        place: String,
+    },
+    /// The person was asked, and said no.
+    Refused,
 }
 
 impl Outcome {
@@ -77,6 +86,14 @@ impl Outcome {
                 eprintln!("it was not sent: {why}");
                 1
             }
+            Outcome::Kept { machine, place } => {
+                println!("it is on {machine} at {place}, and reads back the same");
+                0
+            }
+            Outcome::Refused => {
+                eprintln!("nothing was sent: the answer on the desktop's screen was no");
+                7
+            }
         }
     }
 }
@@ -104,12 +121,21 @@ pub fn run(args: &[String]) -> u8 {
                     eprintln!("only the desktop can fetch a file from another machine");
                     return 1;
                 }
+                if !Path::new(&job.path).exists() {
+                    eprintln!("it was not sent: there is nothing at {}", job.path);
+                    return 1;
+                }
                 outbox::post(&job).and_then(|id| outbox::wait(&id))
             } else {
                 Ok(Ok(hub::file(&job, None)))
             }
         }
     };
+    tell(outcome)
+}
+
+/// Say what came of it, and its exit code.
+pub fn tell(outcome: io::Result<Result<Outcome, String>>) -> u8 {
     match outcome {
         Ok(Ok(outcome)) => outcome.say(),
         Ok(Err(waiting)) => {

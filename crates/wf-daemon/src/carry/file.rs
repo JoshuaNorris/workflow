@@ -2,7 +2,8 @@
 //!
 //! Where it lands, when nobody says: the same place in the same project, if
 //! the other machine has that project, and the Downloads folder otherwise. A
-//! private file goes like any other, because here it was asked for by name.
+//! private file goes like any other, because here it was asked for by name; but
+//! the person is asked wherever they would be for a secret ([`super::secret`]).
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use wf_agent::trust::home_dir;
 use wf_core::proto::Project;
 
 use super::ends::projects;
-use super::paths::{is_open_to_boxes, joined, under};
+use super::paths::{is_open_to_boxes, is_private, joined, under};
 use super::stream::{self, Writer};
 use super::{fail, say, Reply, Scratch};
 
@@ -31,9 +32,12 @@ pub struct About {
     pub project: Option<(InProject, String)>,
     /// Links, which are not followed: what they point at is somewhere else.
     pub skipped: Vec<String>,
+    /// The first file in it that is private by its name.
+    #[serde(default)]
+    pub private: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct InProject {
     pub name: String,
     pub home: String,
@@ -65,7 +69,7 @@ fn home() -> io::Result<PathBuf> {
 }
 
 /// A path a person gave, on the machine it is about.
-fn meant(path: &str, home: &Path) -> PathBuf {
+pub(super) fn meant(path: &str, home: &Path) -> PathBuf {
     let path = path.trim();
     let rest = path
         .strip_prefix('~')
@@ -109,23 +113,42 @@ fn pack(path: &Path, projects: &[Project]) -> io::Result<(About, Files)> {
     } else {
         files.push((String::new(), path.clone()));
     }
-    // The innermost project it is in.
-    let project = projects
+    let private = files
         .iter()
-        .filter(|p| p.agent.is_empty())
-        .filter_map(|p| {
-            let rel = under(Path::new(&p.path), &path)?;
-            let (name, home) = (p.name.clone(), p.home.clone());
-            (!rel.is_empty()).then_some((InProject { name, home }, rel))
-        })
-        .min_by_key(|(_, rel)| rel.len());
+        .map(|(_, path)| path.display().to_string())
+        .find(|path| is_private(path));
+    let project = innermost(&path, projects);
     let about = About {
         name: name.to_string_lossy().into_owned(),
         folder,
         project,
         skipped,
+        private,
     };
     Ok((about, files))
+}
+
+/// The innermost project a path is in, and where in it.
+pub(super) fn innermost(path: &Path, projects: &[Project]) -> Option<(InProject, String)> {
+    projects
+        .iter()
+        .filter(|p| p.agent.is_empty())
+        .filter_map(|p| {
+            let rel = under(Path::new(&p.path), path)?;
+            let (name, home) = (p.name.clone(), p.home.clone());
+            (!rel.is_empty()).then_some((InProject { name, home }, rel))
+        })
+        .min_by_key(|(_, rel)| rel.len())
+}
+
+/// This machine's copy of a project.
+pub(super) fn same_here<'a>(project: &InProject, projects: &'a [Project]) -> Option<&'a Project> {
+    projects.iter().find(|p| {
+        p.agent.is_empty()
+            && p.home == project.home
+            && p.name.eq_ignore_ascii_case(&project.name)
+            && Path::new(&p.path).is_dir()
+    })
 }
 
 fn gather(dir: &Path, rel: &str, files: &mut Files, skipped: &mut Vec<String>) -> io::Result<()> {
@@ -218,15 +241,11 @@ fn lands(asked: &FileIn, home: &Path, projects: &[Project]) -> io::Result<PathBu
         let folder = path.is_dir() || to.trim().ends_with(['/', '\\']);
         return if folder { in_folder(&path) } else { Ok(path) };
     }
-    let same = asked.about.project.as_ref().and_then(|(project, rel)| {
-        let here = projects.iter().find(|p| {
-            p.agent.is_empty()
-                && p.home == project.home
-                && p.name.eq_ignore_ascii_case(&project.name)
-                && Path::new(&p.path).is_dir()
-        })?;
-        joined(Path::new(&here.path), rel)
-    });
+    let same = asked
+        .about
+        .project
+        .as_ref()
+        .and_then(|(project, rel)| joined(Path::new(&same_here(project, projects)?.path), rel));
     match same {
         Some(path) => Ok(path),
         None => in_folder(&home.join("Downloads")),
