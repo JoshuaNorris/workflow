@@ -1962,6 +1962,19 @@ home and data, moved a session there and back over ssh, refused a clash, and sen
 **Not done.** Not run with merger-box, nor with a real session or a large project. Sessions already
 open when the skill is installed may need restarting to see it.
 
+**Coming back over its own copies** *(added 2026-12-22, a bug Josh approved at Gate 1)*. The first
+real move there and back, laptop to dev-box, was refused on the way home: a move leaves the first
+machine's files as they were, so unsaved work that had gone further met its own older copies and took
+them for somebody else's. Now a machine a session leaves writes down what each file held
+(`carry/behind.rs`, in the instance's `moved` folder), and when the session comes back a file that
+still holds exactly that is replaced: by the newer unsaved version, by the commit it ended up in, or
+by nothing if it was dropped. A file touched since still stops the move and is named. The note only
+counts once the session has really gone, is used up by its return, and is not trusted when the work
+comes back on another branch. Files git ignores and files outside the project are treated the same.
+No wire change. Letting a session in a checkout of its own be moved was planned with this and dropped:
+all of merger-app's sessions were found to run in the project's folder and work in checkouts from
+there, which already moves.
+
 ---
 
 ## Seams

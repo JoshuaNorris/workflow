@@ -10,6 +10,7 @@ use wf_agent::trust::home_dir;
 use wf_core::proto::EntityId;
 use wf_core::status;
 
+use super::behind::{self, Behind};
 use super::ends::{List, What, HISTORY};
 use super::git::Git;
 use super::paths::{is_private, joined, under, Origin};
@@ -24,6 +25,8 @@ pub struct Source {
     pub config: PathBuf,
     pub folder: PathBuf,
     pub id: String,
+    /// Where this machine writes down what sessions left on it.
+    pub behind: PathBuf,
 }
 
 /// The files to send one by one, and what is not sent and why.
@@ -53,6 +56,7 @@ impl Source {
             config: PathBuf::from(kept.config),
             folder: PathBuf::from(kept.folder),
             id: kept.conversation,
+            behind: super::behind_dir(),
         };
         if !source.transcript().is_file() {
             return fail("nothing has been said in it yet, so there is nothing to move");
@@ -66,6 +70,11 @@ impl Source {
 
     pub(super) fn transcript(&self) -> PathBuf {
         self.dir().join(format!("{}.jsonl", self.id))
+    }
+
+    /// It has arrived and is going from here.
+    pub fn leave(&self) -> io::Result<()> {
+        behind::left(&self.behind, &self.id)
     }
 
     fn wants(&self) -> Wants {
@@ -177,6 +186,7 @@ impl Source {
         ready: impl FnOnce() -> io::Result<W>,
     ) -> io::Result<()> {
         let none = Vec::new();
+        let mut behind = Behind::default();
         let (mut tops, mut sent, mut bundles, mut left) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (n, at) in checkouts.iter().enumerate() {
@@ -187,16 +197,19 @@ impl Source {
             let mut now = repo::describe(&real(&self.folder), &top)?;
             now.rel.clone_from(&at.rel);
             let have = have.get(n).unwrap_or(&none);
-            let (bundle, one, private) = repo::pack(&top, &now, have, &self.id, n, scratch)?;
-            for path in private {
+            let packed = repo::pack(&top, &now, have, &self.id, n, scratch)?;
+            for path in packed.private {
                 left.push(format!("{} — a private file", top.join(path).display()));
             }
-            bundles.push(bundle);
-            sent.push(one);
+            bundles.push(packed.bundle);
+            sent.push(packed.sent);
+            behind.checkouts.insert(at.rel.clone(), packed.held);
             tops.push(top);
         }
         let (files, more) = self.files(&tops);
         left.extend(more);
+        behind.files = behind::prints(&files).unwrap_or_default();
+        behind.leaving(&self.behind, &self.id)?;
         let dir = self.dir();
         let mut out = Writer::new(ready()?);
         let list = List {

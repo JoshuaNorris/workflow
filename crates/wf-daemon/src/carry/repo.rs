@@ -12,13 +12,18 @@
 //! what is in the way instead: unsaved work there that differs, or commits on
 //! both machines that the other lacks. It stops rather than merging, because
 //! a merge is a decision. A file already there and the same is not in the
-//! way, which is what lets a move that failed half way be asked for again.
+//! way, which is what lets a move that failed half way be asked for again. Nor
+//! is an older copy this same session left here and nobody has touched
+//! ([`super::behind`]): that is taken out first, and the newer one put in.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::apply::{Go, Plan};
+use super::behind::Checked;
 use super::git::{list, Git};
 use super::paths::{is_private, joined, under};
 
@@ -151,8 +156,17 @@ fn find(project: &Path, at: &Checkout) -> io::Result<There> {
     })
 }
 
-/// Pack one checkout: the bundle's file if there is one, what to say about it,
-/// and the private files left out.
+/// One checkout, packed.
+pub struct Packed {
+    /// The bundle's file, if there is one.
+    pub bundle: Option<PathBuf>,
+    pub sent: Sent,
+    /// The private files left out.
+    pub private: Vec<String>,
+    /// What its unsaved files held, to know them by when it comes back.
+    pub held: Checked,
+}
+
 pub fn pack(
     top: &Path,
     at: &Checkout,
@@ -160,17 +174,19 @@ pub fn pack(
     id: &str,
     n: usize,
     scratch: &Path,
-) -> io::Result<(Option<PathBuf>, Sent, Vec<String>)> {
+) -> io::Result<Packed> {
     let git = Git::at(top);
-    let mut left = Vec::new();
+    let mut private = Vec::new();
     let mut paths = Vec::new();
     for file in git.unsaved()? {
         if is_private(&file.path) {
-            left.push(file.path);
+            private.push(file.path);
         } else if !file.added || top.join(&file.path).exists() {
             paths.push(file.path);
         }
     }
+    // Before they are packed: one changed in between then counts as touched.
+    let held = Checked::of(&git, at.branch.clone(), &paths)?;
     let work = if paths.is_empty() {
         None
     } else {
@@ -192,16 +208,21 @@ pub fn pack(
         .filter_map(|line| line.split(' ').next())
         .map(|have| format!("^{have}\n"))
         .collect();
-    let sent = |bundled| Sent {
-        at: at.clone(),
-        work: work.clone(),
-        bundled,
+    let packed = |bundle: Option<PathBuf>| Packed {
+        sent: Sent {
+            at: at.clone(),
+            work: work.clone(),
+            bundled: bundle.is_some(),
+        },
+        bundle,
+        private,
+        held,
     };
     let newest = work.as_deref().unwrap_or(&at.head);
     let asked = format!("{newest}\n{}", not.concat());
     let count = git.feed(&["rev-list", "--count", "--stdin"], asked.as_bytes())?;
     if String::from_utf8_lossy(&count).trim() == "0" {
-        return Ok((None, sent(false), left));
+        return Ok(packed(None));
     }
 
     let name = name(id, n);
@@ -216,55 +237,28 @@ pub fn pack(
     })();
     forget(&git, id, n);
     made?;
-    Ok((Some(file), sent(true), left))
+    Ok(packed(Some(file)))
 }
 
 /// Let go of the name a bundle travelled under. Best effort: one left
 /// behind costs nothing but the space its commit takes.
-fn forget(git: &Git, id: &str, n: usize) {
+pub(super) fn forget(git: &Git, id: &str, n: usize) {
     let _ = git.run(&["update-ref", "-d", &name(id, n)]);
-}
-
-/// How a checkout gets to the commit the work is on.
-#[derive(Debug, PartialEq, Eq)]
-enum Go {
-    Stay,
-    Forward(String),
-    /// To this branch, or to this commit with none.
-    Switch(String),
-    Detach(String),
-    /// Cut the linked checkout this machine is missing.
-    Cut {
-        path: PathBuf,
-        branch: Option<String>,
-        head: String,
-    },
-}
-
-/// Everything that will be done to one checkout here.
-pub struct Plan {
-    git: Git,
-    /// A branch to make or bring forward before switching to it.
-    set: Option<(String, String)>,
-    go: Go,
-    work: Option<String>,
-    write: Vec<String>,
-    delete: Vec<String>,
-    id: String,
-    n: usize,
 }
 
 /// Work out what to do with a checkout that arrived, changing no file. What
 /// is in the way is added to `clashes`, and then the plan must not be used.
 ///
 /// `busy` is whether some other conversation is open in the project here: it
-/// would have its files changed under it by a switch of branch.
+/// would have its files changed under it by a switch of branch. `held` is what
+/// this conversation left in the checkout when it went from here, if it did.
 pub fn plan(
     project: &Path,
     sent: &Sent,
     bundle: Option<&Path>,
     (id, n): (&str, usize),
     busy: bool,
+    held: Option<&Checked>,
     clashes: &mut Vec<String>,
 ) -> io::Result<Plan> {
     let at = &sent.at;
@@ -288,6 +282,7 @@ pub fn plan(
         git: git.clone(),
         set: None,
         go: Go::Stay,
+        older: Default::default(),
         work: sent.work.clone(),
         write: Vec::new(),
         delete: Vec::new(),
@@ -375,9 +370,18 @@ pub fn plan(
     } else {
         git.unsaved()?.into_iter().map(|u| u.path).collect()
     };
+    let older = match held {
+        Some(held) if missing.is_none() => held.untouched(&git, at.branch.as_ref(), &unsaved)?,
+        _ => BTreeSet::new(),
+    };
+    if !older.is_empty() {
+        let has = git.tree(&now)?;
+        plan.older = older.iter().cloned().partition(|p| has.contains_key(p));
+    }
+    let in_the_way = |path: &String| unsaved.contains(path) && !older.contains(path);
     if missing.is_none() && now != end && !unsaved.is_empty() {
         let moved = git.names(&["diff", "--name-only", "-z", "--no-renames", &now, &end])?;
-        for path in moved.iter().filter(|p| unsaved.contains(p)) {
+        for path in moved.iter().filter(|p| in_the_way(p)) {
             clashes.push(format!("{called}{path} has unsaved changes there"));
         }
     }
@@ -404,7 +408,8 @@ pub fn plan(
         }
         // Unsaved there, or there without git knowing it (an ignored file).
         let known = current.as_ref().unwrap_or(&will).contains_key(&path);
-        let own = unsaved.contains(&path) || (!known && here.contains_key(&path));
+        let ignored = !known && !unsaved.contains(&path) && here.contains_key(&path);
+        let own = in_the_way(&path) || ignored;
         if own && here.get(&path) != wanted {
             clashes.push(format!("{called}{path} has different unsaved work there"));
             continue;
@@ -416,56 +421,4 @@ pub fn plan(
         }
     }
     Ok(plan)
-}
-
-impl Plan {
-    /// Let go of what arrived, for a plan that will not be carried out or has
-    /// been.
-    pub fn forget(&self) {
-        forget(&self.git, &self.id, self.n);
-    }
-
-    pub fn apply(&self) -> io::Result<()> {
-        let mut git = self.git.clone();
-        if let Some((branch, to)) = &self.set {
-            git.run(&["update-ref", &format!("refs/heads/{branch}"), to])?;
-            // So `git push` there goes where it would have gone here.
-            let origin = format!("origin/{branch}");
-            if git.commit(&format!("refs/remotes/{origin}")).is_some() {
-                let _ = git.run(&["branch", "--quiet", "--set-upstream-to", &origin, branch]);
-            }
-        }
-        match &self.go {
-            Go::Stay => {}
-            Go::Forward(to) => drop(git.run(&["merge", "--ff-only", "--quiet", to])?),
-            Go::Switch(branch) => drop(git.run(&["checkout", "--quiet", branch, "--"])?),
-            Go::Detach(to) => drop(git.run(&["checkout", "--quiet", "--detach", to])?),
-            Go::Cut { path, branch, head } => {
-                let at = path.to_string_lossy();
-                match branch {
-                    Some(branch) => git.run(&["worktree", "add", "--quiet", &at, branch])?,
-                    None => git.run(&["worktree", "add", "--quiet", "--detach", &at, head])?,
-                };
-                git = Git::at(path);
-            }
-        }
-        if let (Some(work), false) = (&self.work, self.write.is_empty()) {
-            let source = format!("--source={work}");
-            let args = [
-                "restore",
-                &source,
-                "--worktree",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-            ];
-            git.feed(&args, &list(&self.write))?;
-        }
-        for path in &self.delete {
-            match std::fs::remove_file(git.dir().join(path)) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
-        }
-        Ok(())
-    }
 }

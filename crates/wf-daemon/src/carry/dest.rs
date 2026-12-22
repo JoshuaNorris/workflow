@@ -13,6 +13,7 @@ use wf_agent::accounts::Registry;
 use wf_agent::conversations::{self, can_receive, dir_for, receive};
 use wf_agent::trust::home_dir;
 
+use super::behind::{self, Behind};
 use super::ends::{projects, List, TakenIn, What, Where, HISTORY};
 use super::fail;
 use super::paths::joined;
@@ -28,6 +29,8 @@ pub struct Dest {
     pub home: PathBuf,
     pub config: PathBuf,
     pub folder: PathBuf,
+    /// Where this machine writes down what sessions left on it.
+    pub behind: PathBuf,
 }
 
 impl Dest {
@@ -58,6 +61,7 @@ impl Dest {
             home: home_dir().ok_or_else(|| io::Error::other("there is no home directory"))?,
             config,
             folder,
+            behind: super::behind_dir(),
         })
     }
 
@@ -109,6 +113,7 @@ impl Dest {
             clashes.push("the conversation is there already, and went on differently".to_string());
         }
         let dir = dir_for(&self.config, &folder);
+        let behind = Behind::read(&self.behind, id);
         let mut plans = Vec::new();
         let mut looked = Ok(());
         for (n, sent) in list.sent.iter().enumerate() {
@@ -120,7 +125,16 @@ impl Dest {
                 looked = fail("some of the project's commits did not arrive");
                 break;
             }
-            match repo::plan(&self.folder, sent, bundle, (id, n), busy, &mut clashes) {
+            let held = behind.checkouts.get(&sent.at.rel);
+            match repo::plan(
+                &self.folder,
+                sent,
+                bundle,
+                (id, n),
+                busy,
+                held,
+                &mut clashes,
+            ) {
                 Ok(plan) => plans.push(plan),
                 Err(e) => {
                     looked = Err(e);
@@ -139,7 +153,9 @@ impl Dest {
                         continue;
                     };
                     // Something there that cannot be read counts as different.
-                    if to.exists() && !stream::same(from, &to).unwrap_or(false) {
+                    let there = to.exists();
+                    let same = there && stream::same(from, &to).unwrap_or(false);
+                    if there && !same && !behind.is_untouched(&to) {
                         if origin.in_project.is_some() {
                             clashes.push(format!("{} is different there", to.display()));
                         } else {
@@ -148,7 +164,7 @@ impl Dest {
                                 to.display()
                             ));
                         }
-                    } else if !to.exists() {
+                    } else if !same {
                         place.push((from, to, *exec, origin.in_project.is_some()));
                     }
                 }
@@ -192,6 +208,7 @@ impl Dest {
             stream::place(from, &to, false).map_err(half)?;
         }
         receive(&self.config, &folder, id, &transcript).map_err(half)?;
+        behind::back(&self.behind, id);
         for plan in &plans {
             plan.forget();
         }
