@@ -1125,6 +1125,43 @@ name: hanz
         s.clean_up();
     }
 
+    #[test]
+    fn picking_one_up_in_an_archived_project_takes_it_out_of_the_archive() {
+        let s = Setup::new("pickup-archived");
+        s.write("aaa", "carry on with this");
+        s.daemon.scan_conversations();
+        let saved = s.rows().remove(0);
+        s.daemon
+            .past
+            .lock()
+            .unwrap()
+            .get_mut(&saved.id)
+            .unwrap()
+            .harness = steady();
+        // Marked by hand, not by `archive_project`, which would put this
+        // conversation away too: a conversation can still be listed under an
+        // archived project when another window had it open at the time.
+        s.daemon.set_archived(s.project, true);
+
+        s.daemon.start_again(saved.id).expect("picked up");
+        assert!(!s.daemon.project_row_of(s.project).unwrap().archived);
+        s.clean_up();
+    }
+
+    #[test]
+    fn bringing_a_conversation_back_takes_its_project_out_of_the_archive() {
+        let s = Setup::new("unarchive-project");
+        s.write("aaa", "archive me");
+        s.daemon.scan_conversations();
+        s.daemon.archive_project(s.project, true).unwrap();
+        assert!(s.daemon.project_row_of(s.project).unwrap().archived);
+        assert_eq!(s.daemon.archived(s.project).len(), 1);
+
+        s.daemon.unarchive(s.project, "aaa").unwrap();
+        assert!(!s.daemon.project_row_of(s.project).unwrap().archived);
+        s.clean_up();
+    }
+
     /// Two accounts, each with a history for the same folder, and a file that
     /// binds the folder to one of them.
     struct Accounts {
