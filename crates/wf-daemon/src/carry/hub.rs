@@ -20,7 +20,7 @@ use wf_core::proto::{Carried, Carry};
 use super::ends::{Away, Find, Found, Look, Out, TakenIn, Where};
 use super::file::{About, FileIn, FileOut, Landed};
 use super::send::{Job, Outcome};
-use super::{fail, write_line, Reply, Scratch};
+use super::{consent, fail, secret, write_line, Reply, Scratch};
 use crate::boxes::{self, Host};
 
 /// One end.
@@ -162,7 +162,7 @@ impl Machine {
         }
     }
 
-    fn done<T: DeserializeOwned>(
+    pub fn done<T: DeserializeOwned>(
         &self,
         verb: &str,
         question: &impl Serialize,
@@ -264,6 +264,23 @@ fn file_or(job: &Job, asked_by: Option<&Host>) -> io::Result<Outcome> {
     let path = job.path.clone();
     let about: About = from.done("file-out", &FileOut { path }, None, Some(&package))?;
     let skipped = about.skipped.clone();
+    let fetched = asked_by.is_none() && matches!(from, Machine::Box(_));
+    if let Some(private) = &about.private {
+        if secret::must_ask(&from, &to, fetched) {
+            let question = format!(
+                "A session on {} asks to send a private file.\n\nFile: {}\nFrom: {}\nTo: {}\n\n\
+                 OK sends it. Cancel refuses.",
+                asked_by.map_or(Machine::Here.called(), |host| &host.name),
+                consent::shown(private)?,
+                from.called(),
+                to.called(),
+            );
+            let patience = asked_by.is_none().then_some(secret::PATIENCE);
+            if !consent::ask(question, patience)? {
+                return Ok(Outcome::Refused);
+            }
+        }
+    }
     let question = FileIn {
         about,
         to: job.dest.clone(),

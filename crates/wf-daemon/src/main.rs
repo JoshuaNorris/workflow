@@ -54,8 +54,8 @@ async fn main() -> ExitCode {
         return record();
     }
     // Moving sessions and files between machines (M3.29): `carry <verb>` at
-    // each end, `outbox` for the desktop to hear what a box wants sent, `send`
-    // and `skill` for a session. None of them binds or serves.
+    // each end, `outbox` for the desktop to hear what a box wants sent, `send`,
+    // `secret` and `skill` for a session. None of them binds or serves.
     let words: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = wf_daemon::carry::command(&words).await {
         return code;

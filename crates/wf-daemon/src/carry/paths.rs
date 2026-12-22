@@ -137,24 +137,28 @@ pub fn is_private(path: &str) -> bool {
     env || ends || named || ssh
 }
 
+/// The path with the part of it that exists resolved, so a link or a short name
+/// cannot say one thing and mean another.
+pub fn settled(path: &Path) -> Option<PathBuf> {
+    let (real, rest) = path.ancestors().find_map(|a| {
+        let real = crate::projects::tidy(a).ok()?;
+        Some((real, path.strip_prefix(a).ok()?.to_path_buf()))
+    })?;
+    Some(if rest.as_os_str().is_empty() {
+        real
+    } else {
+        real.join(rest)
+    })
+}
+
 /// Whether a file sent from a box may land here. A box can ask for anything
 /// by name, and some of the machines that can ask are on the open internet:
 /// so only in the home directory or a project, and never in a folder that
 /// configures something (a leading dot, `AppData`), where a file can be a
 /// program that runs by itself.
 pub fn is_open_to_boxes(path: &Path, home: &Path, projects: &[PathBuf]) -> bool {
-    // The part that exists, resolved, so a link or a short name cannot say one
-    // thing and mean another.
-    let Some((real, rest)) = path.ancestors().find_map(|a| {
-        let real = crate::projects::tidy(a).ok()?;
-        Some((real, path.strip_prefix(a).ok()?.to_path_buf()))
-    }) else {
+    let Some(full) = settled(path) else {
         return false;
-    };
-    let full = if rest.as_os_str().is_empty() {
-        real
-    } else {
-        real.join(rest)
     };
     std::iter::once(home)
         .chain(projects.iter().map(PathBuf::as_path))

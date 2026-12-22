@@ -1,4 +1,4 @@
-//! Files a box wants sent, waiting for the desktop.
+//! Files and secrets a box wants sent, waiting for the desktop.
 //!
 //! A box cannot reach the desktop, and some should not be able to. So `send` on
 //! a box leaves a note in a folder, and the desktop's daemon keeps one quiet
@@ -9,20 +9,25 @@
 //! A note is taken by renaming it, and one that was taken and never answered
 //! is offered again on the next connection: the desktop may have stopped half
 //! way. Sending a file twice is harmless, because one already there and the
-//! same is left alone.
+//! same is left alone. But the person may have been asked about it, and must
+//! not be asked twice, so the desktop remembers those it has in hand
+//! ([`IN_HAND`]).
 
-use std::collections::HashMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::hub::{self, Machine};
+use super::secret::{self, Ask};
 use super::send::{Job, Outcome};
-use super::{fail, write_line};
+use super::{fail, write_line, Reply};
 use crate::boxes::{self, Host};
 
 /// How often a box looks at its own folder.
@@ -39,11 +44,35 @@ const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How often the desktop tries a box it has no connection to.
 const AGAIN: Duration = Duration::from_secs(30);
 
+/// What a note can ask for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Wanted {
+    File(Job),
+    Secret(Ask),
+}
+
+impl Wanted {
+    fn carry(&self, host: &Host) -> Outcome {
+        match self {
+            Wanted::File(job) => hub::file(job, Some(host)),
+            Wanted::Secret(ask) => secret::carry(ask, Some(host), None),
+        }
+    }
+
+    fn said(&self) -> String {
+        match self {
+            Wanted::File(job) => format!("send {} to {}", job.path, job.to),
+            Wanted::Secret(ask) => ask.said(),
+        }
+    }
+}
+
 /// A note, as the desktop hears it.
 #[derive(Debug, Serialize, Deserialize)]
 struct Posted {
     id: String,
-    job: Job,
+    job: Wanted,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -77,10 +106,7 @@ fn write(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
 }
 
 /// Leave a note. Its id, to ask after it by.
-pub fn post(job: &Job) -> io::Result<String> {
-    if !Path::new(&job.path).exists() {
-        return fail(format!("there is nothing at {}", job.path));
-    }
+pub fn post(job: &impl Serialize) -> io::Result<String> {
     let id = wf_agent::rand::uuid();
     write(&dir()?, &format!("{id}.post"), job)?;
     Ok(id)
@@ -109,7 +135,9 @@ pub fn wait(id: &str) -> io::Result<Result<Outcome, String>> {
             )));
         }
         if waited > PATIENCE {
-            return Ok(Err(format!("it is still on its way\n{after}")));
+            return Ok(Err(format!(
+                "it is still on its way, or waiting for a yes on the desktop's screen\n{after}"
+            )));
         }
         std::thread::sleep(LOOK / 4);
     }
@@ -156,7 +184,7 @@ pub fn watch() -> io::Result<()> {
         for path in all(&dir, "post") {
             let job = std::fs::read(&path)
                 .ok()
-                .and_then(|text| serde_json::from_slice::<Job>(&text).ok());
+                .and_then(|text| serde_json::from_slice::<Wanted>(&text).ok());
             let id = path.file_stem().unwrap_or_default().to_string_lossy();
             let Some(job) = job else {
                 // Not something this build left, and never will be readable.
@@ -202,6 +230,41 @@ pub async fn tend() {
     }
 }
 
+/// The notes this machine has taken up, by box and id, and what came of each
+/// that is finished but which its box has not been told of. A connection that
+/// drops while the person is being asked offers its note again.
+static IN_HAND: Mutex<BTreeMap<(String, String), Option<Outcome>>> = Mutex::new(BTreeMap::new());
+
+/// See to one note, to the box being told. Whether it was.
+fn see_to(host: &Host, id: String, job: &Wanted) -> bool {
+    let key = (host.name.clone(), id.clone());
+    let in_hand = || IN_HAND.lock().expect("in-hand lock");
+    let done = match in_hand().entry(key.clone()) {
+        Entry::Occupied(known) => match known.get() {
+            // Being seen to already, and told by whoever is.
+            None => return true,
+            Some(outcome) => Some(outcome.clone()),
+        },
+        Entry::Vacant(new) => {
+            new.insert(None);
+            None
+        }
+    };
+    let outcome = done.unwrap_or_else(|| {
+        let outcome = job.carry(host);
+        crate::log(format_args!("{}: {}: {outcome:?}", host.name, job.said()));
+        in_hand().insert(key.clone(), Some(outcome.clone()));
+        outcome
+    });
+    let answer = Answered { id, outcome };
+    let told = Machine::Box(host.clone()).ask::<()>("answered", &answer, None, None);
+    let told = matches!(told, Ok(Reply::Done(())));
+    if told {
+        in_hand().remove(&key);
+    }
+    told
+}
+
 /// One connection, to its end. A box that is down, or not rebuilt yet, ends it
 /// at once and is tried again.
 async fn listen(host: Host) {
@@ -223,22 +286,25 @@ async fn listen(host: Host) {
         return;
     };
     let mut lines = BufReader::new(stdout).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    // Each note is seen to on its own: one waiting for the person's yes must
+    // not hold up the next.
+    let (untold, mut failed) = tokio::sync::mpsc::unbounded_channel();
+    loop {
+        let line = tokio::select! {
+            line = lines.next_line() => line,
+            // Not told: the note is still there as taken, and is offered again
+            // on the next connection.
+            _ = failed.recv() => return,
+        };
+        let Ok(Some(line)) = line else { return };
         let Ok(Posted { id, job }) = serde_json::from_str(&line) else {
             continue;
         };
-        let host = host.clone();
-        let done = tokio::task::spawn_blocking(move || {
-            let outcome = hub::file(&job, Some(&host));
-            crate::log(format_args!(
-                "{} sent {} to {}: {outcome:?}",
-                host.name, job.path, job.to
-            ));
-            Machine::Box(host).ask::<()>("answered", &Answered { id, outcome }, None, None)
+        let (host, untold) = (host.clone(), untold.clone());
+        tokio::task::spawn_blocking(move || {
+            if !see_to(&host, id, &job) {
+                let _ = untold.send(());
+            }
         });
-        // Not told: the note is still there as taken, and is offered again.
-        if !matches!(done.await, Ok(Ok(_))) {
-            return;
-        }
     }
 }

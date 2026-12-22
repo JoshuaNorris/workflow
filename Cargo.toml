@@ -54,6 +54,8 @@ windows-sys = { version = "0.61", features = [
     # to notice an escapee after the fact and never to decide a kill.
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
+    # Putting a secret in a settings file without changing who may read it.
+    "Win32_Storage_FileSystem",
     # What this machine's clock reads at a given moment, daylight saving
     # included, for where a day of the time record starts (M2.9).
     "Win32_System_Time",
