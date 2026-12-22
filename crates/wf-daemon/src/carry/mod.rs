@@ -18,6 +18,7 @@
 //!
 //! * [`ends`] — what each verb is asked; [`source`] packs and [`dest`] puts in
 //!   place.
+//! * [`behind`] — what a session left here, so that it can come back.
 //! * [`wants`] — which files a conversation made or changed, read off its
 //!   transcript.
 //! * [`git`] and [`repo`] — a checkout's unshared commits and unsaved work.
@@ -39,6 +40,8 @@ use std::process::ExitCode;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+mod apply;
+pub mod behind;
 pub mod consent;
 pub mod dest;
 pub mod ends;
@@ -66,6 +69,11 @@ pub enum Reply<T> {
     Failed(String),
     /// These are already there and different; nothing was changed.
     Exists(Vec<String>),
+}
+
+/// Where this machine writes down what sessions left on it ([`behind`]).
+fn behind_dir() -> PathBuf {
+    wf_core::dirs::instance_dir().join("moved")
 }
 
 /// A folder for files on their way through, made private, and gone when this

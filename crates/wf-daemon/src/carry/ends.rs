@@ -146,6 +146,9 @@ pub fn away(asked: &Away) -> io::Result<()> {
     if !since.is_some_and(only_notes) {
         return fail("something more was said in it while it was being moved");
     }
+    // Without it a move back can only be more careful, so it is no reason to
+    // leave the session in two places.
+    let _ = source.leave();
     kept::put_away(asked.session)?;
     // The row goes first and the transcript follows, once whatever was running
     // it has ended.

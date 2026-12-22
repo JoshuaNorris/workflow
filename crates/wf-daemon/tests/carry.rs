@@ -83,6 +83,7 @@ impl Two {
             config: self.root.join(machine).join(".claude"),
             folder: self.app(machine),
             id: ID.into(),
+            behind: self.root.join(machine).join("moved"),
         }
     }
 
@@ -117,6 +118,7 @@ impl Two {
             home: self.root.join(to),
             config: self.root.join(to).join(".claude"),
             folder: self.app(to),
+            behind: self.root.join(to).join("moved"),
         };
         let scratch = |name: &str| {
             let dir = self.root.join(name);
@@ -129,6 +131,28 @@ impl Two {
         let mut bytes = Vec::new();
         source.pack(&checkouts, &have, &scratch("out"), || Ok(&mut bytes))?;
         dest.take_in(&bytes[..], &scratch("in"))
+    }
+
+    /// Moved for good: the first machine lets go of it, as `away` does.
+    fn moves(&self, from: &str, to: &str) -> std::io::Result<TakenIn> {
+        let taken = self.go(from, to)?;
+        self.source(from).leave()?;
+        std::fs::remove_file(self.transcript(from))?;
+        Ok(taken)
+    }
+
+    /// Something more said on this machine, having edited these files there.
+    fn more(&self, machine: &str, edited: &[PathBuf]) {
+        let mut text = read(&self.transcript(machine));
+        for path in edited {
+            let line = serde_json::json!({
+                "type": "assistant", "cwd": self.app(machine), "message": {"content": [
+                    {"type": "tool_use", "name": "Edit", "input": {"file_path": path}}
+                ]}
+            });
+            text.push_str(&format!("{line}\n"));
+        }
+        write(&self.transcript(machine), &text);
     }
 
     fn status(&self, machine: &str) -> String {
@@ -272,6 +296,109 @@ fn a_session_can_come_back_with_more_said() {
     two.go("two", "one").expect("and back");
     assert_eq!(read(&two.transcript("one")), more);
     assert_eq!(read(&two.app("one").join("b.txt")), "done there\n");
+}
+
+/// The older copies on the first machine are the session's own, so they are not
+/// in its way: whatever became of each file there is what it is here.
+#[test]
+fn work_that_went_further_comes_back_over_the_copies_it_left() {
+    let two = Two::new("further");
+    let (one, there) = (two.app("one"), two.app("two"));
+    write(&one.join("a.txt"), "a unsaved\n");
+    write(&one.join("b.txt"), "b unsaved\n");
+    write(&one.join("new.txt"), "new\n");
+    write(&one.join("staged.txt"), "staged\n");
+    git(&one, &["add", "staged.txt", "a.txt"]);
+    write(&one.join("dropped.txt"), "tried and dropped\n");
+    std::fs::remove_file(one.join("gone.txt")).unwrap();
+    write(&one.join("local/notes.md"), "ignored\n");
+    let outside = two.root.join("one/Documents/report.md");
+    write(&outside, "outside\n");
+    two.talk(&[one.join("local/notes.md"), outside.clone()], "hello");
+    two.moves("one", "two").expect("there");
+
+    // Committed, changed again, dropped, and brought back.
+    git(&there, &["add", "a.txt", "staged.txt"]);
+    git(&there, &["commit", "-q", "-m", "done there"]);
+    write(&there.join("a.txt"), "a after the commit\n");
+    write(&there.join("new.txt"), "new, further\n");
+    std::fs::remove_file(there.join("dropped.txt")).unwrap();
+    git(&there, &["checkout", "-q", "gone.txt"]);
+    write(&there.join("local/notes.md"), "ignored, further\n");
+    two.more("two", &[there.join("local/notes.md")]);
+    two.moves("two", "one").expect("and back");
+
+    assert_eq!(git(&one, &["log", "-1", "--format=%s"]), "done there");
+    assert_eq!(read(&one.join("a.txt")), "a after the commit\n");
+    assert_eq!(read(&one.join("b.txt")), "b unsaved\n");
+    assert_eq!(read(&one.join("new.txt")), "new, further\n");
+    assert_eq!(read(&one.join("staged.txt")), "staged\n");
+    assert_eq!(read(&one.join("gone.txt")), "gone\n");
+    assert!(!one.join("dropped.txt").exists());
+    assert_eq!(read(&one.join("local/notes.md")), "ignored, further\n");
+    assert_eq!(read(&outside), "outside\n");
+    assert_eq!(two.status("one"), two.status("two"));
+
+    // And again, as often as anybody likes.
+    for (from, to) in [("one", "two"), ("two", "one"), ("one", "two")] {
+        write(&two.app(from).join("b.txt"), &format!("b from {from}\n"));
+        two.more(from, &[]);
+        two.moves(from, to).expect("once more");
+        assert_eq!(read(&two.app(to).join("b.txt")), format!("b from {from}\n"));
+    }
+}
+
+#[test]
+fn a_copy_somebody_touched_since_still_stops_it() {
+    let two = Two::new("touched");
+    let (one, there) = (two.app("one"), two.app("two"));
+    write(&one.join("a.txt"), "a\nunsaved\n");
+    write(&one.join("b.txt"), "b unsaved\n");
+    write(&one.join("local/notes.md"), "ignored\n");
+    two.talk(&[one.join("local/notes.md")], "hello");
+    two.moves("one", "two").expect("there");
+
+    write(&one.join("a.txt"), "somebody else's\n");
+    write(&one.join("local/notes.md"), "somebody else's\n");
+    write(&there.join("a.txt"), "a further\n");
+    write(&there.join("b.txt"), "b further\n");
+    write(&there.join("local/notes.md"), "further\n");
+    two.more("two", &[there.join("local/notes.md")]);
+    let why = two.moves("two", "one").unwrap_err().to_string();
+    assert!(why.contains("a.txt") && why.contains("notes.md"), "{why}");
+    assert!(!why.contains("b.txt"), "{why}");
+    assert_eq!(read(&one.join("a.txt")), "somebody else's\n");
+    assert_eq!(read(&one.join("b.txt")), "b unsaved\n", "nothing changed");
+
+    // Out of the way, it can be asked for again.
+    git(&one, &["checkout", "-q", "a.txt"]);
+    std::fs::remove_file(one.join("local/notes.md")).unwrap();
+    two.moves("two", "one").expect("and back");
+    assert_eq!(read(&one.join("a.txt")), "a further\n");
+    assert_eq!(read(&one.join("b.txt")), "b further\n");
+}
+
+/// A session that never arrived left nothing, and one that comes back on
+/// another branch says nothing about what became of this one's work.
+#[test]
+fn only_a_session_that_went_and_came_back_on_its_branch_replaces_anything() {
+    let two = Two::new("branch");
+    let (one, there) = (two.app("one"), two.app("two"));
+    write(&one.join("a.txt"), "a unsaved\n");
+    two.talk(&[], "hello");
+    two.go("one", "two").expect("a copy, but it did not go");
+    write(&there.join("a.txt"), "a further\n");
+    let why = two.go("two", "one").unwrap_err().to_string();
+    assert!(why.contains("a.txt"), "{why}");
+
+    write(&there.join("a.txt"), "a unsaved\n");
+    two.moves("one", "two").expect("there");
+    git(&there, &["checkout", "-q", "a.txt"]);
+    git(&there, &["checkout", "-q", "-b", "other"]);
+    write(&there.join("a.txt"), "other work\n");
+    let why = two.moves("two", "one").unwrap_err().to_string();
+    assert!(why.contains("a.txt"), "{why}");
+    assert_eq!(read(&one.join("a.txt")), "a unsaved\n");
 }
 
 /// How a Mendix project is kept: a plain folder with the checkouts inside it.

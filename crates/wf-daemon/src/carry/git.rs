@@ -188,6 +188,16 @@ impl Git {
     /// What these files hold now, as git would store them. One that is not
     /// there is not in the answer.
     pub fn holds(&self, paths: &[String]) -> io::Result<HashMap<String, String>> {
+        self.hashed(paths, &["hash-object", "--stdin-paths"])
+    }
+
+    /// The same byte for byte, with no line endings levelled. Needs no
+    /// checkout.
+    pub fn bytes(&self, paths: &[String]) -> io::Result<HashMap<String, String>> {
+        self.hashed(paths, &["hash-object", "--no-filters", "--stdin-paths"])
+    }
+
+    fn hashed(&self, paths: &[String], args: &[&str]) -> io::Result<HashMap<String, String>> {
         let there: Vec<&String> = paths
             .iter()
             .filter(|p| !p.contains('\n') && self.dir.join(p).is_file())
@@ -197,7 +207,7 @@ impl Git {
             input.push_str(path);
             input.push('\n');
         }
-        let out = self.feed(&["hash-object", "--stdin-paths"], input.as_bytes())?;
+        let out = self.feed(args, input.as_bytes())?;
         let out = String::from_utf8_lossy(&out).into_owned();
         Ok(there
             .into_iter()

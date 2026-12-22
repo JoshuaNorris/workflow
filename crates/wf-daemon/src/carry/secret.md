@@ -1,6 +1,6 @@
 ---
 name: send-secret
-description: Send a secret (password, API key, token, connection string, certificate, private key) from this machine to another of Josh's machines (the desktop, studio-box-1, studio-box-2, merger-box), or ask another machine for one this session is missing, without the secret ever appearing in the conversation. Use when he says "/send-secret", "give studio-box-2 the database password", "share this key with the other box", "get the API key from the desktop", "copy this .env to merger-box", or when work here is stopped by a secret that another machine has.
+description: Send a secret (password, API key, token, connection string, certificate, private key) from this machine to another of Josh's machines (the desktop, studio-box-1, studio-box-2, dev-box), or ask another machine for one this session is missing, without the secret ever appearing in the conversation. Use when he says "/send-secret", "give studio-box-2 the database password", "share this key with the other box", "get the API key from the desktop", "copy this .env to dev-box", or when work here is stopped by a secret that another machine has.
 allowed-tools: Bash({exe} secret:*), Bash({exe} send --check:*)
 ---
 
@@ -49,7 +49,7 @@ why, then run it with the longest timeout (600000):
   quotes: `~` has to mean that machine's home folder.
 - **Another name where it lands:** `--as <ENTRY>`.
 
-Sending to or from some machines, merger-box among them, also puts a window on the desktop's screen,
+Sending to or from some machines, dev-box among them, also puts a window on the desktop's screen,
 so use the longest timeout for those too.
 
 ## What the exit code means
