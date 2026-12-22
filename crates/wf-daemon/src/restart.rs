@@ -199,6 +199,9 @@ impl Daemon {
                 return Err(e);
             }
         };
+        // Picking a conversation up again is somebody working on the project
+        // again — the same rule as a new session in it.
+        self.set_archived(project, false);
         self.note_freedoms(started, freedoms);
         self.note_model(started, model);
         self.note_muted(started);

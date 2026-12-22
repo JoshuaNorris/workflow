@@ -197,6 +197,8 @@ impl Daemon {
     /// The id may be one this daemon hid because a process still had it open
     /// when it was put away; it is no longer to be hidden, since the person
     /// has now asked for it by name.
+    ///
+    /// An archived project comes out of the archive with it.
     pub fn unarchive(&self, project: EntityId, id: &str) -> std::io::Result<()> {
         let other = |what: &str| std::io::Error::other(what.to_string());
         let (row, dir) = self
@@ -212,6 +214,9 @@ impl Daemon {
             }
         }
         self.put_away.lock().expect("put-away lock").remove(id);
+        // Asking for one of its conversations back is somebody working on the
+        // project again, so an archived project comes back up with it.
+        self.set_archived(project, false);
         self.scan_conversations_of(project);
         Ok(())
     }
