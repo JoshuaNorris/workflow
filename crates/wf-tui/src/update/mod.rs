@@ -55,6 +55,11 @@ pub fn update(m: &mut Model, msg: Msg, fx: &mut Vec<Effect>) {
         Msg::Daemon(event) => daemon::event(m, crate::hosts::ids::LOCAL, event, fx),
         Msg::HostLink(host, event) => daemon::host_link(m, host, event),
         Msg::HostDaemon(host, event) => daemon::event(m, host, event, fx),
+        Msg::Links(links) => {
+            if m.world.adopt_links(links) {
+                m.rebuild_tree();
+            }
+        }
         // Not the model's business. It is a knock on the loop's door from a
         // panic hook, and the loop reads the state it stands for rather than
         // anything carried here (T21).

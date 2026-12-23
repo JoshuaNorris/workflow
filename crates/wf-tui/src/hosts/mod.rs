@@ -174,13 +174,36 @@ pub fn load_links(path: &Path) -> crate::model::world::Links {
 
 /// Write the links down, whole or not at all.
 pub fn save_links(path: &Path, links: &crate::model::world::Links) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    wf_core::links::save(path, links)
+}
+
+/// How often the links file is looked at for somebody else's change.
+const LOOK_AT_LINKS: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Hear of links written by something other than this app: an agent asked to
+/// join two projects (M3.31). For as long as the app runs.
+pub async fn watch_links(path: PathBuf, tx: tokio::sync::mpsc::Sender<crate::msg::Msg>) {
+    // What the file last said, so an unchanged one wakes nobody. Read rather
+    // than dated: it is small, and two writes can share a date.
+    let mut last = std::fs::read(&path).ok();
+    loop {
+        tokio::time::sleep(LOOK_AT_LINKS).await;
+        let now = std::fs::read(&path).ok();
+        // Gone, or not readable this moment, is not a person unlinking it all.
+        if now.is_none() || now == last {
+            continue;
+        }
+        last = now;
+        // One that does not parse is a file being edited by hand, not a person
+        // unlinking everything.
+        let links = last
+            .as_deref()
+            .and_then(|text| serde_json::from_slice(text.trim_ascii_start()).ok());
+        let Some(links) = links else { continue };
+        if tx.send(crate::msg::Msg::Links(links)).await.is_err() {
+            return;
+        }
     }
-    let text = serde_json::to_string_pretty(links).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
 }
 
 /// Where the hosts file is looked for.

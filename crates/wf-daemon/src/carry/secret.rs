@@ -411,7 +411,7 @@ fn carry_or(ask: &Ask, asked_by: Option<&Host>, patience: Option<Duration>) -> i
             question += "\nIt replaces what is there now.";
         }
         question += "\n\nOK sends it. Cancel refuses.";
-        if !consent::ask(question, patience)? {
+        if !consent::ask(consent::SECRET, question, patience)? {
             return Ok(Outcome::Refused);
         }
     }

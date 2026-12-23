@@ -60,6 +60,13 @@ async fn main() -> ExitCode {
     if let Some(code) = wf_daemon::carry::command(&words).await {
         return code;
     }
+    // `wf-daemon mcp`: tools for an agent, on stdin and stdout (M3.31). A
+    // client of the daemon serving here, like the relay.
+    if words.first().is_some_and(|word| word == "mcp") {
+        wf_daemon::mcp::serve(name).await;
+        // As the relay leaves, and for its reason.
+        std::process::exit(0);
+    }
     let listener = match transport::bind(&name) {
         Ok(listener) => listener,
         Err(e) => {

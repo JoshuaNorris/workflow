@@ -42,6 +42,17 @@ impl World {
         self.regroup();
     }
 
+    /// The links as the file has them now, when something else wrote it: an
+    /// agent joining two projects (M3.31). False when they are what is here
+    /// already, which is also what the app hears back after writing it itself.
+    pub fn adopt_links(&mut self, links: Links) -> bool {
+        if links == self.links {
+            return false;
+        }
+        self.set_links(links);
+        true
+    }
+
     /// The links as they stand, for writing down.
     pub fn links(&self) -> &Links {
         &self.links
@@ -95,58 +106,32 @@ impl World {
     /// for two on one machine, or for a link that would put two of one
     /// machine's projects in one group.
     pub fn link(&mut self, a: EntityId, b: EntityId) -> bool {
-        let (Some(ca), Some(cb)) = (self.copy_of(a), self.copy_of(b)) else {
+        let (a, b) = (self.places(a), self.places(b));
+        if !self.links.join(&a, &b) {
             return false;
-        };
-        let machines = |id: EntityId| -> Vec<HostNo> {
-            self.copies(id).iter().map(|c| host_of(c.0)).collect()
-        };
-        let (ma, mb) = (machines(a), machines(b));
-        if ma.iter().any(|m| mb.contains(m)) {
-            return false;
-        }
-        // Joining two groups undoes every "told apart" between them, not
-        // only this pair's, so nothing of an old split lingers in the file.
-        let places = |id: EntityId| -> Vec<Place> {
-            self.copies(id)
-                .into_iter()
-                .filter_map(|c| self.copy_of(c))
-                .collect()
-        };
-        let (pa, pb) = (places(a), places(b));
-        for x in &pa {
-            for y in &pb {
-                Links::drop_pair(&mut self.links.apart, x, y);
-            }
-        }
-        if !Links::has(&self.links.joined, &ca, &cb) {
-            self.links.joined.push((ca, cb));
         }
         self.links_changed = true;
         self.regroup();
         true
     }
 
+    /// Every copy of this project as the links file names it, this one first.
+    fn places(&self, project: EntityId) -> Vec<Place> {
+        let others = self.copies(project).into_iter().filter(|c| *c != project);
+        std::iter::once(project)
+            .chain(others)
+            .filter_map(|c| self.copy_of(c))
+            .collect()
+    }
+
     /// Tell a linked project's copies apart again, every one from every other,
     /// and keep them apart even where their homes match.
     pub fn unlink(&mut self, project: EntityId) {
-        let group: Vec<Place> = self
-            .copies(project)
-            .into_iter()
-            .filter_map(|id| self.copy_of(id))
-            .collect();
+        let group = self.places(project);
         if group.len() < 2 {
             return;
         }
-        for (i, a) in group.iter().enumerate() {
-            for b in &group[i + 1..] {
-                Links::drop_pair(&mut self.links.joined, a, b);
-                if !Links::has(&self.links.apart, a, b) {
-                    self.links.apart.push((a.clone(), b.clone()));
-                }
-            }
-        }
-        self.links.last.retain(|(c, _)| !group.contains(c));
+        self.links.split(&group);
         self.links_changed = true;
         self.regroup();
     }
@@ -391,6 +376,25 @@ mod tests {
         // Two of this machine's share that home and assistant; the first in
         // the list has the box's copy, and the second stays its own.
         assert_eq!(w.copies(EntityId(3)), [EntityId(3)]);
+    }
+
+    #[test]
+    fn links_written_by_something_else_are_taken_up_and_not_written_back() {
+        let mut w = world(
+            vec![project(1, "Titan Time", "C:/tt", "", "")],
+            vec![project(1, "Titan Time", "C:/tt", "", "")],
+        );
+        let place = |machine: &str| Place {
+            machine: machine.into(),
+            path: "C:/tt".into(),
+            agent: String::new(),
+        };
+        let mut links = Links::default();
+        assert!(links.join(&[place("")], &[place("box")]));
+        assert!(w.adopt_links(links.clone()));
+        assert_eq!(w.copies(EntityId(1)).len(), 2);
+        assert!(!w.adopt_links(links), "the same again is nothing new");
+        assert!(!w.take_links_changed());
     }
 
     #[test]

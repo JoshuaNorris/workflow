@@ -1030,7 +1030,7 @@ default without developer mode) means symlinked files in a worktree come out as 
 ### Maybe later
 
 - **Prompt queue / next-turn box** — genuinely good, but only once `Done` is trustworthy (M4.5).
-- **Agent-initiated worktree creation** — "do this in a worktree" as a tool the agent can call.
+- ~~**Agent-initiated worktree creation**~~ *(M3.31: `start_session` with a branch)* — "do this in a worktree" as a tool the agent can call.
   Nice once the human-driven path is solid; it's #7 above done in five words instead of a paragraph.
 - **Subagent-aware status** — required if Josh uses the Task tool heavily (he does). Deliberately
   deferred to M4.5, not cut.

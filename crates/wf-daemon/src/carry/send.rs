@@ -55,6 +55,9 @@ pub enum Outcome {
     },
     /// The person was asked, and said no.
     Refused,
+    /// The person was asked about something an agent wants to do (M3.31), and
+    /// said yes. Nothing was sent.
+    Agreed,
 }
 
 impl Outcome {
@@ -88,6 +91,10 @@ impl Outcome {
             }
             Outcome::Kept { machine, place } => {
                 println!("it is on {machine} at {place}, and reads back the same");
+                0
+            }
+            Outcome::Agreed => {
+                println!("the answer on the desktop's screen was yes");
                 0
             }
             Outcome::Refused => {

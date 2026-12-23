@@ -58,6 +58,60 @@ impl Links {
     pub fn drop_pair(pairs: &mut Vec<(Place, Place)>, a: &Place, b: &Place) {
         pairs.retain(|(x, y)| !((x == a && y == b) || (x == b && y == a)));
     }
+
+    /// Say these two groups of copies are one project, whichever copy of each
+    /// is first. A project with no other copy is a group of one. Refused
+    /// (false), and nothing changed, when both have a copy on one machine.
+    ///
+    /// Joining two groups undoes every "told apart" between them, not only the
+    /// first pair's, so nothing of an old split lingers in the file.
+    pub fn join(&mut self, a: &[Place], b: &[Place]) -> bool {
+        let (Some(first), Some(second)) = (a.first(), b.first()) else {
+            return false;
+        };
+        if a.iter().any(|x| b.iter().any(|y| x.machine == y.machine)) {
+            return false;
+        }
+        for x in a {
+            for y in b {
+                Links::drop_pair(&mut self.apart, x, y);
+            }
+        }
+        if !Links::has(&self.joined, first, second) {
+            self.joined.push((first.clone(), second.clone()));
+        }
+        true
+    }
+
+    /// A copy's folder moved: call it by its new place wherever it is named.
+    /// Whether it was.
+    pub fn moved(&mut self, was: &Place, now: &Place) -> bool {
+        let pairs = self.joined.iter_mut().chain(&mut self.apart);
+        let named = pairs
+            .flat_map(|(a, b)| [a, b])
+            .chain(self.last.iter_mut().map(|(place, _)| place))
+            .filter(|place| *place == was);
+        let mut any = false;
+        for place in named {
+            place.clone_from(now);
+            any = true;
+        }
+        any
+    }
+
+    /// Tell a group's copies apart, every one from every other, and keep them
+    /// apart even where their homes match.
+    pub fn split(&mut self, group: &[Place]) {
+        for (i, a) in group.iter().enumerate() {
+            for b in &group[i + 1..] {
+                Links::drop_pair(&mut self.joined, a, b);
+                if !Links::has(&self.apart, a, b) {
+                    self.apart.push((a.clone(), b.clone()));
+                }
+            }
+        }
+        self.last.retain(|(c, _)| !group.contains(c));
+    }
 }
 
 /// A project as [`group`] needs to see it: where it is, and where its code
@@ -179,6 +233,18 @@ pub fn load(path: &Path) -> Links {
         .unwrap_or_default()
 }
 
+/// Write the links down, whole or not at all.
+pub fn save(path: &Path, links: &Links) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(links).map_err(std::io::Error::other)?;
+    // Named for this process: the app and an agent's server both write it.
+    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +287,29 @@ mod tests {
             ..Links::default()
         };
         assert!(group(&copies, &links).is_empty());
+    }
+
+    #[test]
+    fn a_split_undoes_a_join_and_a_join_a_split() {
+        let copies = [
+            copy("", "C:/code/app", "github.com/a/app"),
+            copy("box", "/home/josh/app", "github.com/a/app"),
+            copy("", "C:/other", ""),
+        ];
+        let at = |i: usize| vec![copies[i].place.clone()];
+        let mut links = Links::default();
+        links.split(&[at(0), at(1)].concat());
+        assert!(group(&copies, &links).is_empty());
+        assert!(links.join(&at(1), &at(0)));
+        assert!(links.apart.is_empty());
+        assert_eq!(group(&copies, &links), [vec![0, 1]]);
+        assert!(links.moved(&copies[0].place, &copies[2].place));
+        assert!(!links.moved(&copies[0].place, &copies[2].place));
+        assert_eq!(links.joined[0].1, copies[2].place);
+        links.moved(&copies[2].place, &copies[0].place);
+        // Two on one machine are never one project.
+        let before = links.clone();
+        assert!(!links.join(&[at(0), at(1)].concat(), &at(2)));
+        assert_eq!(links, before);
     }
 }

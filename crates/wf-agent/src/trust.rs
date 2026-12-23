@@ -258,6 +258,30 @@ pub fn accept_in(
     })
 }
 
+/// Change the CLI's config the way [`accept_in`] does, for something else of
+/// ours that belongs in it (M3.31: the tools an agent can use). `edit` says
+/// whether there was anything to change; if not, nothing is written, and if it
+/// fails the file is as it was. Whether it was written.
+pub fn change(
+    config: &Path,
+    backups: &Path,
+    edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<bool, String>,
+) -> io::Result<bool> {
+    let about = |why: String| io::Error::other(format!("{}: {why}", config.display()));
+    let text = std::fs::read_to_string(config)?;
+    let mut document: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| about(e.to_string()))?;
+    let root = document
+        .as_object_mut()
+        .ok_or_else(|| about("it is not a JSON object".to_string()))?;
+    if !edit(root).map_err(about)? {
+        return Ok(false);
+    }
+    keep_a_copy(backups, &text)?;
+    write(config, &document)?;
+    Ok(true)
+}
+
 /// Set the one field, **merging** rather than replacing. Whatever else the CLI
 /// keeps about a directory — allowed tools, MCP servers it has been told about
 /// — is not ours to drop, even on a key we expect to be new.
