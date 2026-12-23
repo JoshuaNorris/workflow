@@ -52,6 +52,9 @@ pub type HostModes<'a, B> = &'a mut dyn FnMut(&mut B, Repaint) -> Result<(), <B 
 /// What puts copied text on the clipboard; see [`App::with_clipboard`].
 type Clipboard = Box<dyn FnMut(&str)>;
 
+/// What opens a web address; see [`App::with_browser`].
+type Browser = Box<dyn FnMut(&str)>;
+
 /// What writes down another machine's rows; see [`App::with_memory`].
 type Memory = Box<dyn FnMut(String, crate::model::world::Remembered)>;
 
@@ -81,6 +84,8 @@ pub struct App {
     /// What puts text on the clipboard. `None` in tests, which read the
     /// `Copy` effect instead; the binary's knows the platform.
     clipboard: Option<Clipboard>,
+    /// What opens a web address. `None` in tests, as above.
+    browser: Option<Browser>,
     /// What writes down another machine's rows when they change, so the next
     /// run can list them before the machine answers (M3.26). `None` in tests
     /// that do not ask for it, and then nothing is written anywhere.
@@ -104,6 +109,7 @@ impl App {
             resize_due: None,
             stop_daemon: false,
             clipboard: None,
+            browser: None,
             memory: None,
             links: None,
         }
@@ -124,6 +130,12 @@ impl App {
     /// What puts copied text on the clipboard.
     pub fn with_clipboard(mut self, clipboard: impl FnMut(&str) + 'static) -> App {
         self.clipboard = Some(Box::new(clipboard));
+        self
+    }
+
+    /// What opens a web address that was Ctrl+clicked.
+    pub fn with_browser(mut self, browser: impl FnMut(&str) + 'static) -> App {
+        self.browser = Some(Box::new(browser));
         self
     }
 
@@ -325,6 +337,11 @@ impl App {
                 Effect::Copy(text) => {
                     if let Some(clipboard) = &mut self.clipboard {
                         clipboard(&text);
+                    }
+                }
+                Effect::OpenLink(url) => {
+                    if let Some(browser) = &mut self.browser {
+                        browser(&url);
                     }
                 }
             }

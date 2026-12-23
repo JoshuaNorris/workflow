@@ -13,12 +13,13 @@
 
 use std::num::NonZeroU16;
 
-use ratatui::buffer::{Buffer, CellDiffOption};
+use ratatui::buffer::{Buffer, Cell, CellDiffOption};
 use ratatui::layout::Rect;
 use ratatui::style::{Color as TuiColor, Modifier};
 use ratatui::widgets::Widget;
 
 use super::screen::{Attrs, CellRef, Color, ScreenView};
+use crate::model::flow::Link;
 use crate::model::select::{contains, Point};
 
 pub struct ScreenWidget<'a, S> {
@@ -31,6 +32,8 @@ pub struct ScreenWidget<'a, S> {
     /// Text highlighted with the mouse, first and last cell included, drawn
     /// reversed.
     selection: Option<(Point, Point)>,
+    /// Web addresses to mark as such for the host terminal.
+    links: Vec<Link>,
 }
 
 impl<'a, S: ScreenView> ScreenWidget<'a, S> {
@@ -40,6 +43,7 @@ impl<'a, S: ScreenView> ScreenWidget<'a, S> {
             show_cursor: true,
             top: None,
             selection: None,
+            links: Vec::new(),
         }
     }
 
@@ -58,6 +62,18 @@ impl<'a, S: ScreenView> ScreenWidget<'a, S> {
 
     pub fn selection(mut self, span: Option<(Point, Point)>) -> Self {
         self.selection = span;
+        self
+    }
+
+    /// Addresses that run over more than one row. A host terminal finds an
+    /// address by looking along a row, so one of these it would open cut off at
+    /// the edge — and Windows Terminal keeps a Ctrl+click on what it finds to
+    /// itself, so there is no putting that right afterwards. It takes an
+    /// address it is *told* (OSC 8) over one it found. One on a single row is
+    /// left for it to find: every cell carries the whole address, and that is
+    /// a lot of bytes for nothing.
+    pub fn links(mut self, links: Vec<Link>) -> Self {
+        self.links = links;
         self
     }
 }
@@ -86,7 +102,30 @@ impl<S: ScreenView> Widget for ScreenWidget<'_, S> {
                 put(buf, area, x, y, &cell, reversed);
             }
         }
+        for (i, link) in self.links.iter().enumerate() {
+            for &(line, x) in &link.cells {
+                let Some(y) = line.checked_sub(top).filter(|&y| y < rows as u64) else {
+                    continue;
+                };
+                if x < area.width && y < area.height as u64 {
+                    mark(&mut buf[(area.x + x, area.y + y as u16)], i, &link.url);
+                }
+            }
+        }
     }
+}
+
+/// Tell the host terminal this cell is part of a link. Around each cell rather
+/// than around the run, because only the cells that changed are written and any
+/// one of them may be written alone. The shared id is what makes them one link
+/// when the pointer is over it. The width is forced already (`put`), so none
+/// of this is ever measured.
+fn mark(cell: &mut Cell, id: usize, url: &str) {
+    let symbol = format!(
+        "\x1b]8;id=wf{id};{url}\x1b\\{}\x1b]8;;\x1b\\",
+        cell.symbol()
+    );
+    cell.set_symbol(&symbol);
 }
 
 fn put(buf: &mut Buffer, area: Rect, x: u16, y: u16, cell: &CellRef, reversed: bool) {

@@ -10,6 +10,7 @@
 //! numbering the scroll offset uses, so a highlight stays on the text it was
 //! made over while output arrives underneath it or the view is scrolled.
 
+use super::flow;
 use crate::term::ScreenView;
 
 /// A cell of the pane's text: an absolute line number, and a column.
@@ -78,28 +79,12 @@ impl Selection {
         })
     }
 
-    /// The text highlighted, as it would be read: a line per row, trailing
-    /// blanks trimmed, the right half of a wide character skipped. A line not
-    /// held any more is an empty one rather than a reason to copy nothing.
+    /// The text highlighted, as it was written rather than as it was laid out
+    /// (see [`flow`]). A line not held any more is an empty one rather than a
+    /// reason to copy nothing.
     pub fn text(&self, screen: &impl ScreenView) -> Option<String> {
-        let ((first, from), (last, to)) = self.span()?;
-        let mut lines = Vec::new();
-        for line in first..=last {
-            let mut text = String::new();
-            if let Some(row) = screen.row(line) {
-                let start = if line == first { from } else { 0 };
-                let end = if line == last { to } else { u16::MAX };
-                for (_, cell) in (0..=end).zip(row).skip(start as usize) {
-                    if cell.width == 0 {
-                        continue;
-                    }
-                    text.push(cell.ch);
-                    text.extend(cell.combining);
-                }
-            }
-            lines.push(text.trim_end().to_string());
-        }
-        Some(lines.join("\n"))
+        let (from, to) = self.span()?;
+        Some(flow::text(screen, from, to))
     }
 }
 

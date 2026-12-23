@@ -1,0 +1,35 @@
+  This is a long opening paragraph with inline code and bold text that certainly needs to wrap over at least
+  three rows of a narrow terminal, because it goes on well past the width of it. It has two sentences.
+
+  A second paragraph, short.
+
+  - A bullet that is long enough to wrap over more than one row in a narrow terminal, with a well-known
+  hyphen or two
+  - short bullet
+    - a nested bullet that is also long enough to wrap over more than one row in a narrow terminal window
+
+  1. A numbered item that is long enough to wrap over more than one row in a narrow terminal window too
+  2. short
+
+  See https://github.com/some-organisation/some-repository/blob/main/docs/plan/a-very-long-file-name-that-wra
+  ps.md?plain=1&from=120&to=240#L120-L240 for more.
+
+  https://login.example.com/oauth2/v2.0/authorize?client_id=11111111-2222-3333-4444-555555555555&response_typ
+  e=code&redirect_uri=https%3A%2F%2Fexample.com%2Fcallback&scope=openid%20profile%20offline_access&state=abcd
+  ef0123456789
+
+  [a named link](https://example.com/named/link/target)
+
+  cargo run -p wf-daemon --example record -- --out crates/wf-screen/tests/fixtures/powershell.log --cols 120
+  --rows 30
+  if true; then
+      echo "indented"
+  fi
+
+  > A quoted paragraph that is long enough to wrap over more than one row in a narrow terminal window as well
+
+  | Name | What |
+  |---|---|
+  | one | a cell with a long description that will have to wrap inside the table because it is long |
+  | two | short |
+

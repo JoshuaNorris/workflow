@@ -52,6 +52,7 @@
 use ratatui::layout::{Position, Rect};
 
 use crate::input::{Key, Mods, Mouse, MouseKind};
+use crate::model::flow;
 use crate::model::select::Selection;
 use crate::model::Model;
 use crate::msg::Effect;
@@ -151,8 +152,17 @@ fn on_pane(m: &mut Model, event: Mouse, at: Position, area: Rect, fx: &mut Vec<E
 /// a click for a child that wants one.
 fn press_on_pane(m: &mut Model, mods: Mods, at: Position, area: Rect, fx: &mut Vec<Effect>) {
     if let Some(p) = &mut m.pane {
-        let line = p.view_top() + (at.y - area.y) as u64;
-        p.selection = Some(Selection::press((line, at.x - area.x)));
+        let cell = (p.view_top() + (at.y - area.y) as u64, at.x - area.x);
+        // Ctrl+click on a web address opens it, whole, on the machine the
+        // person is at. The child is not told: one that opens links itself
+        // would open it again, and on its own machine.
+        if mods.ctrl {
+            if let Some(url) = flow::link_at(&p.screen, cell) {
+                fx.push(Effect::OpenLink(url));
+                return;
+            }
+        }
+        p.selection = Some(Selection::press(cell));
     }
     click_on_pane(m, mods, at, area, fx);
 }
@@ -237,8 +247,9 @@ fn release(m: &mut Model, fx: &mut Vec<Effect>) {
 /// It used not to be, and that was the one thing here that was *wrong* rather
 /// than merely absent: a Ctrl+click — the open-a-link gesture in every
 /// terminal, so hit by accident rather than sought out — reached the child as
-/// an ordinary click, and the child did the ordinary thing. Nothing of ours
-/// reads `mods`; it exists so the report can be true.
+/// an ordinary click, and the child did the ordinary thing. The only thing of
+/// ours that reads `mods` is a Ctrl+click on an address (`press_on_pane`); here
+/// it exists so the report can be true.
 fn click_on_pane(m: &mut Model, mods: Mods, at: Position, area: Rect, fx: &mut Vec<Effect>) {
     if m.pane_link().is_down() {
         return;

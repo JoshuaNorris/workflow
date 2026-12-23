@@ -106,7 +106,7 @@ impl Help {
             ("wheel", "scroll the list, or the pane under it".to_string()),
             (
                 "drag",
-                "highlight text in the pane, and copy it".to_string(),
+                "copy text in the pane; ctrl+click opens a link".to_string(),
             ),
         ] {
             rows.push(Row::Entry(keys.to_string(), what, Role::Muted));

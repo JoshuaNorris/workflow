@@ -4,6 +4,7 @@
 //! a `Frame` or a terminal is. The keymap lives here too — it is data, and Q6
 //! (rebindable keys) then changes a value rather than a code path.
 
+pub mod flow;
 pub mod pane;
 pub mod select;
 pub mod time;
