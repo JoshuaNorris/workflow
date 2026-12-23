@@ -126,6 +126,10 @@ async fn app() -> io::Result<()> {
     // This machine's link alone without a hosts file; with one, a link per
     // other machine beside it (M3.21).
     let outbox = wf_tui::hosts::outbox(&mut model, outbox, &tx);
+    tokio::spawn(wf_tui::hosts::watch_links(
+        wf_tui::hosts::links_file(),
+        tx.clone(),
+    ));
     // The links hold their own; this one was only lent.
     drop(tx);
     let mut app = App::new(model)

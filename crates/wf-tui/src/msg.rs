@@ -32,6 +32,9 @@ pub enum Msg {
     /// other.
     HostLink(HostNo, LinkEvent),
     HostDaemon(HostNo, Event),
+    /// Something other than the app changed which projects are copies of one
+    /// (M3.31): the file, as it is now.
+    Links(crate::model::world::Links),
     /// A panic somewhere in the app, already reported and already off the
     /// screen (T21). Carries nothing: what happened is in
     /// [`crate::crash`], and this is only how the loop is woken up to read
