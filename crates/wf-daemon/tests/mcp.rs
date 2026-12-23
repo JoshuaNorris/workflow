@@ -66,6 +66,9 @@ async fn a_project_is_added_marked_placed_and_removed() {
         .unwrap();
     let name = added["project"].as_str().unwrap().to_string();
     assert!(name.starts_with("here#"), "{added}");
+    // Spelled another way, as a short name on Windows is.
+    let path = dir.join("..").join(dir.file_name().unwrap());
+    let path = path.display().to_string();
     let again = call(&server, "add_project", json!({ "path": path }))
         .await
         .unwrap();

@@ -1,6 +1,7 @@
 //! The projects in the list: seeing them, adding, joining and marking.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::{json, Value};
 
@@ -112,11 +113,15 @@ pub async fn add(server: &Server, args: &Args<'_>) -> Result<Value, String> {
         }
         None => None,
     };
+    // As the daemon spells it, where it can be asked of this disk: a short name
+    // or a link is the same folder.
+    let spelled = match talk.machine.as_str() {
+        "" => crate::projects::tidy(Path::new(path)).unwrap_or_else(|_| path.into()),
+        _ => path.into(),
+    };
     let there = talk
         .projects()
-        .find(|p| {
-            crate::projects::same_path(&p.path, std::path::Path::new(path)) && p.agent == agent
-        })
+        .find(|p| crate::projects::same_path(&p.path, &spelled) && p.agent == agent)
         .map(|p| p.id);
     let already = there.is_some();
     let project = match there {
