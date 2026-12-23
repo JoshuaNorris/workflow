@@ -9,6 +9,8 @@
 //!   to it, and putting its worktree away. Layer 4 used, never defined.
 //! * [`projects`] — the rows a person manages: adding a project, forgetting
 //!   one, and what git says is under it.
+//! * [`mcp`] — `wf-daemon mcp`: the projects and sessions as tools an agent
+//!   can use (M3.31).
 //! * [`moving`] — moving a project's folder, with git's links to it and its
 //!   conversations, all or nothing.
 //! * [`asking`] — `wf-daemon move`: asking the daemon already serving here to
@@ -44,6 +46,7 @@ pub mod conversations;
 pub mod daemon;
 pub mod diary;
 pub mod lifecycle;
+pub mod mcp;
 pub mod moving;
 pub mod projects;
 pub mod reap;

@@ -1,4 +1,5 @@
-//! Asking the person at the desktop, in a window, before a secret goes.
+//! Asking the person at the desktop, in a window, before a secret goes or an
+//! agent ends something ([`crate::mcp`]).
 //!
 //! In a window and not in the session, because the session is what is asking:
 //! a yes it could type for itself would be no yes at all. It comes from the
@@ -18,13 +19,13 @@ use super::fail;
 static ASKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Whether they said yes. Waits as long as it takes, or for `patience`.
-pub fn ask(question: String, patience: Option<Duration>) -> io::Result<bool> {
+pub fn ask(title: &'static str, question: String, patience: Option<Duration>) -> io::Result<bool> {
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _one = ASKING
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = tell.send(window(&question));
+        let _ = tell.send(window(title, &question));
     });
     let answer = match patience {
         Some(patience) => told.recv_timeout(patience).ok(),
@@ -34,12 +35,12 @@ pub fn ask(question: String, patience: Option<Duration>) -> io::Result<bool> {
 }
 
 #[cfg(windows)]
-fn window(question: &str) -> io::Result<bool> {
+fn window(title: &str, question: &str) -> io::Result<bool> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MessageBoxW, IDCANCEL, IDOK, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL, MB_TOPMOST,
     };
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (text, title) = (wide(question), wide(TITLE));
+    let (text, title) = (wide(question), wide(title));
     let style = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST;
     // SAFETY: both strings end in a zero and outlive the call; no owner window.
     let said = unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), style) };
@@ -53,12 +54,14 @@ fn window(question: &str) -> io::Result<bool> {
 /// Nowhere to ask is a no: a secret must not go because of what a machine
 /// lacks.
 #[cfg(not(windows))]
-fn window(_question: &str) -> io::Result<bool> {
+fn window(_title: &str, _question: &str) -> io::Result<bool> {
     fail("this has to be agreed to on the desktop's screen, and this system has no way to ask")
 }
 
-#[cfg(windows)]
-pub const TITLE: &str = "Workflow: send a secret?";
+/// What the window is headed, for something private leaving a machine.
+pub const SECRET: &str = "Workflow: send a secret?";
+/// And for something an agent wants to end or delete (M3.31).
+pub const ACTION: &str = "Workflow: let an agent do this?";
 
 /// Something from another machine, made safe to put in the question: it must
 /// not be able to add lines to it, or be shown in another order than it is in.

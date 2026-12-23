@@ -276,7 +276,7 @@ fn file_or(job: &Job, asked_by: Option<&Host>) -> io::Result<Outcome> {
                 to.called(),
             );
             let patience = asked_by.is_none().then_some(secret::PATIENCE);
-            if !consent::ask(question, patience)? {
+            if !consent::ask(consent::SECRET, question, patience)? {
                 return Ok(Outcome::Refused);
             }
         }

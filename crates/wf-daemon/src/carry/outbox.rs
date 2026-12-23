@@ -29,6 +29,7 @@ use super::secret::{self, Ask};
 use super::send::{Job, Outcome};
 use super::{fail, write_line, Reply};
 use crate::boxes::{self, Host};
+use crate::mcp::approval::Approve;
 
 /// How often a box looks at its own folder.
 const LOOK: Duration = Duration::from_secs(1);
@@ -50,6 +51,7 @@ const AGAIN: Duration = Duration::from_secs(30);
 enum Wanted {
     File(Job),
     Secret(Ask),
+    Approve(Approve),
 }
 
 impl Wanted {
@@ -57,6 +59,11 @@ impl Wanted {
         match self {
             Wanted::File(job) => hub::file(job, Some(host)),
             Wanted::Secret(ask) => secret::carry(ask, Some(host), None),
+            Wanted::Approve(ask) => match ask.put_to_them(&host.name) {
+                Ok(true) => Outcome::Agreed,
+                Ok(false) => Outcome::Refused,
+                Err(e) => Outcome::Failed(e.to_string()),
+            },
         }
     }
 
@@ -64,6 +71,7 @@ impl Wanted {
         match self {
             Wanted::File(job) => format!("send {} to {}", job.path, job.to),
             Wanted::Secret(ask) => ask.said(),
+            Wanted::Approve(ask) => format!("may an agent: {}", ask.what),
         }
     }
 }
@@ -141,6 +149,37 @@ pub fn wait(id: &str) -> io::Result<Result<Outcome, String>> {
         }
         std::thread::sleep(LOOK / 4);
     }
+}
+
+/// Whether the desktop has ever kept a connection to this machine, which is
+/// what makes this one a box.
+pub fn is_a_box() -> bool {
+    wf_core::dirs::instance_dir()
+        .join("outbox")
+        .join("desktop")
+        .exists()
+}
+
+/// Leave a question and wait for its answer, for `patience`. Unlike something
+/// to send, one nobody answered is taken back: a yes that came after whoever
+/// asked had given up would be a yes to nothing.
+pub fn settle(question: &impl Serialize, patience: Duration) -> io::Result<Outcome> {
+    let dir = dir()?;
+    if age(&dir.join("desktop")).is_none_or(|a| a > AWAY) {
+        return fail("this needs a yes on the desktop's screen, and the desktop is not connected");
+    }
+    let id = post(question)?;
+    let done = dir.join(format!("{id}.done"));
+    let began = SystemTime::now();
+    while began.elapsed().unwrap_or_default() < patience {
+        if let Ok(text) = std::fs::read(&done) {
+            let _ = std::fs::remove_file(&done);
+            return serde_json::from_slice(&text).map_err(io::Error::other);
+        }
+        std::thread::sleep(LOOK / 4);
+    }
+    let _ = std::fs::remove_file(dir.join(format!("{id}.post")));
+    fail("nobody answered the question on the desktop's screen")
 }
 
 fn age(path: &Path) -> Option<Duration> {

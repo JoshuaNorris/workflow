@@ -28,6 +28,7 @@
 //!   so waits for the desktop to ask.
 //! * [`secret`] — a secret, by name: one [`entry`] of a file or a whole one,
 //!   with the person's [`consent`] where it needs that.
+//! * [`said`] — what a session has said lately, for an agent reading another.
 //! * [`skill`] — the skills that let any session send either.
 //!
 //! Every verb reads one line of JSON on stdin, then a stream if it takes one,
@@ -53,6 +54,7 @@ pub mod kept;
 pub mod outbox;
 pub mod paths;
 pub mod repo;
+pub mod said;
 pub mod secret;
 pub mod secret_words;
 pub mod send;
@@ -126,16 +128,28 @@ pub async fn command(args: &[String]) -> Option<ExitCode> {
             let code = tokio::task::spawn_blocking(move || secret_words::run(&args)).await;
             Some(ExitCode::from(code.unwrap_or(1)))
         }
-        "skill" => Some(match skill::install() {
-            Ok(n) => {
-                println!("the send-file and send-secret skills are in {n} account folder(s)");
-                ExitCode::SUCCESS
+        "skill" => {
+            let mut code = ExitCode::SUCCESS;
+            match skill::install() {
+                Ok(n) => {
+                    println!("the send-file and send-secret skills are in {n} account folder(s)");
+                }
+                Err(e) => {
+                    eprintln!("wf-daemon skill: {e}");
+                    code = ExitCode::FAILURE;
+                }
             }
-            Err(e) => {
-                eprintln!("wf-daemon skill: {e}");
-                ExitCode::FAILURE
+            // With them, because this is the one thing every machine runs once
+            // a new build is in place (M3.31).
+            match crate::mcp::install::install() {
+                Ok(n) => println!("agents in {n} account(s) can use Workflow itself"),
+                Err(e) => {
+                    eprintln!("wf-daemon skill: agents were not given Workflow: {e}");
+                    code = ExitCode::FAILURE;
+                }
             }
-        }),
+            Some(code)
+        }
         _ => None,
     }
 }
@@ -157,6 +171,7 @@ fn verb_from_stdin(verb: &str) -> io::Result<()> {
             let asked = ask(&mut input)?;
             write_line(&mut out, &file::take_in(&asked, &mut input))
         }
+        "said" => say(&mut out, said::said(&ask(&mut input)?)),
         "secret-look" => say(&mut out, secret::look(&ask(&mut input)?)),
         "secret-out" => say(&mut out, secret::out(&ask(&mut input)?)),
         "secret-in" => write_line(&mut out, &secret::take_in(&ask(&mut input)?)),

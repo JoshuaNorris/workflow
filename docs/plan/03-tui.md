@@ -2017,6 +2017,49 @@ window was open. Both sides' data and logs were searched for the value.
 `hosts.json` the same day. Not being listed, it is asked about every time, as merger-box was to be. The window needs the desktop to be
 Windows; anywhere else, whatever needs a yes is refused.
 
+**M3.31 — Letting an agent run the app.** ✅ **BUILT 2026-12-22, not yet installed anywhere** *(not in
+the original plan; Josh asked for it. It takes "agent-initiated worktree creation" off L4's "maybe
+later" list with it.)*
+
+**Gate 1 — what will be different for the person using it.** You can tell an agent "add this project
+on studio-box-2 and join it with the one here", and it shows up in your open app as one project. The
+same goes for the rest of what you do in the list. *Projects*: add, join, split apart, reorder, mark,
+mute, archive, move or remove them. *Sessions*: start one on whichever machine you name, send it a
+message, see what it is doing and what it last said, restart it, put it away, bring it back, or move
+it to another machine. *Time*: ask where your time went. Anything that would end running work or
+delete a working copy puts a yes/no question on the desktop's screen first; everything else just
+happens, because it can be undone. An agent cannot answer when another session is asking your
+permission for something. An agent on the desktop manages every machine; one on a box manages only
+that box for now. Secrets and sending files are left out, because agents can already do both, and so
+is anything that only affects your view.
+
+| Entry | What was built |
+|---|---|
+| The server | `wf-daemon mcp` (`crates/wf-daemon/src/mcp/`): JSON-RPC over stdin and stdout, written by hand, because the four messages it answers are less than a dependency would be. A client of the daemons like the app and the relay: this machine's over its socket, a box's over ssh. One connection per call. **No wire change**, so no box has to restart its daemon. |
+| The tools | 23, in one table (`mcp/tools.rs`) that both the list an agent gets and the check on what it sends are read off. Things are named by references such as `studio-box-1#17`; ids are never reused, so an old one finds nothing rather than something else. |
+| The yes | The window secrets are asked about in (`mcp/approval.rs`). From a box it goes through the outbox, and is taken back if nobody answers in ten minutes. Archiving asks only if a session is in the middle of something; removing a project asks if anything is open in it at all; deleting a checkout always asks. |
+| Speaking to a session | Only one whose turn is over (`mcp/sessions.rs`). Not while it works either: a permission question can come up between looking and pasting, and the Enter that sends the message would answer it. `wait_minutes` waits for the turn to end. Every message ends by saying it came from an agent and is not the person's approval, or "approved, go on" would pass for Josh's at a gate. One starting with `!` is refused, because the CLI runs that as a command. |
+| Reading a session | Off its transcript, on its own machine (`carry said`). Not off its screen: showing that is attaching, which resizes it, marks it read and counts as Josh's time. |
+| Joining | The rule for joining and splitting moved to `wf_core::links`, so the app and the server share it. The app now looks at `links.json` once a second and takes up what something else wrote; until now it read it at startup only and wrote over any other change. |
+| Installing | `wf-daemon skill`, which `cargo rebuild` runs on every machine, also adds one entry to each account's config (`mcp/install.rs`). It runs from a copy, `workflow-mcp` in the data folder, so that a rebuild neither ends it nor is blocked by it. |
+
+**Where it differs from Gate 1.** A message cannot be sent to a session while it is working, only
+once its turn ends. A new session has to be given something to do. Claude Code's own permission
+settings still apply to the tools on top of all this.
+
+**What it does not stop.** An agent that can run programs can end them, or speak to the daemon
+itself. The yes is there so that none does so in passing, not to hold one that is set on it.
+
+**How it was checked.** `tests/mcp.rs` runs the tools against real daemons, with the person's answer
+made up both ways. The build was then run against the desktop and all three boxes, looking only, and
+against two boxes' projects with throwaway settings, joining and splitting. Claude Code started it
+and connected.
+
+**Not done.** The window itself, a question asked from a box, and moving a session from an agent have
+not been run for real: the boxes need this build first. Claude Code sessions already open will not
+have the tools until they are started again. Moving a project's folder *from the app* still loses what
+it was joined with by hand; from an agent it does not.
+
 ---
 
 ## Seams
