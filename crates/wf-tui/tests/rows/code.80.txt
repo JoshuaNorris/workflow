@@ -1,0 +1,19 @@
+● fn main() {
+      let result = some_function_with_a_long_name(first_argument,
+  second_argument, third_argument, fourth);
+      if result.is_ok() {
+          println!("a message that is long enough to be wrapped by a narrow
+  terminal, twice over if it is only eighty wide {}", result.unwrap());
+      }
+      let short = compute_the_other_thing(first_argument, second_arg);
+      let another_binding_name = compute_the_other_thing(first_argument);
+  }
+
+  - see https://github.com/some-organisation/some-repository/blob/main/docs/plan
+    /a-very-long-file-name-that-wraps.md
+  - then (https://example.com/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/
+    z/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p).
+
+  ▎ See https://github.com/some-organisation/some-repository/blob/main/docs/plan
+  ▎ /a-very-long-file-name-that-wraps.md
+

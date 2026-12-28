@@ -69,6 +69,8 @@ windows-sys = { version = "0.61", features = [
     # Which of an archived session's processes have a window of their own, so
     # archiving it leaves the apps it opened running.
     "Win32_UI_WindowsAndMessaging",
+    # Opening a web address that was Ctrl+clicked in the pane.
+    "Win32_UI_Shell",
 ] }
 libc = "0.2"
 wf-core = { path = "crates/wf-core" }

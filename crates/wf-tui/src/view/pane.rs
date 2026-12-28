@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
-use crate::model::{Link, Model};
+use crate::model::{flow, Link, Model};
 use crate::term::{ScreenView, ScreenWidget};
 use crate::theme::Role;
 
@@ -95,7 +95,10 @@ pub fn draw(frame: &mut Frame, m: &Model, area: Rect) -> Option<Drawn> {
     frame.render_widget(block, area);
 
     let live = pane.exited.is_none() && !m.pane_link().is_down();
+    let mut links = flow::links(&pane.screen, pane.view_top(), inner.height);
+    links.retain(flow::Link::is_broken);
     let widget = ScreenWidget::new(&pane.screen)
+        .links(links)
         .show_cursor(live)
         .top(pane.view_top())
         .selection(pane.selection.and_then(|s| s.span()));

@@ -2060,6 +2060,34 @@ not been run for real: the boxes need this build first. Claude Code sessions alr
 have the tools until they are started again. Moving a project's folder *from the app* still loses what
 it was joined with by hand; from an agent it does not.
 
+**M3.32 — Copying and opening what a session wrapped.** ✅ **BUILT 2026-12-23** *(not in the original
+plan; Josh asked for it)*
+
+**Gate 1 — what will be different for the person using it.** Copying a paragraph or a command that
+only wrapped to fit the window gives one continuous line, without the margin Claude puts down the left
+side; real line breaks and code's own indents stay. A web address is one link however many rows it
+covers: copying gives the whole of it, and Ctrl+click on any part opens it in the browser of the
+machine you are sitting at. Where it is not clear whether a break is real, the break stays.
+
+| Entry | What was built |
+|---|---|
+| Rows back into text | `model/flow.rs`. A break is undone when the next word would not have fitted on the row, unless something says it may be real: a list item, a comment, the end of a statement, a table, lines lined up deeper than Claude's margin outside a list. A word cut at the edge is joined without a space. A shell's own wrapping, which has no margin, is undone exactly. |
+| Decoration | The dot a reply starts with, the elbow under a tool call and the bar beside a quote are not copied. The margin every highlighted line shares is dropped, and only that. |
+| Links | Ctrl+click opens one (`browser.rs`), http and https only, and the program in the pane is not told. An address over several rows is also marked as a link for the host terminal (OSC 8), because Windows Terminal finds addresses a row at a time and keeps a Ctrl+click on one to itself: without the mark it opens the first row's part and the app never hears of it. In VS Code the terminal opens links and reports the click too, so there the app leaves it to the terminal. |
+
+**No wire change.** The emulator knows which rows the terminal itself wrapped and the wire could carry
+it, but Claude Code does its own wrapping, so that would have helped shells only, at the price of
+restarting every daemon. Links Claude puts behind a name ("see the docs") need the same: their address
+is dropped before it reaches the app, so Ctrl+click on one still goes to Claude, as before.
+
+**How it was checked.** `tests/flow.rs` reads the text back off screens recorded from Claude Code
+2.1.357 at two widths (`tests/rows/`), which is also where the rules came from. *Not hand-tested:*
+Ctrl+click in Windows Terminal and in VS Code.
+
+**Where it will guess wrong.** Two long lines of code at the left edge of a block, the first ending
+within a word of the pane's edge and not in a way that ends a statement, are joined. Wrapped prose
+that breaks after a semicolon, or before a dash, keeps its break.
+
 ---
 
 ## Seams

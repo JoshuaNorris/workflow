@@ -98,6 +98,9 @@ pub enum Effect {
     /// the button came up. The loop hands it to whatever the binary gave it to
     /// put things on the clipboard with, and drops it when it was given none.
     Copy(String),
+    /// A web address to open in the browser of the machine the app is on. Like
+    /// `Copy`, dropped when the loop was given nothing to do it with.
+    OpenLink(String),
 }
 
 /// How hard a repaint tries.

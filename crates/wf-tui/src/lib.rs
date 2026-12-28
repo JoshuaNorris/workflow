@@ -25,10 +25,12 @@
 //! * [`hosts`] — other machines' daemons, each one more link (M3.21).
 //! * [`pacer`] — how often a frame is allowed.
 //! * [`app`] — the loop that joins them, generic over the backend.
+//! * [`browser`] — opening a web address that was clicked.
 //! * [`crash`] — where a panic on any thread is noticed, so the loop can stop.
 //! * [`sample`] — a hardcoded tree, for the tests.
 
 pub mod app;
+pub mod browser;
 pub mod clip;
 pub mod crash;
 pub mod harness;

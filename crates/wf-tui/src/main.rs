@@ -135,6 +135,7 @@ async fn app() -> io::Result<()> {
     let mut app = App::new(model)
         .with_outbox(outbox)
         .with_clipboard(wf_tui::clip::copy)
+        .with_browser(wf_tui::browser::open)
         .with_memory(wf_tui::hosts::memory::keeper(wf_tui::hosts::memory::dir()))
         .with_links(|links| {
             // A disk that will not take it costs the choice next run; the
