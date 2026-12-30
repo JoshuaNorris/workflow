@@ -2088,6 +2088,26 @@ Ctrl+click in Windows Terminal and in VS Code.
 within a word of the pane's edge and not in a way that ends a statement, are joined. Wrapped prose
 that breaks after a semicolon, or before a dash, keeps its break.
 
+**M3.34 — Waiting sessions below the line.** ✅ **BUILT 2026-12-30** *(not in the original plan; Josh
+asked for it. M3.33 is the Mac work, on its own branch.)*
+
+**Gate 1 — what will be different for the person using it.** A project with both kinds of session is
+listed twice: its in-progress sessions under it in the top section, and its waiting ones under it
+again below the line. The top section holds only what is in play, and everything parked is together
+below. Waiting means the purple circle; a session that finished, or is asking something without the
+mark, stays at the top.
+
+| Entry | What was built |
+|---|---|
+| Two listings | `World::bands` (was `band`) gives one or two groups for a project, and each listing shows only the sessions that belong in its group. With one kind of session a project is listed once, as in M3.20. The waiting half of a later project is under the "later" line. An archived project is listed once, whole. |
+| Same project | Both rows carry the project's own key, so every action from either is on the whole project. A flag on the row says which listing it is. |
+| Folds | Each listing folds on its own. One that only crosses the line takes its fold with it; one that splits off starts like the one it left, or as it was when the two last merged, so a machine dropping out for a moment does not lose it. |
+| The cursor | Follows the session it is on across the line. When the listing it lands in is folded, it stops on that project's row. |
+| `m` | Moves the project among those in the section it was picked up in. The two halves share one order, so the other half can move too. |
+
+**Kept from M3.20.** Sessions on a machine that cannot be reached are drawn as disconnected and stay
+above the line until it is back, waiting or not.
+
 ---
 
 ## Seams

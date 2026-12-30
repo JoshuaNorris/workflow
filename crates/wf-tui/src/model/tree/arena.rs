@@ -37,6 +37,9 @@ pub struct Node {
     /// Stable across rebuilds: the entity id for a tree from the daemon, the
     /// position for one built by hand.
     pub key: u64,
+    /// A project's listing under the line, not the one above it. A project
+    /// with both is two nodes with one key, and this tells them apart.
+    pub below: bool,
     pub parent: Option<NodeId>,
     pub kind: NodeKind,
     pub label: String,
@@ -152,6 +155,7 @@ impl TreeBuilder {
         self.nodes.push(Node {
             id,
             key,
+            below: false,
             parent,
             kind,
             label: label.to_string(),
@@ -164,6 +168,11 @@ impl TreeBuilder {
             self.nodes[parent.0 as usize].children.push(id);
         }
         id
+    }
+
+    /// The project just declared is its listing under the line.
+    pub fn below(&mut self, node: NodeId) {
+        self.nodes[node.0 as usize].below = true;
     }
 
     /// What a session was launched with and the model it is on, for the node

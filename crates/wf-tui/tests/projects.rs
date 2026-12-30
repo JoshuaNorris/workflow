@@ -13,6 +13,7 @@ use harness::App;
 use wf_core::proto::{Entity, EntityId, Event, Project, Request, Session, TimeReport, Worktree};
 use wf_tui::input::keymap::Binding;
 use wf_tui::model::tree::Tree;
+use wf_tui::msg::LinkEvent;
 use wf_tui::theme::{Caps, Theme};
 use wf_tui::{Action, Effect, Key, KeyChord, Keymap, Model, Msg};
 
@@ -745,6 +746,149 @@ fn waking_the_last_waiting_session_moves_the_project_above_the_line() {
         "{}",
         app.dump()
     );
+}
+
+/// `both` has a running session and two waiting ones; `parked` only a waiting
+/// one.
+fn split_and_parked() -> App {
+    app_showing(vec![
+        project_named(1, "both"),
+        session_in(2, EntityId(1), "going", "running", false),
+        session_in(3, EntityId(1), "wait a", "finished", true),
+        session_in(4, EntityId(1), "wait b", "finished", true),
+        project_named(5, "parked"),
+        session_in(6, EntityId(5), "wait c", "finished", true),
+    ])
+}
+
+#[test]
+fn a_project_with_both_kinds_of_session_is_listed_on_both_sides() {
+    let app = split_and_parked();
+    assert_eq!(
+        labels(&app),
+        ["both", "going", "", "both", "wait b", "wait a", "parked", "wait c"],
+        "{}",
+        app.dump()
+    );
+}
+
+#[test]
+fn a_session_marked_waiting_crosses_the_line_and_the_cursor_goes_with_it() {
+    let mut app = app_showing(vec![
+        project_named(1, "both"),
+        session_in(2, EntityId(1), "going", "running", false),
+        session_in(3, EntityId(1), "done", "finished", false),
+    ]);
+    app.feed(&[Key::Down]);
+    assert_eq!(app.selected_label(), "done");
+    let mark = |on| {
+        Msg::Daemon(Event::Upserted(session_in(
+            3,
+            EntityId(1),
+            "done",
+            "finished",
+            on,
+        )))
+    };
+    app.send(mark(true));
+    assert_eq!(labels(&app), ["both", "going", "", "both", "done"]);
+    assert_eq!(app.selected_label(), "done");
+    app.send(mark(false));
+    assert_eq!(labels(&app), ["both", "done", "going"]);
+    assert_eq!(app.selected_label(), "done");
+}
+
+#[test]
+fn each_listing_folds_on_its_own_and_keeps_its_fold() {
+    let mut app = split_and_parked();
+    // The lower listing: fold it, and the one above stays open.
+    app.feed(&[Key::Down, Key::Down, Key::Left]);
+    let folded = ["both", "going", "", "both", "parked", "wait c"];
+    assert_eq!(labels(&app), folded, "{}", app.dump());
+    assert_eq!(app.model.tree.selected_index(), 3);
+    // News elsewhere moves neither the cursor nor the folds.
+    app.send(Msg::Daemon(Event::Upserted(project_named(7, "new"))));
+    app.send(Msg::Daemon(Event::Removed(EntityId(7))));
+    assert_eq!(labels(&app), folded);
+    assert_eq!(app.model.tree.selected_index(), 3);
+    // Nor does the link going and coming back, which lists everything above
+    // the line in between.
+    app.send(Msg::Link(LinkEvent::Down("gone".into())));
+    assert!(!labels(&app).contains(&String::new()), "{}", app.dump());
+    app.send(Msg::Link(LinkEvent::Up));
+    app.model.rebuild_tree();
+    assert_eq!(labels(&app), folded, "{}", app.dump());
+}
+
+#[test]
+fn a_folded_project_that_only_crosses_the_line_stays_folded() {
+    let mut app = split_and_parked();
+    app.feed(&[Key::Down; 5]);
+    app.feed(&[Key::Left]);
+    assert_eq!(app.selected_label(), "parked", "{}", app.dump());
+    app.send(Msg::Daemon(Event::Upserted(session_in(
+        6,
+        EntityId(5),
+        "wait c",
+        "running",
+        false,
+    ))));
+    assert_eq!(
+        labels(&app),
+        ["both", "going", "parked", "", "both", "wait b", "wait a"],
+        "{}",
+        app.dump()
+    );
+    assert_eq!(app.selected_label(), "parked");
+}
+
+#[test]
+fn a_project_listed_twice_moves_in_the_group_it_was_picked_up_in() {
+    let mut app = split_and_parked();
+    // From a waiting session: the lower listing, past `parked`.
+    app.feed(&[Key::Down, Key::Down, Key::Down, Key::Char('m'), Key::Down]);
+    assert_eq!(
+        labels(&app),
+        ["both", "going", "", "parked", "wait c", "both", "wait b", "wait a"],
+        "{}",
+        app.dump()
+    );
+    assert_eq!(app.model.tree.selected_index(), 5);
+}
+
+#[test]
+fn the_waiting_half_of_a_later_project_is_under_the_later_line() {
+    let mut later = project_named(1, "both");
+    if let Entity::Project(p) = &mut later {
+        p.later = true;
+    }
+    let app = app_showing(vec![
+        later,
+        session_in(2, EntityId(1), "going", "running", false),
+        session_in(3, EntityId(1), "wait", "finished", true),
+        project_named(4, "empty"),
+    ]);
+    assert_eq!(
+        labels(&app),
+        ["both", "going", "", "empty", "later", "both", "wait"],
+        "{}",
+        app.dump()
+    );
+}
+
+#[test]
+fn an_archived_project_is_listed_once_with_everything_in_it() {
+    let mut archived = project_named(1, "old");
+    if let Entity::Project(p) = &mut archived {
+        p.archived = true;
+    }
+    let mut app = app_showing(vec![
+        archived,
+        session_in(2, EntityId(1), "going", "elsewhere", false),
+        session_in(3, EntityId(1), "wait", "finished", true),
+    ]);
+    app.model.tree.expand_all();
+    assert_eq!(labels(&app), ["archive", "old", "wait", "going"]);
 }
 
 #[test]
