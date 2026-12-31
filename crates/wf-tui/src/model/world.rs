@@ -12,24 +12,13 @@ use wf_core::proto::{Entity, EntityId, Project, Session, Worktree};
 use crate::harness::{Harness, StatusId};
 use crate::hosts::ids::{host_of, HostNo, LOCAL};
 use crate::model::tree::{NodeKind, Tree, TreeBuilder};
+mod bands;
 mod hosts;
 mod links;
 
+pub use bands::Band;
 pub use hosts::{HostLine, HostState, Remembered};
 pub use links::{Links, Place};
-
-/// The groups the projects are listed in, top to bottom.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Band {
-    /// Something going in it.
-    Running,
-    /// Nothing going, and not put away.
-    Current,
-    /// Put away for later, and nothing going.
-    Later,
-    /// Archived: in the folder at the very bottom, whatever it has.
-    Archived,
-}
 
 #[derive(Default)]
 pub struct World {
@@ -151,92 +140,11 @@ impl World {
         self.regroup();
     }
 
-    /// Move a project one place up or down the list. False at either end, or
-    /// for something that is not a project.
-    ///
-    /// "Place" means among the projects between the same two lines: the next
-    /// one in the same group. Swapping with a neighbour across a line would
-    /// change nothing anyone can see, because the sessions and the later mark
-    /// decide the group.
-    pub fn shift_project(
-        &mut self,
-        id: EntityId,
-        down: bool,
-        harness: &'static dyn Harness,
-        offline: bool,
-    ) -> bool {
-        let Some(at) = self.order.iter().position(|p| *p == id) else {
-            return false;
-        };
-        let band = self.band(id, harness, offline);
-        // The archive is by name, so there is no place in it to move to.
-        if band == Band::Archived {
-            return false;
-        }
-        // And on the same machine: each daemon keeps its own projects' order,
-        // and none of them can keep one placed among another machine's.
-        let host = host_of(id.0);
-        // A copy listed under another machine's has no row to move past.
-        let same = |i: &usize| {
-            let other = self.order[*i];
-            host_of(other.0) == host
-                && !self.listed_under_another(other)
-                && self.band(other, harness, offline) == band
-        };
-        let to = if down {
-            (at + 1..self.order.len()).find(same)
-        } else {
-            (0..at).rev().find(same)
-        };
-        let Some(to) = to else {
-            return false;
-        };
-        let moved = self.order.remove(at);
-        self.order.insert(to, moved);
-        true
-    }
-
-    /// Which group a project is listed in. Something running outranks the
-    /// later mark: a project somebody put away for later that has a session
-    /// going again is listed with the others that do, and goes back below the
-    /// line when it stops. Nothing outranks the archive — starting a session
-    /// takes a project out of it, and what is left running in one is a
-    /// conversation open in another window, which is not a reason to list it.
-    pub fn band(&self, project: EntityId, harness: &'static dyn Harness, offline: bool) -> Band {
-        // A linked project is archived when every copy is: starting a task in
-        // one copy takes that copy out, and the entry with it (M3.27).
-        let copies = self.copies(project);
-        if copies
-            .iter()
-            .all(|c| self.project(*c).is_some_and(|p| p.archived))
-        {
-            Band::Archived
-        } else if self.is_active(project, harness, offline) {
-            Band::Running
-        } else if self.project(project).is_some_and(|p| p.later) {
-            Band::Later
-        } else {
-            Band::Current
-        }
-    }
-
-    /// Whether this project has a session that is not waiting, as the tree
-    /// would draw it. Those projects sit above the line; a project with no
-    /// sessions, or only waiting ones, sits below it.
-    pub fn is_active(
-        &self,
-        project: EntityId,
-        harness: &'static dyn Harness,
-        offline: bool,
-    ) -> bool {
-        // Any copy's: a linked project is running when any machine has
-        // something going in it.
-        let copies = self.copies(project);
-        self.entities.values().any(|e| match e {
-            Entity::Session(s) if copies.iter().any(|c| self.belongs_to(s.parent, *c)) => {
-                self.status_of(harness, s, offline) != crate::harness::WAITING
-            }
-            _ => false,
+    /// The sessions in any of these copies, or in a checkout of one.
+    fn sessions_of<'a>(&'a self, copies: &'a [EntityId]) -> impl Iterator<Item = &'a Session> {
+        self.entities.values().filter_map(|e| match e {
+            Entity::Session(s) if copies.iter().any(|c| self.belongs_to(s.parent, *c)) => Some(s),
+            _ => None,
         })
     }
 
@@ -327,10 +235,12 @@ impl World {
     /// checkout and [`World::checkout_of`] still finds it.
     pub fn tree(&self, harness: &'static dyn Harness, offline: bool) -> Tree {
         let mut b = TreeBuilder::new().harness(harness);
-        // Three groups, two lines, and a folder. First: a project with a
-        // session that is not waiting. Then the ones with nothing going that
-        // are still current, and the other machines with nothing listed. Then,
-        // under a line of its own, the ones somebody put away for later. Each
+        // Three groups, two lines, and a folder. First: the sessions that are
+        // not waiting, under their projects. Then the waiting ones under
+        // theirs, with the projects that have no sessions and the other
+        // machines with nothing listed. Then, under a line of its own, the
+        // same for the projects somebody put away for later. A project with
+        // both kinds of session is listed in both places (M3.34). Each
         // group keeps the order the projects were put in, and a line is only
         // drawn between two groups that both have something in them. Below
         // everything, the archive folder.
@@ -341,7 +251,9 @@ impl World {
             .iter()
             .filter(|id| !self.listed_under_another(**id));
         for p in listed.filter_map(|id| self.project(*id)) {
-            groups[self.band(p.id, harness, offline) as usize].push(p);
+            for band in self.bands(p.id, harness, offline) {
+                groups[band as usize].push(p);
+            }
         }
         let [running, current, later, mut archived] = groups;
         // The archive is somewhere to look things up, not a list anyone keeps
@@ -349,7 +261,7 @@ impl World {
         // account, then the id so two of the same name never swap places.
         archived.sort_by_cached_key(|p| (p.name.to_lowercase(), p.account.to_lowercase(), p.id.0));
         for p in &running {
-            self.project_rows(&mut b, harness, p, None, offline);
+            self.project_rows(&mut b, harness, p, Band::Running, None, offline);
         }
         let missing = self.hosts_without_projects();
         let middle = !current.is_empty() || !missing.is_empty();
@@ -357,7 +269,7 @@ impl World {
             b.divider("");
         }
         for p in &current {
-            self.project_rows(&mut b, harness, p, None, offline);
+            self.project_rows(&mut b, harness, p, Band::Current, None, offline);
         }
         for (host, line) in missing {
             Self::placeholder(&mut b, host, line);
@@ -366,26 +278,27 @@ impl World {
             b.divider("later");
         }
         for p in &later {
-            self.project_rows(&mut b, harness, p, None, offline);
+            self.project_rows(&mut b, harness, p, Band::Later, None, offline);
         }
         // Last of all, the archive: one row, there only when something is in
         // it, with the archived projects inside to open like any other.
         if !archived.is_empty() {
             let folder = b.folder("archive");
             for p in &archived {
-                self.project_rows(&mut b, harness, p, Some(folder), offline);
+                self.project_rows(&mut b, harness, p, Band::Archived, Some(folder), offline);
             }
         }
         b.build()
     }
 
-    /// A project and, under it, its conversations: a root of its own, or
-    /// inside the archive folder.
+    /// A project and, under it, the conversations that belong in this group: a
+    /// root of its own, or inside the archive folder.
     fn project_rows(
         &self,
         b: &mut TreeBuilder,
         harness: &'static dyn Harness,
         p: &Project,
+        band: Band,
         folder: Option<crate::model::tree::NodeId>,
         offline: bool,
     ) {
@@ -417,14 +330,18 @@ impl World {
             }
         }
         let node = b.keyed(p.id.0, folder, NodeKind::Project, &label, None);
+        if band != Band::Running {
+            b.below(node);
+        }
         let mut sessions: Vec<&Session> = self
-            .entities
-            .values()
-            .filter_map(|e| match e {
-                Entity::Session(s) if copies.iter().any(|c| self.belongs_to(s.parent, *c)) => {
-                    Some(s)
+            .sessions_of(&copies)
+            .filter(|s| {
+                let waiting = self.status_of(harness, s, offline) == crate::harness::WAITING;
+                match band {
+                    Band::Running => !waiting,
+                    Band::Current | Band::Later => waiting,
+                    Band::Archived => true,
                 }
-                _ => None,
             })
             .collect();
         // Most recently moved first; ties are the newer row, which is the
@@ -608,16 +525,16 @@ mod tests {
     fn projects_are_listed_in_the_order_they_were_put_in() {
         let mut world = World::default();
         world.replace(vec![project(1, "a"), project(2, "b"), project(3, "c")]);
-        assert!(world.shift_project(EntityId(3), false, harness::BUILTIN, false));
-        assert!(world.shift_project(EntityId(3), false, harness::BUILTIN, false));
+        assert!(world.shift_project(EntityId(3), false, false, harness::BUILTIN, false));
+        assert!(world.shift_project(EntityId(3), false, false, harness::BUILTIN, false));
         let names: Vec<_> = labels(&world.tree(harness::BUILTIN, false))
             .into_iter()
             .map(|(_, l)| l)
             .collect();
         assert_eq!(names, ["c", "a", "b"]);
         // The ends are the ends.
-        assert!(!world.shift_project(EntityId(3), false, harness::BUILTIN, false));
-        assert!(!world.shift_project(EntityId(2), true, harness::BUILTIN, false));
+        assert!(!world.shift_project(EntityId(3), false, false, harness::BUILTIN, false));
+        assert!(!world.shift_project(EntityId(2), false, true, harness::BUILTIN, false));
         // A project added later starts at the bottom, wherever the rest are.
         world.upsert(project(4, "d"));
         assert_eq!(world.project_order().last(), Some(&EntityId(4)));
@@ -666,8 +583,8 @@ mod tests {
             ]
         );
         // A project only moves among the ones between the same two lines.
-        assert!(!world.shift_project(EntityId(1), false, harness::BUILTIN, false));
-        assert!(!world.shift_project(EntityId(2), true, harness::BUILTIN, false));
+        assert!(!world.shift_project(EntityId(1), false, false, harness::BUILTIN, false));
+        assert!(!world.shift_project(EntityId(2), false, true, harness::BUILTIN, false));
 
         // With nothing above it but later ones, there is one line, the named one.
         world.replace(vec![
@@ -921,8 +838,8 @@ mod tests {
         let d = crate::hosts::ids::tag(EntityId(2), 1);
         // Up from the top of its own machine's projects goes nowhere, though
         // a project of this machine's is right above it.
-        assert!(!world.shift_project(c, false, harness::BUILTIN, false));
-        assert!(world.shift_project(d, false, harness::BUILTIN, false));
+        assert!(!world.shift_project(c, false, false, harness::BUILTIN, false));
+        assert!(world.shift_project(d, false, false, harness::BUILTIN, false));
         assert_eq!(
             world.project_order(),
             [EntityId(1), EntityId(2), d, c],

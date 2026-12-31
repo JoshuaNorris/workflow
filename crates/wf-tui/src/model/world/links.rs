@@ -523,9 +523,9 @@ mod tests {
             p.archived = true;
         }
         let w = world(vec![here], vec![project(1, "app", "C:/app", HOME, "")]);
-        assert_ne!(
-            w.band(EntityId(1), harness::BUILTIN, false),
-            super::super::Band::Archived
+        assert_eq!(
+            w.bands(EntityId(1), harness::BUILTIN, false),
+            [super::super::Band::Current]
         );
     }
 
@@ -538,7 +538,10 @@ mod tests {
                 session(2, 1, "far", "running"),
             ],
         );
-        assert!(w.is_active(EntityId(1), harness::BUILTIN, false));
+        assert_eq!(
+            w.bands(EntityId(1), harness::BUILTIN, false),
+            [super::super::Band::Running]
+        );
     }
 
     #[test]

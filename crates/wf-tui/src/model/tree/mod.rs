@@ -20,11 +20,15 @@
 
 mod arena;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::harness::{Harness, StatusId, BUILTIN};
 
 pub use arena::{Node, NodeId, NodeKind, Row, TreeBuilder, FOLDER_KEY};
+
+/// What a node is known by from one build to the next: its key, and which of
+/// a project's two listings it is.
+type Listing = (u64, bool);
 
 pub struct Tree {
     /// Arena; `NodeId(i)` indexes it directly.
@@ -35,6 +39,10 @@ pub struct Tree {
     /// here is what keeps `rebuild` from having to borrow the model back.
     harness: &'static dyn Harness,
     collapsed: HashSet<NodeId>,
+    /// Whether a listing was folded when it merged into its project's other
+    /// one, so a machine dropping out for a moment, which lists everything
+    /// above the line, does not lose the fold of the half below.
+    merged: HashMap<Listing, bool>,
     selected: NodeId,
     /// First visible row.
     scroll: usize,
@@ -59,6 +67,7 @@ impl Tree {
             roots,
             harness,
             collapsed,
+            merged: HashMap::new(),
             selected,
             scroll: 0,
             rows: Vec::new(),
@@ -105,6 +114,8 @@ impl Tree {
         self.nodes.get(self.selected.0 as usize).map(|n| n.key)
     }
 
+    /// The node with this key. Of a project listed twice, the one above the
+    /// line.
     pub fn find(&self, key: u64) -> Option<NodeId> {
         self.nodes.iter().find(|n| n.key == key).map(|n| n.id)
     }
@@ -146,27 +157,57 @@ impl Tree {
     ///
     /// A selection whose node has gone moves to its nearest ancestor that is
     /// still there, and to the first row when none is.
+    ///
+    /// A project may be listed twice, above the line and below it, and each
+    /// listing keeps a fold of its own. One that only crossed the line takes
+    /// its fold along; one that has just split off starts as it was when the
+    /// two last merged, or else like the one it split from.
     pub fn replace(&mut self, mut next: Tree) {
+        let before = listings(&self.nodes);
+        let now = listings(&next.nodes);
         let mut want = self.selected_key().map(|_| self.selected);
         let mut selected = None;
         while let (Some(id), None) = (want, selected) {
-            selected = next.find(self.node(id).key);
+            let node = self.node(id);
+            selected = now
+                .get(&(node.key, node.below))
+                .copied()
+                .or_else(|| next.find(node.key));
             want = self.node(id).parent;
         }
         if let Some(id) = selected {
             next.selected = id;
         }
-        // A folder this tree did not have arrives folded, as it does in a new
-        // tree; one it had keeps however the person left it.
-        let fresh: Vec<NodeId> = folders(&next.nodes)
-            .filter(|&id| self.find(next.node(id).key).is_none())
-            .collect();
-        next.collapsed = self
-            .collapsed
+        let mut merged = std::mem::take(&mut self.merged);
+        for (&(key, below), id) in &before {
+            let other = (key, !below);
+            if !now.contains_key(&(key, below))
+                && before.contains_key(&other)
+                && now.contains_key(&other)
+            {
+                merged.insert((key, below), self.collapsed.contains(id));
+            }
+        }
+        next.collapsed = next
+            .nodes
             .iter()
-            .filter_map(|&id| next.find(self.node(id).key))
-            .chain(fresh)
+            .filter(|n| {
+                let other = (n.key, !n.below);
+                if let Some(id) = before.get(&(n.key, n.below)) {
+                    return self.collapsed.contains(id);
+                }
+                if let Some(id) = before.get(&other) {
+                    let split = now.contains_key(&other);
+                    let kept = merged.get(&(n.key, n.below)).filter(|_| split);
+                    return kept.copied().unwrap_or(self.collapsed.contains(id));
+                }
+                // A folder this tree did not have arrives folded, as it does
+                // in a new tree.
+                n.kind == NodeKind::Folder
+            })
+            .map(|n| n.id)
             .collect();
+        next.merged = merged;
         next.scroll = self.scroll;
         next.rebuild();
         *self = next;
@@ -267,6 +308,7 @@ impl Tree {
     /// ancestor that hid it — so this lands you on the project you were under
     /// rather than at row 0.
     pub fn collapse_all(&mut self) {
+        self.merged.clear();
         self.collapsed = self
             .nodes
             .iter()
@@ -278,6 +320,7 @@ impl Tree {
 
     /// `z`: unfold everything.
     pub fn expand_all(&mut self) {
+        self.merged.clear();
         self.collapsed.clear();
         self.rebuild();
     }
@@ -421,6 +464,11 @@ impl Tree {
         }
         (best, best.is_some())
     }
+}
+
+/// The nodes by what they are known by from one build to the next.
+fn listings(nodes: &[Node]) -> HashMap<Listing, NodeId> {
+    nodes.iter().map(|n| ((n.key, n.below), n.id)).collect()
 }
 
 /// The folders among `nodes`: the rows that start folded.

@@ -337,7 +337,7 @@ pub fn toggle_elsewhere(m: &mut Model, fx: &mut Vec<Effect>) {
 /// The cursor goes to the project itself, so the row being carried is the one
 /// that is highlighted whichever of its conversations was under it.
 pub fn pick_up(m: &mut Model) {
-    let Some(project) = project_of(m) else {
+    let Some(node) = project_node(m) else {
         return say(m, "move", "There is no project to move yet.");
     };
     let order = m.world.project_order();
@@ -352,9 +352,8 @@ pub fn pick_up(m: &mut Model) {
             "There is only one project, so there is no other order to put it in.",
         );
     }
-    if let Some(node) = m.tree.find(project.0) {
-        m.tree.reveal(node);
-    }
+    // The listing the cursor is in, of a project that has two.
+    m.tree.reveal(node);
     m.reordering = Some(order);
 }
 
@@ -362,11 +361,12 @@ pub fn pick_up(m: &mut Model) {
 /// end it does nothing and says nothing; the project is already as far as it
 /// goes.
 pub fn shift(m: &mut Model, down: bool) {
-    let Some(project) = project_of(m) else {
+    let Some(node) = project_node(m).map(|id| m.tree.node(id)) else {
         return;
     };
+    let (project, below) = (EntityId(node.key), node.below);
     if m.world
-        .shift_project(project, down, m.harness, m.link.is_down())
+        .shift_project(project, below, down, m.harness, m.link.is_down())
     {
         m.rebuild_tree();
     }
@@ -418,6 +418,11 @@ fn say(m: &mut Model, title: &str, what: impl Into<String>) {
 /// A session three levels down still answers "this one", which is the reading
 /// that needs no explanation.
 pub(super) fn project_of(m: &Model) -> Option<EntityId> {
+    project_node(m).map(|id| EntityId(m.tree.node(id).key))
+}
+
+/// The same, as the row: a project can have two.
+fn project_node(m: &Model) -> Option<NodeId> {
     if m.tree.is_empty() {
         return None;
     }
@@ -425,7 +430,7 @@ pub(super) fn project_of(m: &Model) -> Option<EntityId> {
     while let Some(id) = at {
         let node = m.tree.node(id);
         if node.kind == NodeKind::Project {
-            return Some(EntityId(node.key));
+            return Some(id);
         }
         at = node.parent;
     }
