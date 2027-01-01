@@ -2108,6 +2108,13 @@ mark, stays at the top.
 **Kept from M3.20.** Sessions on a machine that cannot be reached are drawn as disconnected and stay
 above the line until it is back, waiting or not.
 
+**Fixed 2026-12-31: archiving a project with a copy on a sleeping machine.** The Mac's copies linked
+themselves to projects here, and an entry is archived only when every copy is, so with the Mac asleep
+archiving changed nothing in the list. Backspace again then read this machine's copy, already archived,
+and brought it back. Now a copy with no sessions on a machine that is not answering has no say
+(`World::is_archived`), and Backspace goes by where the entry is listed. A copy still not archived when
+its machine answers puts the entry back in the list, and Backspace there archives it.
+
 ---
 
 ## Seams

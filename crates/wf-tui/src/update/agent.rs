@@ -227,7 +227,9 @@ fn archive_project(m: &mut Model, fx: &mut Vec<Effect>, project: EntityId) {
                 .collect(),
         )
     };
-    if row.archived {
+    // As the list has it, not as this one copy does: a project still listed
+    // because of another copy is one to archive.
+    if m.world.is_archived(project, m.link.is_down()) {
         fx.push(each(false));
         return;
     }

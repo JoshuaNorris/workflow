@@ -224,3 +224,71 @@ fn a_project_with_no_home_is_linked_by_hand_from_the_jump_list() {
     assert!(app.shows("app +box"), "{}", app.dump());
     assert!(!app.shows("app @box"), "{}", app.dump());
 }
+
+/// The app with an archived `app` here and a copy on the box that is not,
+/// with the box asleep or awake.
+fn archived_here(box_answers: bool, box_has: Vec<Entity>) -> App {
+    let mut model = Model::new(TreeBuilder::new().build(), Theme::DARK, Caps::ASCII);
+    model.world.set_hosts(&["box".to_string()]);
+    let mut app = App::with_model(model, 110, 24);
+    let mut here = project(1, HOME);
+    if let Entity::Project(p) = &mut here {
+        p.archived = true;
+    }
+    app.send(Msg::Link(LinkEvent::Up));
+    app.send(Msg::Daemon(Event::Snapshot {
+        entities: vec![here],
+    }));
+    app.send(Msg::HostLink(1, LinkEvent::Up));
+    let mut there = vec![far(project(1, HOME))];
+    there.extend(box_has.into_iter().map(far));
+    app.send(Msg::HostDaemon(1, Event::Snapshot { entities: there }));
+    if !box_answers {
+        app.send(Msg::HostLink(1, LinkEvent::Down("timed out".into())));
+    }
+    app.draw();
+    app.effects.clear();
+    app
+}
+
+fn first_row(app: &App) -> String {
+    app.model.tree.rows()[0].label.clone()
+}
+
+#[test]
+fn a_sleeping_machines_empty_copy_does_not_keep_a_project_out_of_the_archive() {
+    let mut app = archived_here(false, vec![]);
+    assert_eq!(first_row(&app), "archive", "{}", app.dump());
+    // And from in there, Backspace is still the way back out.
+    app.feed(&[Key::Right, Key::Right, Key::Backspace]);
+    assert!(
+        requests(&app).contains(&Request::SetArchived {
+            project: EntityId(1),
+            on: false
+        }),
+        "{:?}",
+        requests(&app)
+    );
+}
+
+#[test]
+fn a_sleeping_machines_copy_with_something_in_it_still_lists_the_project() {
+    let app = archived_here(false, vec![session(2, 1, "far")]);
+    assert!(first_row(&app).starts_with("app"), "{}", app.dump());
+}
+
+#[test]
+fn backspace_archives_a_listed_project_whose_copy_here_already_is() {
+    let mut app = archived_here(true, vec![]);
+    assert!(first_row(&app).starts_with("app"), "{}", app.dump());
+    app.feed(&[Key::Backspace]);
+    assert!(app.overlay_shows("Archive app?"), "{}", app.dump());
+    app.feed(&[Key::Char('y')]);
+    for project in [EntityId(1), tag(EntityId(1), 1)] {
+        assert!(
+            requests(&app).contains(&Request::SetArchived { project, on: true }),
+            "{:?}",
+            requests(&app)
+        );
+    }
+}
