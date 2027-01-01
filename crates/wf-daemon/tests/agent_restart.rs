@@ -33,6 +33,28 @@ async fn a_finished_session_carries_on_in_a_session_of_its_own() {
     assert!(at.daemon.start_again(at.session).is_err());
 }
 
+/// The row left behind has no conversation of its own any more, and until
+/// 2027-01-01 that made archiving it an error: a row nothing could clear.
+#[tokio::test]
+async fn the_row_left_behind_can_be_archived_and_the_new_one_stays() {
+    let at = start("agent-resume-archive").await;
+    at.daemon.prompt(at.session, "exit");
+    until_gone(&at.daemon, at.session).await;
+    let next = at.daemon.start_again(at.session).expect("picked up again");
+
+    at.daemon.archive(at.session).expect("cleared");
+    assert!(at.daemon.session(at.session).is_none());
+    // Its row is gone, so a second ask has nothing to find.
+    let again = at.daemon.archive(at.session).expect_err("already gone");
+    assert!(
+        again.to_string().contains("no longer in the list"),
+        "{again}"
+    );
+
+    let newer = at.daemon.session(next).expect("the new one is untouched");
+    assert!(newer.exit().is_none(), "and still running");
+}
+
 /// The spawn gate: one person pressing twice, or two clients at once, must
 /// produce one session. Without it both asks pass the "has it ended?" check
 /// and two CLIs open on the same conversation.

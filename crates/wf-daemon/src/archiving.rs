@@ -66,17 +66,26 @@ impl Daemon {
                 })
             })
             .ok_or_else(|| other("that session is no longer in the list"))?;
-        let uuid = self
-            .past_of(session)
-            .map(|p| p.uuid)
-            .or_else(|| {
-                self.agents
-                    .lock()
-                    .expect("agents lock")
-                    .get(&session)
-                    .map(|a| a.uuid.clone())
-            })
-            .ok_or_else(|| other("that is not a conversation, so there is nothing to archive"))?;
+        let uuid = self.past_of(session).map(|p| p.uuid).or_else(|| {
+            self.agents
+                .lock()
+                .expect("agents lock")
+                .get(&session)
+                .map(|a| a.uuid.clone())
+        });
+        let Some(uuid) = uuid else {
+            // Ended, with no conversation of its own: most often a session that
+            // was picked up again, whose conversation belongs to the newer row.
+            // There is no transcript to move, but the row still has to be one
+            // the person can clear, and nothing else would ever take it.
+            if self.is_finished_under(session, project.id) {
+                self.end_sessions(&[session]);
+                return Ok(());
+            }
+            return Err(other(
+                "that is not a conversation, so there is nothing to archive",
+            ));
+        };
 
         self.archiving
             .lock()
