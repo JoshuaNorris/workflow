@@ -90,15 +90,10 @@ impl World {
         harness: &'static dyn Harness,
         offline: bool,
     ) -> Vec<Band> {
-        // A linked project is archived when every copy is: starting a task in
-        // one copy takes that copy out, and the entry with it (M3.27).
-        let copies = self.copies(project);
-        if copies
-            .iter()
-            .all(|c| self.project(*c).is_some_and(|p| p.archived))
-        {
+        if self.is_archived(project, offline) {
             return vec![Band::Archived];
         }
+        let copies = self.copies(project);
         // Any copy's sessions: a linked project is running when any machine
         // has something going in it.
         let (mut going, mut waiting) = (false, false);
@@ -121,5 +116,21 @@ impl World {
             });
         }
         bands
+    }
+
+    /// Whether a project is in the archive: every copy of it is, since starting
+    /// a task in one copy takes that copy out, and the entry with it (M3.27).
+    ///
+    /// A copy on a machine that is not answering, with nothing in it, has no
+    /// say while another copy does: it cannot be told, so a sleeping machine
+    /// would otherwise keep the project out of the archive for as long as it
+    /// slept.
+    pub fn is_archived(&self, project: EntityId, offline: bool) -> bool {
+        let copies = self.copies(project);
+        let archived = |c: &EntityId| self.project(*c).is_some_and(|p| p.archived);
+        let no_say = |c: &EntityId| {
+            self.unreachable(*c, offline) && self.sessions_of(&[*c]).next().is_none()
+        };
+        copies.iter().any(archived) && copies.iter().all(|c| archived(c) || no_say(c))
     }
 }
