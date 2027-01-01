@@ -2115,6 +2115,12 @@ and brought it back. Now a copy with no sessions on a machine that is not answer
 (`World::is_archived`), and Backspace goes by where the entry is listed. A copy still not archived when
 its machine answers puts the entry back in the list, and Backspace there archives it.
 
+**Fixed 2027-01-01: clearing an ended session whose conversation moved on.** Picking an ended session up
+again gives its conversation to a new row and leaves the old one showing its last screen. Archiving that
+old row was refused, because it had no conversation left to put away, so nothing could clear it until the
+daemon restarted. Backspace now removes an ended row with no conversation behind it. Archiving a whole
+project still leaves such rows alone.
+
 ---
 
 ## Seams
